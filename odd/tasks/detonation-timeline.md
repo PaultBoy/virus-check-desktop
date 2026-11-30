@@ -35,7 +35,7 @@ S6. Additive only: existing JSON fields keep their shape (`files_created` and `f
 - T3 core views: `Detonation::process_tree`, `Detonation::timeline`, dropped scan helper; unit tests for ordering, orphans, cycles and fallback to the old lists. S2, S3. done.
 - T4 CLI: tree, timeline, file details, dropped verdicts. S4. done.
 - T5 GUI and i18n: tree with command lines, timeline, dropped verdicts/hashes, Spain Spanish strings. S4. done.
-- T6 docs, README, checks, version bump and release. S1-S6. in progress.
+- T6 docs, README, checks, version bump and release. S1-S6. done → 1113aac, v0.1.17.
 
 ## Log
 
@@ -48,3 +48,5 @@ L3. Design decision: additive fields only. `files_created`/`files_modified` rema
 L4. Evidence. Windows Sandbox with a `.bat` that writes a file, starts a child and sleeps: process tree `cmd → cmd.exe → PING.EXE` plus the child `cmd → PING.EXE`, timeline at +0/+59/+110/+1265/+5364 ms, file event with `sha256 BD5187E3…`, dropped file scanned automatically and reported `UNDETECTED` with the same hash. Sandboxie with the same sample: the launch window now records the interpreter (it used to be lost when the sample was short), 3 processes, file event with hash, dropped scan `UNDETECTED`. The dropped scan initially assumed `workspace/dropped`; Windows Sandbox keeps them under `out/dropped`, so the scan now uses the parent of the kept files, with a regression test. The GUI renders the tree with command lines, the timeline header and the detonation panel; captured with the existing smoke hook.
 
 Checks: `cargo fmt`, `cargo clippy --workspace --all-targets -D warnings`, **133 tests** (130 + 3, 2 ignored), release build, both PowerShell scripts parsed with `[scriptblock]::Create`. Two YARA tests were flaky because Defender blocks a real EICAR file on read (os error 225); the rule tests now scan the bytes in memory while the production path still uses `scan_file`, and the rest of the engine tests keep using a real temp file.
+
+L6. Shipped as v0.1.17. Commits: 362af49 (backend model, guest telemetry, views, dropped scan, Sandboxie launch-window fix, in-memory YARA rule tests) and 1113aac (CLI, GUI, i18n, README, this document). Release assets verified by hash and by running `vcd version`: vcd.exe sha256 e244a3af1f459f3eb9b3ae6f997f97179aec38d91f0ffe08e113e6e0753122ee, GUI 351b3e36dac0237a14d2b2f92f3353c031064390a9bb15955ee049c3c757f1ee.
