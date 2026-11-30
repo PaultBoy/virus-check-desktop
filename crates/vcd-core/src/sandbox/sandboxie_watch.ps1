@@ -10,6 +10,20 @@ param(
 
 $ErrorActionPreference = 'SilentlyContinue'
 $ProgressPreference = 'SilentlyContinue'
+
+# Process.ExitCode stays empty for a process obtained with GetProcessById in
+# Windows PowerShell 5.1. GetExitCodeProcess over the handle captured while the
+# process is alive is the reliable way to read the code after it ends.
+try {
+    Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public static class VcdProcessExit {
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool GetExitCodeProcess(IntPtr process, out uint exitCode);
+}
+"@
+} catch { }
 New-Item -ItemType Directory -Force -Path $CopyTo | Out-Null
 
 $state = [ordered]@{
@@ -38,9 +52,27 @@ foreach ($process in Get-CimInstance Win32_Process) {
     $beforePids[[int]$process.ProcessId] = $true
 }
 
+# Walk the box without following reparse points: a sample can create a junction
+# inside it, and the host must not read or copy files outside the box.
+function Get-BoxFile([string]$root) {
+    $stack = New-Object System.Collections.Stack
+    $stack.Push($root)
+    while ($stack.Count -gt 0) {
+        $directory = $stack.Pop()
+        foreach ($entry in Get-ChildItem -LiteralPath $directory -ErrorAction SilentlyContinue) {
+            if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+            if ($entry.PSIsContainer) {
+                $stack.Push($entry.FullName)
+            } else {
+                $entry
+            }
+        }
+    }
+}
+
 $beforeFiles = @{}
 if (Test-Path $BoxRoot) {
-    Get-ChildItem -LiteralPath $BoxRoot -Recurse -File | ForEach-Object {
+    Get-BoxFile $BoxRoot | ForEach-Object {
         $beforeFiles[$_.FullName] = "$($_.Length)|$($_.LastWriteTimeUtc.Ticks)"
     }
 }
@@ -145,6 +177,9 @@ while ((Get-Date) -lt $launchDeadline) {
 $seenConnections = @{}
 $deadline = (Get-Date).AddSeconds($Seconds)
 $lastSave = Get-Date
+$trackedProcess = $null
+$trackedHandle = $null
+$trackedForPid = $null
 
 function Save-State([bool]$final) {
     $state.finished = $final
@@ -159,10 +194,38 @@ while ((Get-Date) -lt $deadline) {
     # its exit says nothing about the sample and is not reported.
     $trackedPid = $samplePid
     if ($null -eq $trackedPid -and $extension -notmatch '^\.msi$') { $trackedPid = $interpreterPid }
-    if ($null -ne $trackedPid -and $null -eq $state.sample_exit_ms -and
-        $null -eq (Get-Process -Id $trackedPid -ErrorAction SilentlyContinue)) {
-        $state.sample_exit_ms = [int]((Get-Date) - $sampleStarted).TotalMilliseconds
-        $state.sample_pid = $trackedPid
+    if ($trackedPid -ne $trackedForPid) {
+        if ($null -ne $trackedProcess) { $trackedProcess.Dispose() }
+        $trackedProcess = $null
+        $trackedHandle = $null
+        $trackedForPid = $trackedPid
+    }
+    if ($null -ne $trackedPid -and $null -eq $trackedProcess) {
+        # Capture the handle while the process is alive: GetProcessById cannot
+        # find it once it has exited.
+        try {
+            $trackedProcess = [System.Diagnostics.Process]::GetProcessById($trackedPid)
+            $trackedHandle = $trackedProcess.Handle
+        } catch { }
+    }
+    if ($null -ne $trackedPid -and $null -eq $state.sample_exit_ms) {
+        $exited = if ($null -ne $trackedProcess) {
+            $trackedProcess.HasExited
+        } else {
+            $null -eq (Get-Process -Id $trackedPid -ErrorAction SilentlyContinue)
+        }
+        if ($exited) {
+            $state.sample_exit_ms = [int]((Get-Date) - $sampleStarted).TotalMilliseconds
+            $state.sample_pid = $trackedPid
+            if ($null -ne $trackedHandle) {
+                try {
+                    [uint32]$exitCode = 0
+                    if ([VcdProcessExit]::GetExitCodeProcess($trackedHandle, [ref]$exitCode)) {
+                        $state.sample_exit_code = [int64]$exitCode
+                    }
+                } catch { }
+            }
+        }
     }
 
     foreach ($process in Get-CimInstance Win32_Process) {
@@ -199,6 +262,11 @@ while ((Get-Date) -lt $deadline) {
     }
 
     Start-Sleep -Milliseconds 250
+}
+
+if ($null -ne $trackedProcess) {
+    $trackedProcess.Dispose()
+    $trackedProcess = $null
 }
 
 # Decided once, at the end, so a late start is not reported as a failure.
@@ -248,7 +316,7 @@ $state.connections = @($state.connections | Where-Object { $inScope.ContainsKey(
 
 $afterFiles = @{}
 if (Test-Path $BoxRoot) {
-    Get-ChildItem -LiteralPath $BoxRoot -Recurse -File | ForEach-Object {
+    Get-BoxFile $BoxRoot | ForEach-Object {
         $afterFiles[$_.FullName] = "$($_.Length)|$($_.LastWriteTimeUtc.Ticks)"
     }
 }

@@ -260,6 +260,18 @@ mod tests {
     }
 
     #[test]
+    fn the_watch_script_reads_the_sample_exit_code() {
+        assert!(WATCH_SCRIPT.contains("GetExitCodeProcess"));
+        assert!(WATCH_SCRIPT.contains("sample_exit_code"));
+    }
+
+    #[test]
+    fn the_watch_script_does_not_follow_reparse_points() {
+        assert!(WATCH_SCRIPT.contains("Get-BoxFile"));
+        assert!(WATCH_SCRIPT.contains("ReparsePoint"));
+    }
+
+    #[test]
     fn an_unsupported_type_is_not_an_error() {
         assert!(WATCH_SCRIPT.contains("-not $state.unsupported"));
     }

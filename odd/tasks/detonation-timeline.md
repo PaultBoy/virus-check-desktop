@@ -64,3 +64,12 @@ Confirmed and fixed:
 Refuted or deferred: a direct-only ClamAV engine for the dropped scan (wrong layer; it would lose clamd coverage), an `at_end` flag (the old-report path is not loaded; kind-based rendering is enough), and the malformed `file_events` element as a blocker (advisory; the scripts always write the fields and the report is guest-hostile input by contract).
 
 Checks: fmt, clippy `-D warnings`, **139 tests** (136 + 3, 2 ignored), release build, both backends end-to-end, GUI smoke capture, adversarial dropped-folder probe. Released as v0.1.18.
+
+L8. Pending items closed after the user asked how to review them.
+
+- Sandboxie exit code: the watcher now keeps the sample `Process` handle while it is alive and reads `GetExitCodeProcess` after it ends. `Process.ExitCode` is empty for an object obtained with `GetProcessById` in Windows PowerShell 5.1, so the Win32 call is the reliable path. Verified with a `.bat` that sleeps and does `exit /b 7`: the report says `exit code 7` and the timeline shows it.
+- Junctions: the watcher now walks the box with `Get-BoxFile`, which skips reparse points instead of `Get-ChildItem -Recurse` (PowerShell 5.1 recurses into a junction; reproduced with a temp junction). Verified with a sample that creates `%USERPROFILE%\vcd-junction` to an outside target: the junction exists in `C:\Sandbox\...` with the `ReparsePoint` attribute and does not appear in `files_created`, and the outside marker is not copied.
+- The manual ClamAV test was hard-coded to `C:\Program Files\ClamAV`, which on this machine has no `libclamav.dll`. It now picks `VCD_CLAMAV_ROOT`, the system install, or the portable tree, and passes against the portable install (10.5 s).
+- Still open, by design: the 250 ms polling can miss a sample that lives under ~2 s (a short `.bat` did); the report already states it. The timeline per-frame recompute and the malformed `file_events` element remain deferred.
+
+Checks: fmt, clippy `-D warnings`, **141 tests** (138 + 3, 2 ignored), both manual ignored tests pass when run, release build. Released as v0.1.19.

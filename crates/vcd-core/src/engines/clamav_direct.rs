@@ -376,6 +376,20 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
+    /// A real ClamAV tree: an explicit `VCD_CLAMAV_ROOT`, the system install, or
+    /// the portable tree the app can create. The test used to hard-code Program
+    /// Files, which on this machine has no `libclamav.dll`.
+    fn installed_root() -> Option<PathBuf> {
+        let configured = std::env::var_os("VCD_CLAMAV_ROOT").map(PathBuf::from);
+        let system = PathBuf::from(r"C:\Program Files\ClamAV");
+
+        configured
+            .into_iter()
+            .chain(std::iter::once(system))
+            .chain(crate::clamav_install::portable_root())
+            .find(|root| root.join("libclamav.dll").is_file())
+    }
+
     #[test]
     fn parse_options_cover_archives_and_pe() {
         assert_eq!(SCAN_PARSE_ALL & 0x1, 0x1); // archive
@@ -409,10 +423,10 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs ClamAV installed; run manually"]
+    #[ignore = "loads a full ClamAV database; run manually with VCD_CLAMAV_ROOT or the portable install"]
     fn loads_the_installed_engine() {
-        let engine =
-            ClamAvDirect::load(Path::new(r"C:\Program Files\ClamAV")).expect("load libclamav");
+        let root = installed_root().expect("set VCD_CLAMAV_ROOT or install ClamAV");
+        let engine = ClamAvDirect::load(&root).expect("load libclamav");
         assert!(engine.signatures() > 1_000);
         assert!(!engine.version().is_empty());
     }

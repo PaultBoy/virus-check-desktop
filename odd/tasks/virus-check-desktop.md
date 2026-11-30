@@ -244,3 +244,4 @@ Evidence: Windows Sandbox with a `.bat` that writes a file, starts a child and s
 Checks: fmt, clippy `-D warnings`, **133 tests** (130 + 3, 2 ignored), release build, both scripts parse, GUI captured with the smoke hook. Two YARA tests were flaky because Defender blocks a real EICAR file on read (os error 225); the rule tests now scan the bytes in memory while production keeps `scan_file`.
 Shipped in v0.1.17 (commits 362af49, 1113aac); release assets verified by hash.
 Shipped in v0.1.18 after the manual review correction batch; native Gentle AI review stayed unavailable (immutable_review_transport_unsupported). See odd/tasks/detonation-timeline.md L7.
+Closed the Sandboxie exit code, the junction traversal and the stale ClamAV manual test; v0.1.19. See odd/tasks/detonation-timeline.md L8.
