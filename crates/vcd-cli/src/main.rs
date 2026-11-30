@@ -255,6 +255,17 @@ fn detonate_command(args: &[String]) -> ExitCode {
     }
 }
 
+fn timeline_time(at_ms: Option<i64>, kind: TimelineKind) -> String {
+    match at_ms {
+        Some(millis) => format!("+{millis} ms"),
+        // A process or connection without a clock is unknown, not "at the end".
+        None => match kind {
+            TimelineKind::Process | TimelineKind::Connection => "unknown".to_string(),
+            _ => "end".to_string(),
+        },
+    }
+}
+
 fn timeline_kind(kind: TimelineKind) -> &'static str {
     match kind {
         TimelineKind::Process => "process",
@@ -322,10 +333,7 @@ fn print_detonation(report: &Detonation) {
         println!();
         println!("Timeline   {} event(s)", timeline.len());
         for event in timeline.iter().take(40) {
-            let at = match event.at_ms {
-                Some(millis) => format!("+{millis} ms"),
-                None => "end".to_string(),
-            };
+            let at = timeline_time(event.at_ms, event.kind);
             let pid = event
                 .pid
                 .map(|pid| format!(" pid {pid}"))
@@ -367,9 +375,9 @@ fn print_detonation(report: &Detonation) {
         }
     } else {
         for file in report.file_events.iter().take(20) {
-            let at = match file.modified_ms {
+            let at = match file.relative_ms() {
                 Some(millis) => format!("+{millis} ms"),
-                None => "end".to_string(),
+                None => "unknown".to_string(),
             };
             let hash = file
                 .sha256
@@ -409,7 +417,10 @@ fn print_detonation(report: &Detonation) {
                     }
                 }
             }
-            None => println!("  (not scanned) {}", path.display()),
+            None => match report.dropped_error(path) {
+                Some(error) => println!("  (not scanned: {error}) {}", path.display()),
+                None => println!("  (not scanned) {}", path.display()),
+            },
         }
     }
 

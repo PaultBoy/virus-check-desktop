@@ -275,11 +275,13 @@ foreach ($path in $afterFiles.Keys) {
     }
 
     if ($null -ne $info -and $state.file_events.Count -lt 500) {
+        $modified = [int64](($info.LastWriteTime - $sampleStarted).TotalMilliseconds)
+        if ($modified -lt 0) { $modified = $null }
         $state.file_events += [ordered]@{
             path        = $path
             created     = (-not $known)
             size        = [int64]$info.Length
-            modified_ms = [int64](($info.LastWriteTime - $sampleStarted).TotalMilliseconds)
+            modified_ms = $modified
             sha256      = $hash
         }
     }

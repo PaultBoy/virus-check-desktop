@@ -269,6 +269,13 @@ impl Strings {
         }
     }
 
+    pub fn file_events(&self, count: usize) -> String {
+        match self.lang {
+            Lang::En => format!("file events ({count})"),
+            Lang::Es => format!("archivos creados o modificados ({count})"),
+        }
+    }
+
     pub fn files_created(&self, count: usize) -> String {
         match self.lang {
             Lang::En => format!("files created ({count})"),

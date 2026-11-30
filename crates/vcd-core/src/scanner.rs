@@ -177,6 +177,55 @@ impl Scanner {
         })
     }
 
+    /// Scan exactly the given files, in order, without walking a directory. The
+    /// dropped-files folder is written by the sample, so the caller passes the
+    /// bounded, validated list instead of asking the scanner to recurse.
+    pub fn scan_paths(&self, root: &Path, paths: &[PathBuf]) -> DirectoryReport {
+        let started = Instant::now();
+        let mut files = Vec::with_capacity(paths.len());
+        let mut errors = Vec::new();
+        let mut summary = Summary {
+            files: 0,
+            malicious: 0,
+            suspicious: 0,
+            undetected: 0,
+            inconclusive: 0,
+            unknown: 0,
+            errors: 0,
+            duration_ms: 0,
+        };
+
+        for path in paths {
+            match self.scan(path) {
+                Ok(report) => {
+                    match report.verdict {
+                        Verdict::Malicious => summary.malicious += 1,
+                        Verdict::Suspicious => summary.suspicious += 1,
+                        Verdict::Undetected => summary.undetected += 1,
+                        Verdict::Inconclusive => summary.inconclusive += 1,
+                        Verdict::Unknown => summary.unknown += 1,
+                    }
+                    files.push(report);
+                }
+                Err(error) => errors.push(FileError {
+                    path: path.clone(),
+                    error: error.to_string(),
+                }),
+            }
+        }
+
+        summary.files = files.len();
+        summary.errors = errors.len();
+        summary.duration_ms = started.elapsed().as_millis() as u64;
+
+        DirectoryReport {
+            root: root.to_path_buf(),
+            files,
+            errors,
+            summary,
+        }
+    }
+
     pub fn scan(&self, path: &Path) -> Result<ScanReport, ScanError> {
         let started = Instant::now();
 
@@ -410,6 +459,25 @@ mod tests {
         assert_eq!(report.summary.undetected, 2);
         assert_eq!(report.summary.errors, 0);
         assert!(report.errors.is_empty());
+    }
+
+    #[test]
+    fn scan_paths_scans_exactly_the_listed_files() {
+        let a = TempFile::new("a.txt", b"hello");
+        let b = TempFile::new("b.txt", b"world");
+        let missing = std::env::temp_dir().join("vcd-scan-paths-missing.bin");
+        let _ = fs::remove_file(&missing);
+
+        let report = Scanner::with_builtin().scan_paths(
+            &std::env::temp_dir(),
+            &[a.path.clone(), b.path.clone(), missing.clone()],
+        );
+
+        assert_eq!(report.files.len(), 2);
+        assert_eq!(report.errors.len(), 1);
+        assert_eq!(report.summary.files, 2);
+        assert_eq!(report.summary.errors, 1);
+        assert_eq!(report.errors[0].path, missing);
     }
 
     #[test]

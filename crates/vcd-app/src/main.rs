@@ -17,7 +17,8 @@ use eframe::egui::{self, Color32, RichText};
 use i18n::Strings;
 use vcd_core::{
     Backend, ClamavStatus, Coverage, DetonateOptions, Detonation, InstallStep, SandboxSupport,
-    ScanReport, Severity, Summary, Verdict, clamav_status, detect_support, enable_windows_sandbox,
+    ScanReport, Severity, Summary, TimelineKind, Verdict, clamav_status, detect_support,
+    enable_windows_sandbox,
 };
 
 use worker::{Command, Event, Worker};
@@ -973,6 +974,16 @@ fn detonable(file: &ScanReport) -> bool {
     )
 }
 
+fn timeline_time(at_ms: Option<i64>, kind: TimelineKind) -> String {
+    match at_ms {
+        Some(millis) => format!("+{millis} ms"),
+        None => match kind {
+            TimelineKind::Process | TimelineKind::Connection => "unknown".to_string(),
+            _ => "end".to_string(),
+        },
+    }
+}
+
 fn render_detonation(ui: &mut egui::Ui, detonation: &Detonation, strings: &Strings) {
     ui.separator();
     ui.label(RichText::new(strings.detonation_title()).strong());
@@ -1035,10 +1046,7 @@ fn render_detonation(ui: &mut egui::Ui, detonation: &Detonation, strings: &Strin
     if !timeline.is_empty() {
         ui.label(strings.timeline(timeline.len()));
         for event in timeline.iter().take(30) {
-            let at = match event.at_ms {
-                Some(millis) => format!("+{millis} ms"),
-                None => "end".to_string(),
-            };
+            let at = timeline_time(event.at_ms, event.kind);
             let pid = event
                 .pid
                 .map(|pid| format!(" pid {pid}"))
@@ -1060,11 +1068,11 @@ fn render_detonation(ui: &mut egui::Ui, detonation: &Detonation, strings: &Strin
     }
 
     if !detonation.file_events.is_empty() {
-        ui.label(strings.files_created(detonation.files_created.len()));
+        ui.label(strings.file_events(detonation.file_events.len()));
         for file in detonation.file_events.iter().take(8) {
-            let at = match file.modified_ms {
+            let at = match file.relative_ms() {
                 Some(millis) => format!("+{millis} ms"),
-                None => "end".to_string(),
+                None => "unknown".to_string(),
             };
             let hash = file
                 .sha256
@@ -1104,7 +1112,7 @@ fn render_detonation(ui: &mut egui::Ui, detonation: &Detonation, strings: &Strin
                 format!("{}: {error}", strings.dropped_scan_failed()),
             );
         }
-        for path in detonation.dropped.iter().take(5) {
+        for path in detonation.dropped.iter().take(10) {
             match detonation.dropped_report(path) {
                 Some(scan) => {
                     ui.label(
@@ -1131,11 +1139,11 @@ fn render_detonation(ui: &mut egui::Ui, detonation: &Detonation, strings: &Strin
                     }
                 }
                 None => {
-                    ui.label(
-                        RichText::new(format!("  (not scanned) {}", path.display()))
-                            .monospace()
-                            .weak(),
-                    );
+                    let label = match detonation.dropped_error(path) {
+                        Some(error) => format!("  (not scanned: {error}) {}", path.display()),
+                        None => format!("  (not scanned) {}", path.display()),
+                    };
+                    ui.label(RichText::new(label).monospace().weak());
                 }
             }
         }

@@ -50,3 +50,17 @@ L4. Evidence. Windows Sandbox with a `.bat` that writes a file, starts a child a
 Checks: `cargo fmt`, `cargo clippy --workspace --all-targets -D warnings`, **133 tests** (130 + 3, 2 ignored), release build, both PowerShell scripts parsed with `[scriptblock]::Create`. Two YARA tests were flaky because Defender blocks a real EICAR file on read (os error 225); the rule tests now scan the bytes in memory while the production path still uses `scan_file`, and the rest of the engine tests keep using a real temp file.
 
 L6. Shipped as v0.1.17. Commits: 362af49 (backend model, guest telemetry, views, dropped scan, Sandboxie launch-window fix, in-memory YARA rule tests) and 1113aac (CLI, GUI, i18n, README, this document). Release assets verified by hash and by running `vcd version`: vcd.exe sha256 e244a3af1f459f3eb9b3ae6f997f97179aec38d91f0ffe08e113e6e0753122ee, GUI 351b3e36dac0237a14d2b2f92f3353c031064390a9bb15955ee049c3c757f1ee.
+
+L7. Review and correction batch. Native Gentle AI review could not run in this runtime: `gentle-ai review status` returned `immutable_review_transport_unsupported` (`mutation_outcome: not_started`, no authority; cause: OpenCode 2.4.1 does not return completed foreground reviewer Tasks). The project's manual substitute was used: risk, resilience and reliability lenses plus a refuter over `95f38f6..1113aac`.
+
+Confirmed and fixed:
+- The post-run scan walked `out/dropped`, which the guest can write directly, with no count/size cap and under the detonation mutex. `dropped_files` now keeps at most 10 regular, non-reparse files of at most 5 MiB from at most 256 entries, and `scan_dropped` revalidates the list and scans exactly it with `Scanner::scan_paths`, never the folder. Adversarial evidence: a sample wrote 15 small files plus a 6 MiB file into `out/dropped`; the host kept and scanned 10 and rejected the 6 MiB file.
+- The report did not state the snapshot/DNS/sampling limits. Both backends now carry "files are found by a snapshot and are not attributed to a process" and "DNS is the system cache at the end of the run, not per-process"; both carry the 250 ms sampling caveat, and Windows adds that files are collected while the sample may still be running.
+- `process_tree` recursed once per level over a hostile report. It is iterative now, with a 10,000-deep chain test.
+- The timeline used `file_events` exclusively and hid the old-list remainder, and a backdated mtime produced negative times. It merges the old lists without duplicates and treats a negative mtime as unknown; `None` for a process/connection renders "unknown", not "end".
+- A fresh dropped scan could adopt the session's `clamd` and stop it on drop. `ClamDaemon` now stops only a daemon it started.
+- Per-file dropped-scan errors are shown; the GUI shows all 10 kept verdicts and labels the mixed list as "file events".
+
+Refuted or deferred: a direct-only ClamAV engine for the dropped scan (wrong layer; it would lose clamd coverage), an `at_end` flag (the old-report path is not loaded; kind-based rendering is enough), and the malformed `file_events` element as a blocker (advisory; the scripts always write the fields and the report is guest-hostile input by contract).
+
+Checks: fmt, clippy `-D warnings`, **139 tests** (136 + 3, 2 ignored), release build, both backends end-to-end, GUI smoke capture, adversarial dropped-folder probe. Released as v0.1.18.

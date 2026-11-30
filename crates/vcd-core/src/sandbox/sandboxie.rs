@@ -140,7 +140,7 @@ pub(crate) fn detonate(
             "the Sandboxie watcher finished without writing a report".to_string()
         }));
     };
-    let dropped = dropped_files(&dropped_dir);
+    let dropped = super::dropped_files(&dropped_dir);
 
     let mut caveats = vec![
         "Sandboxie shares the Windows kernel: it is a sandbox, not a virtual machine".to_string(),
@@ -153,7 +153,7 @@ pub(crate) fn detonate(
             }
         ),
         "registry writes are virtualized into the box's RegHive and are not decoded".to_string(),
-        "processes are sampled by polling: very short-lived ones can be missed".to_string(),
+        super::POLLING_CAVEAT.to_string(),
         format!(
             "the box is kept at {} until it is deleted",
             paths.box_root.display()
@@ -224,16 +224,6 @@ fn configure_box(paths: &Sandboxie, network: bool) -> Result<(), SandboxError> {
         .status();
 
     Ok(())
-}
-
-fn dropped_files(directory: &Path) -> Vec<PathBuf> {
-    fs::read_dir(directory)
-        .map(|entries| {
-            let mut files: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
-            files.sort();
-            files
-        })
-        .unwrap_or_default()
 }
 
 #[cfg(test)]

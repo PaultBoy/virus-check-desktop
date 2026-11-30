@@ -43,6 +43,21 @@ const SESSION_IMAGES: [&str; 2] = [
 const MAX_REPORT_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_REPORT_ENTRIES: usize = 10_000;
 
+/// Windows Sandbox maps `out` read-write, so the sample can write `out/dropped`
+/// directly. The host never walks that folder: it keeps at most this many
+/// regular files, each at most this size, and scans exactly the kept list.
+const MAX_DROPPED_FILES: usize = 10;
+const MAX_DROPPED_BYTES: u64 = 5 * 1024 * 1024;
+const MAX_DROPPED_ENTRIES: usize = 256;
+
+pub(crate) const FILE_SNAPSHOT_CAVEAT: &str =
+    "files are found by a snapshot and are not attributed to a process";
+pub(crate) const DNS_CAVEAT: &str =
+    "DNS is the system cache at the end of the run, not per-process";
+pub(crate) const POLLING_CAVEAT: &str =
+    "processes and connections are sampled every 250 ms; very short-lived ones can be missed";
+const WINDOWS_COLLECTION_CAVEAT: &str = "files are collected at the end of the run while the sample may still be running; a file being written can be recorded partially";
+
 #[derive(Debug, Clone)]
 pub struct DetonateOptions {
     /// How long the sample is allowed to run inside the sandbox.
@@ -114,6 +129,16 @@ pub struct SandboxFileEvent {
     pub modified_ms: Option<i64>,
     #[serde(default)]
     pub sha256: Option<String>,
+}
+
+impl SandboxFileEvent {
+    /// A relative time that can be shown: a backdated or timestomped mtime is
+    /// not "before the sample", it is unknown.
+    pub fn relative_ms(&self) -> Option<u64> {
+        self.modified_ms
+            .filter(|millis| *millis >= 0)
+            .map(|millis| millis as u64)
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -247,36 +272,40 @@ impl Detonation {
             list.sort_by_key(|process| (process.first_seen_ms.unwrap_or(u64::MAX), process.pid));
         }
 
-        fn walk<'a>(
-            node: &'a SandboxProcess,
-            depth: usize,
+        fn drain<'a>(
+            stack: &mut Vec<(&'a SandboxProcess, usize)>,
             children: &HashMap<u32, Vec<&'a SandboxProcess>>,
             visited: &mut HashSet<u32>,
             lines: &mut Vec<ProcessTreeLine<'a>>,
         ) {
-            if !visited.insert(node.pid) {
-                return;
-            }
-            lines.push(ProcessTreeLine {
-                depth,
-                process: node,
-            });
-            if let Some(kids) = children.get(&node.pid) {
-                for kid in kids {
-                    walk(kid, depth + 1, children, visited, lines);
+            while let Some((node, depth)) = stack.pop() {
+                if !visited.insert(node.pid) {
+                    continue;
+                }
+                lines.push(ProcessTreeLine {
+                    depth,
+                    process: node,
+                });
+                if let Some(kids) = children.get(&node.pid) {
+                    for kid in kids.iter().rev() {
+                        stack.push((*kid, depth + 1));
+                    }
                 }
             }
         }
 
         let mut lines = Vec::with_capacity(self.processes.len());
         let mut visited = HashSet::new();
-        for root in roots {
-            walk(root, 0, &children, &mut visited, &mut lines);
+        let mut stack: Vec<(&SandboxProcess, usize)> = Vec::new();
+        for root in roots.iter().rev() {
+            stack.push((*root, 0));
         }
+        drain(&mut stack, &children, &mut visited, &mut lines);
         // A pure parent cycle has no root; every node still has to appear.
         for process in &self.processes {
             if !visited.contains(&process.pid) {
-                walk(process, 0, &children, &mut visited, &mut lines);
+                stack.push((process, 0));
+                drain(&mut stack, &children, &mut visited, &mut lines);
             }
         }
 
@@ -310,8 +339,25 @@ impl Detonation {
             });
         }
 
-        if self.file_events.is_empty() {
-            for path in &self.files_created {
+        let mut seen_paths: HashSet<&str> = HashSet::new();
+        for file in &self.file_events {
+            seen_paths.insert(file.path.as_str());
+            events.push(TimelineEvent {
+                at_ms: file.relative_ms().map(|millis| millis as i64),
+                kind: if file.created {
+                    TimelineKind::FileCreated
+                } else {
+                    TimelineKind::FileModified
+                },
+                pid: None,
+                detail: format!("{} ({} bytes)", file.path, file.size),
+            });
+        }
+
+        // `file_events` is capped in the guest; the old lists keep the paths it
+        // could not include. They are end-of-run snapshot facts, not timed events.
+        for path in &self.files_created {
+            if seen_paths.insert(path.as_str()) {
                 events.push(TimelineEvent {
                     at_ms: None,
                     kind: TimelineKind::FileCreated,
@@ -319,25 +365,14 @@ impl Detonation {
                     detail: path.clone(),
                 });
             }
-            for path in &self.files_modified {
+        }
+        for path in &self.files_modified {
+            if seen_paths.insert(path.as_str()) {
                 events.push(TimelineEvent {
                     at_ms: None,
                     kind: TimelineKind::FileModified,
                     pid: None,
                     detail: path.clone(),
-                });
-            }
-        } else {
-            for file in &self.file_events {
-                events.push(TimelineEvent {
-                    at_ms: file.modified_ms,
-                    kind: if file.created {
-                        TimelineKind::FileCreated
-                    } else {
-                        TimelineKind::FileModified
-                    },
-                    pid: None,
-                    detail: format!("{} ({} bytes)", file.path, file.size),
                 });
             }
         }
@@ -389,6 +424,16 @@ impl Detonation {
             .iter()
             .find(|report| report.target.as_path() == path)
     }
+
+    /// Why a dropped file could not be scanned, when the scan recorded it.
+    pub fn dropped_error(&self, path: &Path) -> Option<&str> {
+        self.dropped_scan
+            .as_ref()?
+            .errors
+            .iter()
+            .find(|error| error.path.as_path() == path)
+            .map(|error| error.error.as_str())
+    }
 }
 
 pub fn detonate(sample: &Path, options: &DetonateOptions) -> Result<Detonation, SandboxError> {
@@ -420,21 +465,56 @@ pub fn detonate_with(
     };
 
     scan_dropped(&mut detonation);
+    detonation.caveats.push(FILE_SNAPSHOT_CAVEAT.to_string());
+    detonation.caveats.push(DNS_CAVEAT.to_string());
     Ok(detonation)
 }
 
 /// The files the sample left are scanned with the same engines as a normal scan,
-/// so the report answers "what did it drop" and not only "where".
+/// so the report answers "what did it drop" and not only "where". Only the
+/// bounded, host-validated list is scanned: the folder itself is guest-writable
+/// and walking it would let the sample choose how much work the host does.
 fn scan_dropped(detonation: &mut Detonation) {
     let Some(directory) = dropped_directory(&detonation.dropped).map(Path::to_path_buf) else {
         return;
     };
 
-    let scanner = crate::scanner::Scanner::with_local_engines(crate::scanner::ScanScope::Tree);
-    match scanner.scan_directory(&directory) {
-        Ok(report) => detonation.dropped_scan = Some(report),
-        Err(error) => detonation.dropped_scan_error = Some(error.to_string()),
+    let paths: Vec<PathBuf> = detonation
+        .dropped
+        .iter()
+        .filter(|path| is_safe_dropped_file(path))
+        .cloned()
+        .collect();
+    if paths.is_empty() {
+        return;
     }
+
+    let scanner = crate::scanner::Scanner::with_local_engines(crate::scanner::ScanScope::Tree);
+    detonation.dropped_scan = Some(scanner.scan_paths(&directory, &paths));
+}
+
+/// A file the host is willing to read: a regular file, not a reparse point, and
+/// no larger than the copy limit. Rechecked at scan time, because the guest can
+/// change the entry between the listing and the scan.
+fn is_safe_dropped_file(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .map(|metadata| {
+            metadata.is_file()
+                && !is_reparse_point(&metadata)
+                && metadata.len() <= MAX_DROPPED_BYTES
+        })
+        .unwrap_or(false)
+}
+
+#[cfg(windows)]
+fn is_reparse_point(metadata: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    metadata.file_attributes() & 0x400 != 0
+}
+
+#[cfg(not(windows))]
+fn is_reparse_point(_metadata: &fs::Metadata) -> bool {
+    false
 }
 
 /// The folder the kept files came from. Windows Sandbox copies them under
@@ -531,6 +611,8 @@ fn detonate_windows(sample: &Path, options: &DetonateOptions) -> Result<Detonati
     caveats.push(
         "telemetry is written from inside the sandbox; a sample that targets the harness can tamper with it".to_string(),
     );
+    caveats.push(POLLING_CAVEAT.to_string());
+    caveats.push(WINDOWS_COLLECTION_CAVEAT.to_string());
     if report.defender_disabled == Some(true) {
         caveats.push(
             "real-time protection inside the disposable sandbox was disabled for the run, so the sample can act"
@@ -744,14 +826,22 @@ pub(crate) fn describe_exit(exit_ms: u64, code: Option<i64>) -> String {
 }
 
 fn dropped_files(directory: &Path) -> Vec<PathBuf> {
-    // The guest can write this folder directly, so the listing is capped.
-    const MAX_DROPPED_LISTED: usize = 256;
+    // The guest can write this folder directly, so the host bounds what it keeps
+    // before any engine sees it: regular files, size-capped, entry-capped.
+    let mut files = Vec::new();
+    let Ok(entries) = fs::read_dir(directory) else {
+        return files;
+    };
 
-    let mut files: Vec<PathBuf> = fs::read_dir(directory)
-        .map(|entries| entries.flatten().map(|entry| entry.path()).collect())
-        .unwrap_or_default();
+    for entry in entries.flatten().take(MAX_DROPPED_ENTRIES) {
+        let path = entry.path();
+        if is_safe_dropped_file(&path) {
+            files.push(path);
+        }
+    }
+
     files.sort();
-    files.truncate(MAX_DROPPED_LISTED);
+    files.truncate(MAX_DROPPED_FILES);
     files
 }
 
@@ -1210,6 +1300,117 @@ mod tests {
         assert!(timeline.iter().all(|event| event.at_ms.is_none()));
         assert_eq!(timeline[0].kind, TimelineKind::FileCreated);
         assert_eq!(timeline[1].kind, TimelineKind::FileModified);
+    }
+
+    #[test]
+    fn old_file_lists_merge_without_duplicates() {
+        let mut run = detonation(Vec::new(), Vec::new());
+        run.file_events = vec![SandboxFileEvent {
+            path: "A".to_string(),
+            created: true,
+            size: 1,
+            modified_ms: Some(5),
+            sha256: None,
+        }];
+        run.files_created = vec!["A".to_string(), "B".to_string()];
+
+        let files: Vec<_> = run
+            .timeline()
+            .into_iter()
+            .filter(|event| {
+                matches!(
+                    event.kind,
+                    TimelineKind::FileCreated | TimelineKind::FileModified
+                )
+            })
+            .collect();
+
+        assert_eq!(files.len(), 2, "A is timed, B is the untimed remainder");
+        assert_eq!(
+            files
+                .iter()
+                .filter(|event| event.detail.starts_with('A'))
+                .count(),
+            1
+        );
+        assert!(
+            files
+                .iter()
+                .any(|event| event.detail.starts_with('B') && event.at_ms.is_none())
+        );
+    }
+
+    #[test]
+    fn a_negative_file_time_is_unknown() {
+        let mut run = detonation(Vec::new(), Vec::new());
+        run.file_events = vec![SandboxFileEvent {
+            path: r"C:\backdated.bin".to_string(),
+            created: true,
+            size: 1,
+            modified_ms: Some(-5),
+            sha256: None,
+        }];
+
+        assert_eq!(run.file_events[0].relative_ms(), None);
+        let event = run
+            .timeline()
+            .into_iter()
+            .find(|event| event.kind == TimelineKind::FileCreated)
+            .expect("file event");
+        assert_eq!(event.at_ms, None);
+    }
+
+    #[test]
+    fn a_deep_process_chain_is_listed_without_recursion() {
+        let processes: Vec<SandboxProcess> = (0..10_000)
+            .map(|pid| SandboxProcess {
+                pid,
+                parent: pid.saturating_sub(1),
+                name: None,
+                path: None,
+                command: None,
+                first_seen_ms: Some(pid as u64),
+            })
+            .collect();
+        let mut run = detonation(processes, Vec::new());
+        run.sample_pid = Some(0);
+
+        let lines = run.process_tree();
+        assert_eq!(lines.len(), 10_000);
+        assert_eq!(lines[0].depth, 0);
+        assert_eq!(lines[9_999].depth, 9_999);
+    }
+
+    #[test]
+    fn the_dropped_list_is_bounded_to_small_regular_files() {
+        let root = report_path("dropped");
+        fs::create_dir_all(&root).expect("root");
+        let dropped = root.join("dropped");
+        fs::create_dir_all(&dropped).expect("dropped dir");
+        fs::write(dropped.join("00_small.txt"), b"x").expect("small file");
+        fs::create_dir_all(dropped.join("01_dir")).expect("directory");
+        let large = fs::File::create(dropped.join("02_large.bin")).expect("large file");
+        large
+            .set_len(MAX_DROPPED_BYTES + 1)
+            .expect("grow large file");
+        for index in 0..12 {
+            fs::write(dropped.join(format!("{:02}_f.txt", index + 10)), b"x").expect("extra file");
+        }
+
+        let files = dropped_files(&dropped);
+        assert!(files.iter().all(|path| path.is_file()));
+        assert_eq!(files.len(), MAX_DROPPED_FILES);
+        assert!(!files.iter().any(|path| path.ends_with("02_large.bin")));
+        assert!(!files.iter().any(|path| path.ends_with("01_dir")));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_report_states_the_snapshot_dns_and_sampling_limits() {
+        assert!(FILE_SNAPSHOT_CAVEAT.contains("not attributed"));
+        assert!(DNS_CAVEAT.contains("system cache"));
+        assert!(POLLING_CAVEAT.contains("250 ms"));
     }
 
     #[test]

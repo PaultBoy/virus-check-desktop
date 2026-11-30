@@ -115,6 +115,10 @@ fn find_binary(name: &str, install: &Path) -> Option<PathBuf> {
 pub(crate) struct ClamDaemon {
     config: PathBuf,
     child: Option<Child>,
+    /// True only when this process started the daemon. An adopted daemon belongs
+    /// to the session (or another run) and must keep running when this handle is
+    /// dropped; stopping it used to break every later scan in the process.
+    owned: bool,
 }
 
 impl ClamDaemon {
@@ -141,6 +145,7 @@ impl ClamDaemon {
             return Ok(Self {
                 config,
                 child: None,
+                owned: false,
             });
         }
 
@@ -168,6 +173,7 @@ impl ClamDaemon {
                 return Ok(Self {
                     config,
                     child: Some(child),
+                    owned: true,
                 });
             }
 
@@ -196,6 +202,11 @@ impl ClamDaemon {
 
 impl Drop for ClamDaemon {
     fn drop(&mut self) {
+        if !self.owned {
+            // Adopted: the daemon belongs to the session, not to this handle.
+            return;
+        }
+
         // Ask politely first, then make sure the child is gone.
         let stopped = crate::download::hidden_command(clamdscan_path())
             .arg("-c")
