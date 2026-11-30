@@ -1,0 +1,50 @@
+# Detonation timeline
+
+Show what the sample did, not just lists of what was observed: process tree with command lines, a timeline, per-process connections, file details with hashes, and an automatic scan of the files the sample left behind.
+
+Branch: `main`. Delivery: `single-pr` equivalent (work-unit commits on main, tag release). Runner: `cargo test --workspace`.
+
+## Specs
+
+S1. User request, verbatim: "¿Cómo se analiza o muestra lo que hace el malware dentro del contenedor? No veo que sea capaz de hacerlo, una vez detectado el proceso. ¿Sería posible implementar eso?" The report must answer "what did it do", not only "what was observed".
+
+S2. Show what is already captured, without new privileges:
+   - process tree with parent/child indentation, image name, pid and command line;
+   - timeline ordered by time (process starts, connections, file creation/modification, sample exit, end-of-run registry and DNS snapshots);
+   - connections shown with their owning pid;
+   - file events with size, relative time and SHA-256 when the guest could hash them.
+
+S3. Automatically scan the files the sample dropped (the `dropped` folder) with the existing engines after the detonation, and show each verdict, detection detail and hash next to the file. No new dependency, no network, no administrator.
+
+S4. Both backends (Windows Sandbox and Sandboxie-Plus) and both interfaces (GUI and CLI) show the same information.
+
+S5. Honesty constraints, stated in the report:
+   - files are detected by snapshot and are not attributable to a process;
+   - DNS is the system cache at the end of the run, not per-process;
+   - Sandboxie registry writes are not decoded;
+   - telemetry is sampled every 250 ms and short-lived events can be missed;
+   - the guest writes its own telemetry in Windows Sandbox.
+   None of these may be papered over by the new view.
+
+S6. Additive only: existing JSON fields keep their shape (`files_created` and `files_modified` stay string lists); new data lives in new `serde(default)` fields, so an old `result.json` or an existing CLI consumer does not break.
+
+## Tasks
+
+- T1 core model: `first_seen_ms` on processes and connections; `SandboxFileEvent`; `file_events`; `dropped_scan`/`dropped_scan_error`; additive serde defaults. S2, S6. done.
+- T2 guest telemetry: `run.ps1` and `sandboxie_watch.ps1` record relative timestamps, file size/mtime and SHA-256 for created files (bounded), while keeping the old string lists. S2, S5. done.
+- T3 core views: `Detonation::process_tree`, `Detonation::timeline`, dropped scan helper; unit tests for ordering, orphans, cycles and fallback to the old lists. S2, S3. done.
+- T4 CLI: tree, timeline, file details, dropped verdicts. S4. done.
+- T5 GUI and i18n: tree with command lines, timeline, dropped verdicts/hashes, Spain Spanish strings. S4. done.
+- T6 docs, README, checks, version bump and release. S1-S6. in progress.
+
+## Log
+
+L1. User asked how the tool analyzes or shows what the malware does inside the container, noted that it does not seem able to do it once the process is detected, and asked whether it could be implemented. Read-only exploration answered: telemetry exists (processes with command lines, TCP, DNS cache, file snapshots, Run-key registry, dropped files) but there is no timeline, no tree, the GUI hides command lines, dropped files are not rescanned, and files are not attributable to a process.
+
+L2. User: "Adelante". Authorized the level 0 plan: show and correlate what is already captured, plus automatic rescan of dropped files, without changing the isolation boundary.
+
+L3. Design decision: additive fields only. `files_created`/`files_modified` remain string lists for JSON compatibility; the richer `file_events` is new. Dropped files are not duplicated in a new struct: the post-run `DirectoryReport` already carries size, SHA-256, verdict and detections per file, so the UI matches by path.
+
+L4. Evidence. Windows Sandbox with a `.bat` that writes a file, starts a child and sleeps: process tree `cmd → cmd.exe → PING.EXE` plus the child `cmd → PING.EXE`, timeline at +0/+59/+110/+1265/+5364 ms, file event with `sha256 BD5187E3…`, dropped file scanned automatically and reported `UNDETECTED` with the same hash. Sandboxie with the same sample: the launch window now records the interpreter (it used to be lost when the sample was short), 3 processes, file event with hash, dropped scan `UNDETECTED`. The dropped scan initially assumed `workspace/dropped`; Windows Sandbox keeps them under `out/dropped`, so the scan now uses the parent of the kept files, with a regression test. The GUI renders the tree with command lines, the timeline header and the detonation panel; captured with the existing smoke hook.
+
+Checks: `cargo fmt`, `cargo clippy --workspace --all-targets -D warnings`, **133 tests** (130 + 3, 2 ignored), release build, both PowerShell scripts parsed with `[scriptblock]::Create`. Two YARA tests were flaky because Defender blocks a real EICAR file on read (os error 225); the rule tests now scan the bytes in memory while the production path still uses `scan_file`, and the rest of the engine tests keep using a real temp file.

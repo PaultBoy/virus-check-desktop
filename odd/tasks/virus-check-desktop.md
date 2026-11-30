@@ -236,3 +236,9 @@ Verified with subagents over the diff and against the shipped headers; then in W
 
 
 
+
+L43. Detonation timeline, level 0 of "show what the sample did". Tracked in `odd/tasks/detonation-timeline.md`. The report now shows a process tree with command lines, a timeline ordered by milliseconds after the sample started, file events with size/time/SHA-256, and it scans the files the sample dropped with the same engines after the run. Additive fields only: the old string lists and JSON shapes stay.
+
+Evidence: Windows Sandbox with a `.bat` that writes a file, starts a child and sleeps produced a tree `cmd -> cmd.exe -> PING.EXE` plus the child branch, timeline at +0/+59/+110/+1265/+5364 ms, file hash and a dropped scan `UNDETECTED`. Sandboxie with the same sample now reports 3 processes, the file event with hash and the dropped scan; the launch window used to lose the interpreter when the sample was short, so it recorded zero processes. The dropped scan first assumed `workspace/dropped`; Windows Sandbox keeps them in `out/dropped`, fixed by using the parent of the kept files.
+
+Checks: fmt, clippy `-D warnings`, **133 tests** (130 + 3, 2 ignored), release build, both scripts parse, GUI captured with the smoke hook. Two YARA tests were flaky because Defender blocks a real EICAR file on read (os error 225); the rule tests now scan the bytes in memory while production keeps `scan_file`.

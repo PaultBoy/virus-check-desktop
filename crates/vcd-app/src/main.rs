@@ -996,11 +996,18 @@ fn render_detonation(ui: &mut egui::Ui, detonation: &Detonation, strings: &Strin
     }
 
     if !detonation.processes.is_empty() {
-        ui.label(strings.processes(detonation.processes.len()));
-        for process in detonation.processes.iter().take(10) {
+        ui.label(strings.process_tree(detonation.processes.len()));
+        for line in detonation.process_tree().iter().take(20) {
+            let process = line.process;
+            let command = process
+                .command
+                .as_deref()
+                .map(|command| format!("  {}", shorten(command, 70)))
+                .unwrap_or_default();
             ui.label(
                 RichText::new(format!(
-                    "  {} (pid {})",
+                    "{}{} (pid {}){command}",
+                    "    ".repeat(line.depth),
                     process.name.as_deref().unwrap_or("?"),
                     process.pid
                 ))
@@ -1014,9 +1021,36 @@ fn render_detonation(ui: &mut egui::Ui, detonation: &Detonation, strings: &Strin
         ui.label(strings.connections(detonation.connections.len()));
         for connection in detonation.connections.iter().take(10) {
             ui.label(
-                RichText::new(format!("  {} ({})", connection.remote, connection.state))
-                    .monospace()
-                    .weak(),
+                RichText::new(format!(
+                    "  {} from pid {} ({})",
+                    connection.remote, connection.pid, connection.state
+                ))
+                .monospace()
+                .weak(),
+            );
+        }
+    }
+
+    let timeline = detonation.timeline();
+    if !timeline.is_empty() {
+        ui.label(strings.timeline(timeline.len()));
+        for event in timeline.iter().take(30) {
+            let at = match event.at_ms {
+                Some(millis) => format!("+{millis} ms"),
+                None => "end".to_string(),
+            };
+            let pid = event
+                .pid
+                .map(|pid| format!(" pid {pid}"))
+                .unwrap_or_default();
+            ui.label(
+                RichText::new(format!(
+                    "  {at:<9} {}{pid}  {}",
+                    strings.timeline_kind(event.kind),
+                    shorten(&event.detail, 90)
+                ))
+                .monospace()
+                .weak(),
             );
         }
     }
@@ -1025,7 +1059,30 @@ fn render_detonation(ui: &mut egui::Ui, detonation: &Detonation, strings: &Strin
         ui.label(format!("dns: {}", detonation.dns.join(", ")));
     }
 
-    if !detonation.files_created.is_empty() {
+    if !detonation.file_events.is_empty() {
+        ui.label(strings.files_created(detonation.files_created.len()));
+        for file in detonation.file_events.iter().take(8) {
+            let at = match file.modified_ms {
+                Some(millis) => format!("+{millis} ms"),
+                None => "end".to_string(),
+            };
+            let hash = file
+                .sha256
+                .as_deref()
+                .map(|hash| format!("  {}", shorten(hash, 12)))
+                .unwrap_or_default();
+            ui.label(
+                RichText::new(format!(
+                    "  {at:<9} {} {} B{hash}  {}",
+                    if file.created { "+" } else { "~" },
+                    file.size,
+                    shorten(&file.path, 80)
+                ))
+                .monospace()
+                .weak(),
+            );
+        }
+    } else if !detonation.files_created.is_empty() {
         ui.label(strings.files_created(detonation.files_created.len()));
         for path in detonation.files_created.iter().take(8) {
             ui.label(RichText::new(format!("  + {path}")).monospace().weak());
@@ -1041,12 +1098,46 @@ fn render_detonation(ui: &mut egui::Ui, detonation: &Detonation, strings: &Strin
 
     if !detonation.dropped.is_empty() {
         ui.label(strings.dropped(detonation.dropped.len()));
-        for path in detonation.dropped.iter().take(5) {
-            ui.label(
-                RichText::new(format!("  {}", path.display()))
-                    .monospace()
-                    .weak(),
+        if let Some(error) = &detonation.dropped_scan_error {
+            ui.colored_label(
+                Color32::from_rgb(200, 190, 90),
+                format!("{}: {error}", strings.dropped_scan_failed()),
             );
+        }
+        for path in detonation.dropped.iter().take(5) {
+            match detonation.dropped_report(path) {
+                Some(scan) => {
+                    ui.label(
+                        RichText::new(format!(
+                            "  {}  {}  {}",
+                            scan.verdict.label(),
+                            shorten(&scan.hashes.sha256, 16),
+                            path.display()
+                        ))
+                        .monospace()
+                        .color(verdict_color(scan.verdict)),
+                    );
+                    for engine in &scan.engines {
+                        for detection in &engine.detections {
+                            ui.label(
+                                RichText::new(format!(
+                                    "      {}: {}",
+                                    engine.engine, detection.detail
+                                ))
+                                .monospace()
+                                .weak(),
+                            );
+                        }
+                    }
+                }
+                None => {
+                    ui.label(
+                        RichText::new(format!("  (not scanned) {}", path.display()))
+                            .monospace()
+                            .weak(),
+                    );
+                }
+            }
         }
     }
 

@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use vcd_core::{
     Backend, Coverage, DetonateOptions, Detonation, DirectoryReport, EngineReport, EngineStatus,
-    ScanReport, ScanScope, Scanner, Verdict, clamav_status, detect_support, detonate_with,
-    enable_windows_sandbox, install_portable_clamav,
+    ScanReport, ScanScope, Scanner, TimelineKind, Verdict, clamav_status, detect_support,
+    detonate_with, enable_windows_sandbox, install_portable_clamav,
 };
 
 fn main() -> ExitCode {
@@ -255,6 +255,18 @@ fn detonate_command(args: &[String]) -> ExitCode {
     }
 }
 
+fn timeline_kind(kind: TimelineKind) -> &'static str {
+    match kind {
+        TimelineKind::Process => "process",
+        TimelineKind::Connection => "connect",
+        TimelineKind::FileCreated => "file+",
+        TimelineKind::FileModified => "file~",
+        TimelineKind::SampleExit => "exit",
+        TimelineKind::Registry => "registry",
+        TimelineKind::Dns => "dns",
+    }
+}
+
 fn print_detonation(report: &Detonation) {
     println!("Sample     {}", report.sample.display());
     println!("Backend    {}", report.backend.as_str());
@@ -289,9 +301,10 @@ fn print_detonation(report: &Detonation) {
 
     println!();
     println!("Processes  {}", report.processes.len());
-    for process in report.processes.iter().take(20) {
+    for line in report.process_tree().iter().take(40) {
+        let process = line.process;
         println!(
-            "  pid {} (parent {}) {}{}",
+            "{indent}pid {} (parent {}) {}{}",
             process.pid,
             process.parent,
             process.name.as_deref().unwrap_or("?"),
@@ -299,8 +312,30 @@ fn print_detonation(report: &Detonation) {
                 .command
                 .as_deref()
                 .map(|command| format!("  {command}"))
-                .unwrap_or_default()
+                .unwrap_or_default(),
+            indent = "  ".repeat(line.depth + 1)
         );
+    }
+
+    let timeline = report.timeline();
+    if !timeline.is_empty() {
+        println!();
+        println!("Timeline   {} event(s)", timeline.len());
+        for event in timeline.iter().take(40) {
+            let at = match event.at_ms {
+                Some(millis) => format!("+{millis} ms"),
+                None => "end".to_string(),
+            };
+            let pid = event
+                .pid
+                .map(|pid| format!(" pid {pid}"))
+                .unwrap_or_default();
+            println!(
+                "  {at:<9} {:<9}{pid}  {}",
+                timeline_kind(event.kind),
+                event.detail
+            );
+        }
     }
 
     if report.connections.is_empty() {
@@ -326,8 +361,28 @@ fn print_detonation(report: &Detonation) {
         report.files_created.len(),
         report.files_modified.len()
     );
-    for path in report.files_created.iter().take(20) {
-        println!("  + {path}");
+    if report.file_events.is_empty() {
+        for path in report.files_created.iter().take(20) {
+            println!("  + {path}");
+        }
+    } else {
+        for file in report.file_events.iter().take(20) {
+            let at = match file.modified_ms {
+                Some(millis) => format!("+{millis} ms"),
+                None => "end".to_string(),
+            };
+            let hash = file
+                .sha256
+                .as_deref()
+                .map(|hash| format!("  sha256 {hash}"))
+                .unwrap_or_default();
+            println!(
+                "  {at:<9} {} {:>8} B{hash}  {}",
+                if file.created { "+" } else { "~" },
+                file.size,
+                file.path
+            );
+        }
     }
 
     println!("Registry   {} change(s)", report.registry_changed.len());
@@ -336,8 +391,26 @@ fn print_detonation(report: &Detonation) {
     }
 
     println!("Dropped    {} file(s) kept", report.dropped.len());
+    if let Some(error) = &report.dropped_scan_error {
+        println!("           scan failed: {error}");
+    }
     for path in &report.dropped {
-        println!("  - {}", path.display());
+        match report.dropped_report(path) {
+            Some(scan) => {
+                println!(
+                    "  {}  sha256 {}  {}",
+                    scan.verdict.label(),
+                    scan.hashes.sha256,
+                    path.display()
+                );
+                for engine in &scan.engines {
+                    for detection in &engine.detections {
+                        println!("      {}: {}", engine.engine, detection.detail);
+                    }
+                }
+            }
+            None => println!("  (not scanned) {}", path.display()),
+        }
     }
 
     println!();

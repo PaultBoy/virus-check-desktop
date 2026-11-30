@@ -138,6 +138,16 @@ lookups and dropped files (copied back for rescanning), and stop on a timeout.
 Registry changes are captured in Windows Sandbox only: Sandboxie virtualizes
 them into a hive this tool does not decode, and the report says so.
 
+The report answers what the sample did, not only what was observed: a process
+tree with command lines, a timeline ordered by milliseconds after the sample
+started (process starts, connections, file creation/modification, exit, and the
+end-of-run registry and DNS snapshots), and the files it left with size and
+SHA-256. The dropped files are scanned automatically after the run with the same
+engines as a normal scan, and each verdict and detection is shown next to the
+file. Files are found by snapshot, so they are not attributed to a process; DNS
+is the system cache at the end of the run, not per-process; and the 250 ms
+sampling can miss events that live less than that.
+
 Caveats the report states for itself: Sandboxie shares the kernel, its process
 list is polling-based so very short-lived processes can be missed, and no
 observed behaviour is not proof of benign behaviour. In Windows Sandbox the

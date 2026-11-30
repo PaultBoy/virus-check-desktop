@@ -2,7 +2,7 @@
 //! user. Technical content (engine facts, caveats, signatures) stays in
 //! English: it is data, not interface.
 
-use vcd_core::{InstallStep, Summary, Verdict};
+use vcd_core::{InstallStep, Summary, TimelineKind, Verdict};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lang {
@@ -222,11 +222,44 @@ impl Strings {
         }
     }
 
-    pub fn processes(&self, count: usize) -> String {
+    pub fn process_tree(&self, count: usize) -> String {
         match self.lang {
-            Lang::En => format!("processes ({count})"),
-            Lang::Es => format!("procesos ({count})"),
+            Lang::En => format!("process tree ({count})"),
+            Lang::Es => format!("árbol de procesos ({count})"),
         }
+    }
+
+    pub fn timeline(&self, count: usize) -> String {
+        match self.lang {
+            Lang::En => format!("timeline ({count})"),
+            Lang::Es => format!("línea de tiempo ({count})"),
+        }
+    }
+
+    pub fn timeline_kind(&self, kind: TimelineKind) -> &'static str {
+        match (self.lang, kind) {
+            (Lang::En, TimelineKind::Process) => "process",
+            (Lang::En, TimelineKind::Connection) => "connection",
+            (Lang::En, TimelineKind::FileCreated) => "file +",
+            (Lang::En, TimelineKind::FileModified) => "file ~",
+            (Lang::En, TimelineKind::SampleExit) => "exit",
+            (Lang::En, TimelineKind::Registry) => "registry",
+            (Lang::En, TimelineKind::Dns) => "dns",
+            (Lang::Es, TimelineKind::Process) => "proceso",
+            (Lang::Es, TimelineKind::Connection) => "conexión",
+            (Lang::Es, TimelineKind::FileCreated) => "archivo +",
+            (Lang::Es, TimelineKind::FileModified) => "archivo ~",
+            (Lang::Es, TimelineKind::SampleExit) => "salida",
+            (Lang::Es, TimelineKind::Registry) => "registro",
+            (Lang::Es, TimelineKind::Dns) => "dns",
+        }
+    }
+
+    pub fn dropped_scan_failed(&self) -> &'static str {
+        self.pick(
+            "dropped files could not be scanned",
+            "no se pudieron analizar los archivos dejados",
+        )
     }
 
     pub fn connections(&self, count: usize) -> String {
