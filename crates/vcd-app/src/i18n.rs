@@ -191,6 +191,10 @@ impl Strings {
         self.pick("backend", "aislamiento")
     }
 
+    pub fn sample(&self) -> &'static str {
+        self.pick("sample", "muestra")
+    }
+
     pub fn executed(&self, executed: bool, timed_out: bool, seconds: f64) -> String {
         let status = match (self.lang, executed) {
             (Lang::En, true) => "yes",

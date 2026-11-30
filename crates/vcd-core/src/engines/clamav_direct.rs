@@ -380,14 +380,21 @@ mod tests {
     /// the portable tree the app can create. The test used to hard-code Program
     /// Files, which on this machine has no `libclamav.dll`.
     fn installed_root() -> Option<PathBuf> {
-        let configured = std::env::var_os("VCD_CLAMAV_ROOT").map(PathBuf::from);
-        let system = PathBuf::from(r"C:\Program Files\ClamAV");
+        if let Some(configured) = std::env::var_os("VCD_CLAMAV_ROOT").map(PathBuf::from) {
+            assert!(
+                configured.join("libclamav.dll").is_file(),
+                "VCD_CLAMAV_ROOT has no libclamav.dll: {}",
+                configured.display()
+            );
+            return Some(configured);
+        }
 
-        configured
-            .into_iter()
-            .chain(std::iter::once(system))
-            .chain(crate::clamav_install::portable_root())
-            .find(|root| root.join("libclamav.dll").is_file())
+        let system = PathBuf::from(r"C:\Program Files\ClamAV");
+        system
+            .join("libclamav.dll")
+            .is_file()
+            .then_some(system)
+            .or_else(crate::clamav_install::portable_root)
     }
 
     #[test]

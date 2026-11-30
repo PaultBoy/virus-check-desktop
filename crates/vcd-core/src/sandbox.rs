@@ -164,6 +164,7 @@ impl<'de> Deserialize<'de> for FileEvents {
         D: Deserializer<'de>,
     {
         let values = match serde_json::Value::deserialize(deserializer)? {
+            serde_json::Value::Null => return Ok(Self::default()),
             serde_json::Value::Array(values) => values,
             _ => {
                 return Ok(Self {
@@ -297,19 +298,37 @@ impl Detonation {
     /// The processes as a forest: the sample first, then anything whose parent is
     /// not in the report. Cycles are broken instead of hanging the view.
     pub fn process_tree(&self) -> Vec<ProcessTreeLine<'_>> {
-        let pids: HashSet<u32> = self.processes.iter().map(|process| process.pid).collect();
-        let mut children: HashMap<u32, Vec<&SandboxProcess>> = HashMap::new();
-        let mut roots: Vec<&SandboxProcess> = Vec::new();
+        self.process_tree_rows()
+            .into_iter()
+            .map(|(depth, index)| ProcessTreeLine {
+                depth,
+                process: &self.processes[index],
+            })
+            .collect()
+    }
 
-        for process in &self.processes {
+    /// The tree as `(depth, process index)` pairs. The rows come from the same
+    /// traversal as `process_tree`, so a duplicate pid cannot point at a
+    /// different entry than the one the tree visited.
+    pub fn process_tree_indices(&self) -> Vec<(usize, usize)> {
+        self.process_tree_rows()
+    }
+
+    fn process_tree_rows(&self) -> Vec<(usize, usize)> {
+        let pids: HashSet<u32> = self.processes.iter().map(|process| process.pid).collect();
+        let mut children: HashMap<u32, Vec<usize>> = HashMap::new();
+        let mut roots: Vec<usize> = Vec::new();
+
+        for (index, process) in self.processes.iter().enumerate() {
             if process.parent == process.pid || !pids.contains(&process.parent) {
-                roots.push(process);
+                roots.push(index);
             } else {
-                children.entry(process.parent).or_default().push(process);
+                children.entry(process.parent).or_default().push(index);
             }
         }
 
-        roots.sort_by_key(|process| {
+        roots.sort_by_key(|&index| {
+            let process = &self.processes[index];
             (
                 Some(process.pid) != self.sample_pid,
                 process.first_seen_ms.unwrap_or(u64::MAX),
@@ -317,24 +336,26 @@ impl Detonation {
             )
         });
         for list in children.values_mut() {
-            list.sort_by_key(|process| (process.first_seen_ms.unwrap_or(u64::MAX), process.pid));
+            list.sort_by_key(|&index| {
+                let process = &self.processes[index];
+                (process.first_seen_ms.unwrap_or(u64::MAX), process.pid)
+            });
         }
 
-        fn drain<'a>(
-            stack: &mut Vec<(&'a SandboxProcess, usize)>,
-            children: &HashMap<u32, Vec<&'a SandboxProcess>>,
+        fn drain(
+            stack: &mut Vec<(usize, usize)>,
+            children: &HashMap<u32, Vec<usize>>,
+            processes: &[SandboxProcess],
             visited: &mut HashSet<u32>,
-            lines: &mut Vec<ProcessTreeLine<'a>>,
+            rows: &mut Vec<(usize, usize)>,
         ) {
-            while let Some((node, depth)) = stack.pop() {
-                if !visited.insert(node.pid) {
+            while let Some((index, depth)) = stack.pop() {
+                let process = &processes[index];
+                if !visited.insert(process.pid) {
                     continue;
                 }
-                lines.push(ProcessTreeLine {
-                    depth,
-                    process: node,
-                });
-                if let Some(kids) = children.get(&node.pid) {
+                rows.push((depth, index));
+                if let Some(kids) = children.get(&process.pid) {
                     for kid in kids.iter().rev() {
                         stack.push((*kid, depth + 1));
                     }
@@ -342,40 +363,34 @@ impl Detonation {
             }
         }
 
-        let mut lines = Vec::with_capacity(self.processes.len());
+        let mut rows = Vec::with_capacity(self.processes.len());
         let mut visited = HashSet::new();
-        let mut stack: Vec<(&SandboxProcess, usize)> = Vec::new();
+        let mut stack: Vec<(usize, usize)> = Vec::new();
         for root in roots.iter().rev() {
             stack.push((*root, 0));
         }
-        drain(&mut stack, &children, &mut visited, &mut lines);
+        drain(
+            &mut stack,
+            &children,
+            &self.processes,
+            &mut visited,
+            &mut rows,
+        );
         // A pure parent cycle has no root; every node still has to appear.
-        for process in &self.processes {
-            if !visited.contains(&process.pid) {
-                stack.push((process, 0));
-                drain(&mut stack, &children, &mut visited, &mut lines);
+        for index in 0..self.processes.len() {
+            if !visited.contains(&self.processes[index].pid) {
+                stack.push((index, 0));
+                drain(
+                    &mut stack,
+                    &children,
+                    &self.processes,
+                    &mut visited,
+                    &mut rows,
+                );
             }
         }
 
-        lines
-    }
-
-    /// The tree as `(depth, process index)` pairs, for a caller that renders it
-    /// many times and cannot store borrowed rows beside the detonation.
-    pub fn process_tree_indices(&self) -> Vec<(usize, usize)> {
-        let mut index_by_pid: HashMap<u32, usize> = HashMap::new();
-        for (index, process) in self.processes.iter().enumerate() {
-            index_by_pid.entry(process.pid).or_insert(index);
-        }
-
-        self.process_tree()
-            .into_iter()
-            .filter_map(|line| {
-                index_by_pid
-                    .get(&line.process.pid)
-                    .map(|index| (line.depth, *index))
-            })
-            .collect()
+        rows
     }
 
     /// Events in time order. End-of-run snapshots (registry, DNS) come last.
@@ -1246,6 +1261,22 @@ mod tests {
     }
 
     #[test]
+    fn a_null_file_events_field_is_absent_not_malformed() {
+        let path = report_path("file-events-null");
+        fs::write(
+            &path,
+            r#"{"executed":true,"finished":true,"file_events":null}"#,
+        )
+        .expect("write report");
+
+        let report = read_report(&path).expect("the report still parses");
+        assert!(report.file_events.events.is_empty());
+        assert_eq!(report.file_events.ignored, 0);
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
     fn a_non_array_file_events_field_is_ignored() {
         let path = report_path("file-events-object");
         fs::write(
@@ -1356,6 +1387,23 @@ mod tests {
             assert_eq!(line.depth, *depth);
             assert_eq!(line.process.pid, run.processes[*index].pid);
         }
+    }
+
+    #[test]
+    fn a_duplicate_pid_renders_the_entry_the_tree_visited() {
+        let mut run = detonation(
+            vec![
+                process(10, 1, Some(0)),
+                process(20, 1, Some(5)),
+                process(20, 10, Some(900)),
+            ],
+            Vec::new(),
+        );
+        run.sample_pid = Some(10);
+
+        let indices = run.process_tree_indices();
+        assert_eq!(indices, vec![(0, 0), (1, 2)]);
+        assert_eq!(run.processes[indices[1].1].first_seen_ms, Some(900));
     }
 
     #[test]

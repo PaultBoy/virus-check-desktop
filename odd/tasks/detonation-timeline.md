@@ -68,7 +68,7 @@ Checks: fmt, clippy `-D warnings`, **139 tests** (136 + 3, 2 ignored), release b
 L8. Pending items closed after the user asked how to review them.
 
 - Sandboxie exit code: the watcher now keeps the sample `Process` handle while it is alive and reads `GetExitCodeProcess` after it ends. `Process.ExitCode` is empty for an object obtained with `GetProcessById` in Windows PowerShell 5.1, so the Win32 call is the reliable path. Verified with a `.bat` that sleeps and does `exit /b 7`: the report says `exit code 7` and the timeline shows it.
-- Junctions: the watcher now walks the box with `Get-BoxFile`, which skips reparse points instead of `Get-ChildItem -Recurse` (PowerShell 5.1 recurses into a junction; reproduced with a temp junction). Verified with a sample that creates `%USERPROFILE%\vcd-junction` to an outside target: the junction exists in `C:\Sandbox\...` with the `ReparsePoint` attribute and does not appear in `files_created`, and the outside marker is not copied.
+- Junctions: the watcher now walks the box with `Get-BoxFile`, which skips reparse points instead of `Get-ChildItem -Recurse`. The old command did not follow a junction used as a child on this host (PowerShell 5.1.26100), but it did return a file symlink and `Copy-Item` followed it to the outside target; the walker now skips both. Verified with a sample that creates `%USERPROFILE%\vcd-junction` to an outside target: the junction exists in `C:\Sandbox\...` with the `ReparsePoint` attribute and does not appear in `files_created`, and the outside marker is not copied. The report now says that reparse points and hidden entries inside the box are not enumerated.
 - The manual ClamAV test was hard-coded to `C:\Program Files\ClamAV`, which on this machine has no `libclamav.dll`. It now picks `VCD_CLAMAV_ROOT`, the system install, or the portable tree, and passes against the portable install (10.5 s).
 - Still open, by design: the 250 ms polling can miss a sample that lives under ~2 s (a short `.bat` did); the report already states it. The timeline per-frame recompute and the malformed `file_events` element remain deferred.
 
@@ -80,3 +80,17 @@ L9. Closed the two remaining review items.
 - `file_events` is parsed element by element: one malformed entry, or a value that is not an array, is counted and reported as a caveat instead of making `read_report` return `None` and turning a real run into an empty timeout. `Detonation` carries `malformed_file_events`.
 - Verified: the malformed-entry and non-array tests, a real Windows Sandbox detonation through the CLI, and a GUI smoke capture showing the tree and timeline from the cached view. 144 tests (141 + 3, 2 ignored), fmt and clippy clean. Released as v0.1.20.
 - Still a stated limitation, not a defect: the 250 ms polling can miss a sample that lives less than ~2 s; the report says so.
+
+L10. Regression review of v0.1.19/v0.1.20. Native Gentle AI review stayed blocked (`immutable_review_transport_unsupported`, no authority); the manual risk/resilience/reliability lenses plus a refuter ran over `e4c9636..HEAD`. No BLOCKER or CRITICAL; the three fixes hold.
+
+Confirmed and fixed:
+- `process_tree_indices` mapped pid→first index while the tree could visit a later duplicate entry. Both now come from one index-based traversal; a hostile report with a repeated pid renders the entry the tree actually visited. Test added.
+- `file_events: null` was counted as one malformed event; it now means absent. Test added.
+- The L8 junction rationale was wrong for this host: PowerShell 5.1 did not follow a child junction, but it did return a file symlink and `Copy-Item` followed it outside. The log now says that; the walker still skips every reparse point. Call-site test added (two `Get-BoxFile $BoxRoot`, no `-Recurse`).
+- The detonation panel now prints its sample path, so a late report cannot be read under another selected file without showing which sample ran.
+- The Sandboxie caveat names reparse points and hidden entries that are not enumerated.
+- `VCD_CLAMAV_ROOT` set but invalid now fails the manual test with the path instead of silently falling back.
+
+Residual, stated: PID reuse can still lose an exit code if the sample dies before the handle is captured; the 250 ms polling can miss a <2 s sample; malformed `processes`/`connections` elements still void the Windows report (pre-existing, follow-up); copy/hash failures remain silent (pre-existing).
+
+Checks: fmt, clippy `-D warnings`, **147 tests** (144 + 3, 2 ignored), release build. Released as v0.1.21.

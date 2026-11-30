@@ -1017,6 +1017,11 @@ fn render_detonation(
         strings.backend(),
         detonation.backend.as_str()
     ));
+    ui.label(format!(
+        "{}: {}",
+        strings.sample(),
+        detonation.sample.display()
+    ));
     ui.label(strings.executed(
         detonation.executed,
         detonation.timed_out,

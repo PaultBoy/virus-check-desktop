@@ -154,6 +154,7 @@ pub(crate) fn detonate(
             }
         ),
         "registry writes are virtualized into the box's RegHive and are not decoded".to_string(),
+        "reparse points and hidden entries inside the box are not enumerated; a file behind them is not reported or copied".to_string(),
         super::POLLING_CAVEAT.to_string(),
         format!(
             "the box is kept at {} until it is deleted",
@@ -265,6 +266,12 @@ mod tests {
     fn the_watch_script_reads_the_sample_exit_code() {
         assert!(WATCH_SCRIPT.contains("GetExitCodeProcess"));
         assert!(WATCH_SCRIPT.contains("sample_exit_code"));
+    }
+
+    #[test]
+    fn both_box_snapshots_use_the_reparse_safe_walker() {
+        assert_eq!(WATCH_SCRIPT.matches("Get-BoxFile $BoxRoot").count(), 2);
+        assert!(!WATCH_SCRIPT.contains("-Recurse"));
     }
 
     #[test]
