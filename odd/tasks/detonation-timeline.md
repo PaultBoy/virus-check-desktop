@@ -73,3 +73,10 @@ L8. Pending items closed after the user asked how to review them.
 - Still open, by design: the 250 ms polling can miss a sample that lives under ~2 s (a short `.bat` did); the report already states it. The timeline per-frame recompute and the malformed `file_events` element remain deferred.
 
 Checks: fmt, clippy `-D warnings`, **141 tests** (138 + 3, 2 ignored), both manual ignored tests pass when run, release build. Released as v0.1.19.
+
+L9. Closed the two remaining review items.
+
+- The GUI computed `timeline()` and `process_tree()` on every repaint. It now computes both once when `Event::Detonation` arrives: the timeline is owned and the tree is stored as `(depth, index into processes)` so it does not borrow the detonation. The render path only reads the cache.
+- `file_events` is parsed element by element: one malformed entry, or a value that is not an array, is counted and reported as a caveat instead of making `read_report` return `None` and turning a real run into an empty timeout. `Detonation` carries `malformed_file_events`.
+- Verified: the malformed-entry and non-array tests, a real Windows Sandbox detonation through the CLI, and a GUI smoke capture showing the tree and timeline from the cached view. 144 tests (141 + 3, 2 ignored), fmt and clippy clean. Released as v0.1.20.
+- Still a stated limitation, not a defect: the 250 ms polling can miss a sample that lives less than ~2 s; the report says so.

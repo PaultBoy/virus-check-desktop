@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::report::DirectoryReport;
 
@@ -141,6 +141,51 @@ impl SandboxFileEvent {
     }
 }
 
+/// The guest's file-event list, parsed element by element. The report is hostile
+/// input: one malformed entry must not throw away every other observation.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct FileEvents {
+    pub events: Vec<SandboxFileEvent>,
+    pub ignored: usize,
+}
+
+impl Serialize for FileEvents {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        self.events.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for FileEvents {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let values = match serde_json::Value::deserialize(deserializer)? {
+            serde_json::Value::Array(values) => values,
+            _ => {
+                return Ok(Self {
+                    events: Vec::new(),
+                    ignored: 1,
+                });
+            }
+        };
+        let mut events = Vec::new();
+        let mut ignored = 0;
+
+        for value in values {
+            match serde_json::from_value(value) {
+                Ok(event) => events.push(event),
+                Err(_) => ignored += 1,
+            }
+        }
+
+        Ok(Self { events, ignored })
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(crate) struct SandboxReport {
     #[serde(default)]
@@ -164,7 +209,7 @@ pub(crate) struct SandboxReport {
     #[serde(default)]
     pub(crate) files_modified: Vec<String>,
     #[serde(default)]
-    pub(crate) file_events: Vec<SandboxFileEvent>,
+    pub(crate) file_events: FileEvents,
     #[serde(default)]
     pub(crate) registry_changed: Vec<String>,
     /// How the sample process ended, measured from the guest's own clock.
@@ -201,6 +246,9 @@ pub struct Detonation {
     /// could provide them.
     #[serde(default)]
     pub file_events: Vec<SandboxFileEvent>,
+    /// File events the guest wrote with a shape this version could not read.
+    #[serde(default)]
+    pub malformed_file_events: usize,
     pub registry_changed: Vec<String>,
     /// Host paths of dropped files copied out of the sandbox (max 10, 5 MiB each).
     pub dropped: Vec<PathBuf>,
@@ -310,6 +358,24 @@ impl Detonation {
         }
 
         lines
+    }
+
+    /// The tree as `(depth, process index)` pairs, for a caller that renders it
+    /// many times and cannot store borrowed rows beside the detonation.
+    pub fn process_tree_indices(&self) -> Vec<(usize, usize)> {
+        let mut index_by_pid: HashMap<u32, usize> = HashMap::new();
+        for (index, process) in self.processes.iter().enumerate() {
+            index_by_pid.entry(process.pid).or_insert(index);
+        }
+
+        self.process_tree()
+            .into_iter()
+            .filter_map(|line| {
+                index_by_pid
+                    .get(&line.process.pid)
+                    .map(|index| (line.depth, *index))
+            })
+            .collect()
     }
 
     /// Events in time order. End-of-run snapshots (registry, DNS) come last.
@@ -467,6 +533,12 @@ pub fn detonate_with(
     scan_dropped(&mut detonation);
     detonation.caveats.push(FILE_SNAPSHOT_CAVEAT.to_string());
     detonation.caveats.push(DNS_CAVEAT.to_string());
+    if detonation.malformed_file_events > 0 {
+        detonation.caveats.push(format!(
+            "{} malformed file event(s) were ignored",
+            detonation.malformed_file_events
+        ));
+    }
     Ok(detonation)
 }
 
@@ -599,6 +671,7 @@ fn detonate_windows(sample: &Path, options: &DetonateOptions) -> Result<Detonati
 
     let report = report.unwrap_or_default();
     let dropped = dropped_files(&out.join("dropped"));
+    let malformed_file_events = report.file_events.ignored;
 
     let mut caveats = vec![format!(
         "networking {}",
@@ -651,7 +724,8 @@ fn detonate_windows(sample: &Path, options: &DetonateOptions) -> Result<Detonati
         dns: report.dns,
         files_created: report.files_created,
         files_modified: report.files_modified,
-        file_events: report.file_events,
+        file_events: report.file_events.events,
+        malformed_file_events,
         registry_changed: report.registry_changed,
         dropped,
         dropped_scan: None,
@@ -749,7 +823,7 @@ pub(crate) fn read_report(path: &Path) -> Option<SandboxReport> {
     report.dns.truncate(MAX_REPORT_ENTRIES);
     report.files_created.truncate(MAX_REPORT_ENTRIES);
     report.files_modified.truncate(MAX_REPORT_ENTRIES);
-    report.file_events.truncate(MAX_REPORT_ENTRIES);
+    report.file_events.events.truncate(MAX_REPORT_ENTRIES);
     report.registry_changed.truncate(MAX_REPORT_ENTRIES);
     Some(report)
 }
@@ -1156,6 +1230,38 @@ mod tests {
     }
 
     #[test]
+    fn a_malformed_file_event_is_ignored_instead_of_voiding_the_report() {
+        let path = report_path("malformed-events");
+        fs::write(
+            &path,
+            r#"{"executed":true,"finished":true,"file_events":[{"path":"C:\\ok.bin","created":true,"size":1},{"size":2}]}"#,
+        )
+        .expect("write report");
+
+        let report = read_report(&path).expect("the report still parses");
+        assert_eq!(report.file_events.events.len(), 1);
+        assert_eq!(report.file_events.ignored, 1);
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_non_array_file_events_field_is_ignored() {
+        let path = report_path("file-events-object");
+        fs::write(
+            &path,
+            r#"{"executed":true,"finished":true,"file_events":{}}"#,
+        )
+        .expect("write report");
+
+        let report = read_report(&path).expect("the report still parses");
+        assert!(report.file_events.events.is_empty());
+        assert_eq!(report.file_events.ignored, 1);
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
     fn an_oversized_report_is_rejected_instead_of_parsed() {
         let path = report_path("huge");
         let padding = "a".repeat(MAX_REPORT_BYTES as usize + 1);
@@ -1197,6 +1303,7 @@ mod tests {
             files_created: Vec::new(),
             files_modified: Vec::new(),
             file_events: Vec::new(),
+            malformed_file_events: 0,
             registry_changed: Vec::new(),
             dropped: Vec::new(),
             dropped_scan: None,
@@ -1227,6 +1334,28 @@ mod tests {
             .map(|line| (line.depth, line.process.pid))
             .collect();
         assert_eq!(shape, vec![(0, 10), (1, 11), (2, 12), (0, 20)]);
+    }
+
+    #[test]
+    fn the_process_tree_indices_match_the_tree() {
+        let mut run = detonation(
+            vec![
+                process(10, 1, Some(0)),
+                process(11, 10, Some(100)),
+                process(12, 11, Some(200)),
+                process(20, 5, Some(50)),
+            ],
+            Vec::new(),
+        );
+        run.sample_pid = Some(10);
+
+        let lines = run.process_tree();
+        let indices = run.process_tree_indices();
+        assert_eq!(lines.len(), indices.len());
+        for (line, (depth, index)) in lines.iter().zip(&indices) {
+            assert_eq!(line.depth, *depth);
+            assert_eq!(line.process.pid, run.processes[*index].pid);
+        }
     }
 
     #[test]

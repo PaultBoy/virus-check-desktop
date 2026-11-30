@@ -17,8 +17,8 @@ use eframe::egui::{self, Color32, RichText};
 use i18n::Strings;
 use vcd_core::{
     Backend, ClamavStatus, Coverage, DetonateOptions, Detonation, InstallStep, SandboxSupport,
-    ScanReport, Severity, Summary, TimelineKind, Verdict, clamav_status, detect_support,
-    enable_windows_sandbox,
+    ScanReport, Severity, Summary, TimelineEvent, TimelineKind, Verdict, clamav_status,
+    detect_support, enable_windows_sandbox,
 };
 
 use worker::{Command, Event, Worker};
@@ -114,6 +114,14 @@ enum Phase {
     Done,
 }
 
+/// The derived view of a detonation, computed once when it arrives. `timeline`
+/// owns its strings; `tree` holds `(depth, index into detonation.processes)` so
+/// it can live next to the detonation without borrowing it.
+struct DetonationView {
+    timeline: Vec<TimelineEvent>,
+    tree: Vec<(usize, usize)>,
+}
+
 struct App {
     worker: Worker,
     phase: Phase,
@@ -128,6 +136,7 @@ struct App {
     scan_elapsed: Option<Duration>,
     detonating: bool,
     detonation: Option<Detonation>,
+    detonation_view: Option<DetonationView>,
     support: SandboxSupport,
     clamav: ClamavStatus,
     installing_clamav: bool,
@@ -172,6 +181,7 @@ impl App {
             scan_elapsed: None,
             detonating: false,
             detonation: None,
+            detonation_view: None,
             support: detect_support(),
             clamav: {
                 let status = clamav_status();
@@ -227,6 +237,11 @@ impl App {
         self.worker.send(Command::ScanFolder(path));
     }
 
+    fn clear_detonation(&mut self) {
+        self.detonation = None;
+        self.detonation_view = None;
+    }
+
     fn reset(&mut self, path: &Path) {
         self.files.clear();
         self.errors.clear();
@@ -234,7 +249,7 @@ impl App {
         self.total = 0;
         self.finished = None;
         self.failure = None;
-        self.detonation = None;
+        self.clear_detonation();
         self.detonating = false;
         self.notice = None;
         self.root = if path.is_dir() {
@@ -299,6 +314,11 @@ impl App {
                 Event::Detonation(report) => {
                     self.detonating = false;
                     self.detonation = Some(*report);
+                    self.detonation_view =
+                        self.detonation.as_ref().map(|detonation| DetonationView {
+                            timeline: detonation.timeline(),
+                            tree: detonation.process_tree_indices(),
+                        });
                     self.show_sandbox_prompt = false;
                     self.sandbox_error = None;
                 }
@@ -365,7 +385,7 @@ impl App {
 
     fn start_detonation(&mut self, index: usize, backend: Backend) {
         let path = self.files[index].target.clone();
-        self.detonation = None;
+        self.clear_detonation();
         self.detonating = true;
         self.worker
             .send(Command::Detonate(path, DetonateOptions::default(), backend));
@@ -743,7 +763,7 @@ impl App {
 
         if let Some(index) = clicked {
             if self.selected != Some(index) {
-                self.detonation = None;
+                self.clear_detonation();
             }
             self.selected = Some(index);
         }
@@ -873,7 +893,7 @@ impl App {
                 }
 
                 if let Some(detonation) = &self.detonation {
-                    render_detonation(ui, detonation, &self.strings);
+                    render_detonation(ui, detonation, self.detonation_view.as_ref(), &self.strings);
                 }
 
                 ui.separator();
@@ -984,7 +1004,12 @@ fn timeline_time(at_ms: Option<i64>, kind: TimelineKind) -> String {
     }
 }
 
-fn render_detonation(ui: &mut egui::Ui, detonation: &Detonation, strings: &Strings) {
+fn render_detonation(
+    ui: &mut egui::Ui,
+    detonation: &Detonation,
+    view: Option<&DetonationView>,
+    strings: &Strings,
+) {
     ui.separator();
     ui.label(RichText::new(strings.detonation_title()).strong());
     ui.label(format!(
@@ -1008,8 +1033,11 @@ fn render_detonation(ui: &mut egui::Ui, detonation: &Detonation, strings: &Strin
 
     if !detonation.processes.is_empty() {
         ui.label(strings.process_tree(detonation.processes.len()));
-        for line in detonation.process_tree().iter().take(20) {
-            let process = line.process;
+        let tree = view.map(|view| view.tree.as_slice()).unwrap_or(&[]);
+        for (depth, index) in tree.iter().take(20) {
+            let Some(process) = detonation.processes.get(*index) else {
+                continue;
+            };
             let command = process
                 .command
                 .as_deref()
@@ -1018,7 +1046,7 @@ fn render_detonation(ui: &mut egui::Ui, detonation: &Detonation, strings: &Strin
             ui.label(
                 RichText::new(format!(
                     "{}{} (pid {}){command}",
-                    "    ".repeat(line.depth),
+                    "    ".repeat(*depth),
                     process.name.as_deref().unwrap_or("?"),
                     process.pid
                 ))
@@ -1042,7 +1070,7 @@ fn render_detonation(ui: &mut egui::Ui, detonation: &Detonation, strings: &Strin
         }
     }
 
-    let timeline = detonation.timeline();
+    let timeline = view.map(|view| view.timeline.as_slice()).unwrap_or(&[]);
     if !timeline.is_empty() {
         ui.label(strings.timeline(timeline.len()));
         for event in timeline.iter().take(30) {
