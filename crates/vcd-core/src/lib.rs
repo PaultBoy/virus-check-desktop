@@ -21,8 +21,9 @@ pub mod verdict;
 pub(crate) mod test_support;
 
 pub use sandbox::{
-    Backend, DetonateOptions, Detonation, Edition, SandboxError, SandboxSupport, detect_support,
-    detonate, detonate_with, enable_windows_sandbox, install_sandboxie,
+    Backend, DetonateOptions, Detonation, Edition, ProcessTreeLine, SandboxError, SandboxFileEvent,
+    SandboxSupport, TimelineEvent, TimelineKind, detect_support, detonate, detonate_with,
+    enable_windows_sandbox, install_sandboxie,
 };
 
 pub use clamav_install::{

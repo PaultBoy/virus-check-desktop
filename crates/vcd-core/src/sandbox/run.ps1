@@ -34,6 +34,7 @@ $state = [ordered]@{
     dns              = @()
     files_created    = @()
     files_modified   = @()
+    file_events      = @()
     registry_changed = @()
 }
 
@@ -161,11 +162,12 @@ try {
 if ($null -ne $sampleProcess) {
     $state.sample_pid = $sampleProcess.Id
     $state.processes += [ordered]@{
-        pid     = $sampleProcess.Id
-        parent  = $PID
-        name    = $sampleProcess.ProcessName
-        path    = Clip $sample.FullName 260
-        command = Clip $sample.FullName 300
+        pid           = $sampleProcess.Id
+        parent        = $PID
+        name          = $sampleProcess.ProcessName
+        path          = Clip $sample.FullName 260
+        command       = Clip $sample.FullName 300
+        first_seen_ms = 0
     }
 }
 
@@ -185,11 +187,12 @@ while ((Get-Date) -lt $deadline) {
             if ($null -ne ($state.processes | Where-Object { $_.pid -eq $process.ProcessId } | Select-Object -First 1)) { continue }
 
             $state.processes += [ordered]@{
-                pid     = $process.ProcessId
-                parent  = $process.ParentProcessId
-                name    = $process.Name
-                path    = Clip $process.ExecutablePath 260
-                command = Clip $process.CommandLine 300
+                pid           = $process.ProcessId
+                parent        = $process.ParentProcessId
+                name          = $process.Name
+                path          = Clip $process.ExecutablePath 260
+                command       = Clip $process.CommandLine 300
+                first_seen_ms = [int]((Get-Date) - $sampleStarted).TotalMilliseconds
             }
         }
     }
@@ -206,9 +209,10 @@ while ((Get-Date) -lt $deadline) {
         if (-not $knownConnections.ContainsKey($key)) {
             $knownConnections[$key] = $true
             $state.connections += [ordered]@{
-                remote = "$($connection.RemoteAddress):$($connection.RemotePort)"
-                pid    = $connection.OwningProcess
-                state  = "$($connection.State)"
+                remote        = "$($connection.RemoteAddress):$($connection.RemotePort)"
+                pid           = $connection.OwningProcess
+                state         = "$($connection.State)"
+                first_seen_ms = [int]((Get-Date) - $sampleStarted).TotalMilliseconds
             }
         }
     }
@@ -226,21 +230,37 @@ $state.dns = @(Get-DnsClientCache -ErrorAction SilentlyContinue |
 
 $afterFiles = Snapshot-Files
 $copied = 0
+$hashed = 0
 foreach ($path in $afterFiles.Keys) {
-    if ($beforeFiles.ContainsKey($path)) {
-        if ($beforeFiles[$path] -ne $afterFiles[$path]) {
-            $state.files_modified += $path
-        }
-        continue
+    $known = $beforeFiles.ContainsKey($path)
+    if ($known -and $beforeFiles[$path] -eq $afterFiles[$path]) { continue }
+
+    $info = Get-Item -LiteralPath $path -ErrorAction SilentlyContinue
+    if ($known) {
+        $state.files_modified += $path
+    } else {
+        $state.files_created += $path
     }
 
-    $state.files_created += $path
-    if ($copied -lt 10) {
-        $info = Get-Item -LiteralPath $path -ErrorAction SilentlyContinue
-        if ($info -and $info.Length -le 5MB) {
-            Copy-Item -LiteralPath $path -Destination (Join-Path $droppedDir ('{0:D2}_{1}' -f $copied, $info.Name)) -ErrorAction SilentlyContinue
-            $copied++
+    $hash = $null
+    if (-not $known -and $null -ne $info -and $info.Length -le 5MB -and $hashed -lt 20) {
+        $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash
+        $hashed++
+    }
+
+    if ($null -ne $info -and $state.file_events.Count -lt 500) {
+        $state.file_events += [ordered]@{
+            path        = $path
+            created     = (-not $known)
+            size        = [int64]$info.Length
+            modified_ms = [int64](($info.LastWriteTime - $sampleStarted).TotalMilliseconds)
+            sha256      = $hash
         }
+    }
+
+    if (-not $known -and $copied -lt 10 -and $info -and $info.Length -le 5MB) {
+        Copy-Item -LiteralPath $path -Destination (Join-Path $droppedDir ('{0:D2}_{1}' -f $copied, $info.Name)) -ErrorAction SilentlyContinue
+        $copied++
     }
 }
 

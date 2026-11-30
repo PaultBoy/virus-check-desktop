@@ -190,8 +190,14 @@ pub(crate) fn detonate(
         dns: report.dns,
         files_created: report.files_created,
         files_modified: report.files_modified,
+        file_events: report.file_events,
         registry_changed: report.registry_changed,
         dropped,
+        dropped_scan: None,
+        dropped_scan_error: None,
+        sample_pid: report.sample_pid,
+        sample_exit_ms: report.sample_exit_ms,
+        sample_exit_code: report.sample_exit_code,
         caveats,
     })
 }
@@ -247,6 +253,20 @@ mod tests {
     fn the_scope_filter_compares_literally() {
         assert!(!WATCH_SCRIPT.contains("-like \"*$sampleName*\""));
         assert!(WATCH_SCRIPT.contains("$process.command.Contains($Sample)"));
+    }
+
+    #[test]
+    fn a_process_seen_during_launch_is_recorded() {
+        let launch = WATCH_SCRIPT
+            .find("Add-Process $process")
+            .expect("launch window records the process");
+        let observation = WATCH_SCRIPT
+            .find("$deadline = (Get-Date).AddSeconds($Seconds)")
+            .expect("observation loop");
+        assert!(
+            launch < observation,
+            "the launch window must record before the observation loop"
+        );
     }
 
     #[test]

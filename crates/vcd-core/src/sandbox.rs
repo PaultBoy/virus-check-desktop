@@ -13,6 +13,7 @@
 //! - Only types Windows can execute are run; anything else is reported as
 //!   unsupported instead of faking a detonation.
 
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -20,6 +21,8 @@ use std::process::Command;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+
+use crate::report::DirectoryReport;
 
 mod capabilities;
 mod sandboxie;
@@ -81,6 +84,9 @@ pub struct SandboxProcess {
     pub path: Option<String>,
     #[serde(default)]
     pub command: Option<String>,
+    /// Milliseconds after the sample started when this process was first seen.
+    #[serde(default)]
+    pub first_seen_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -89,6 +95,25 @@ pub struct SandboxConnection {
     pub pid: u32,
     #[serde(default)]
     pub state: String,
+    /// Milliseconds after the sample started when this connection was first seen.
+    #[serde(default)]
+    pub first_seen_ms: Option<u64>,
+}
+
+/// One file the sample created or modified, with the detail the snapshot knows.
+/// `files_created`/`files_modified` stay as plain path lists for compatibility;
+/// this is the richer view.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SandboxFileEvent {
+    pub path: String,
+    pub created: bool,
+    #[serde(default)]
+    pub size: u64,
+    /// Milliseconds after the sample started, from the file's own mtime.
+    #[serde(default)]
+    pub modified_ms: Option<i64>,
+    #[serde(default)]
+    pub sha256: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -113,6 +138,8 @@ pub(crate) struct SandboxReport {
     pub(crate) files_created: Vec<String>,
     #[serde(default)]
     pub(crate) files_modified: Vec<String>,
+    #[serde(default)]
+    pub(crate) file_events: Vec<SandboxFileEvent>,
     #[serde(default)]
     pub(crate) registry_changed: Vec<String>,
     /// How the sample process ended, measured from the guest's own clock.
@@ -145,10 +172,223 @@ pub struct Detonation {
     pub dns: Vec<String>,
     pub files_created: Vec<String>,
     pub files_modified: Vec<String>,
+    /// Created/modified files with size, relative time and hash, when the guest
+    /// could provide them.
+    #[serde(default)]
+    pub file_events: Vec<SandboxFileEvent>,
     pub registry_changed: Vec<String>,
     /// Host paths of dropped files copied out of the sandbox (max 10, 5 MiB each).
     pub dropped: Vec<PathBuf>,
+    /// The post-run scan of `dropped`, with the same engines as a normal scan.
+    #[serde(default)]
+    pub dropped_scan: Option<DirectoryReport>,
+    #[serde(default)]
+    pub dropped_scan_error: Option<String>,
+    #[serde(default)]
+    pub sample_pid: Option<u32>,
+    #[serde(default)]
+    pub sample_exit_ms: Option<u64>,
+    #[serde(default)]
+    pub sample_exit_code: Option<i64>,
     pub caveats: Vec<String>,
+}
+
+/// One event in the run's timeline. `at_ms` is milliseconds after the sample
+/// started; `None` marks an end-of-run snapshot that has no time of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TimelineKind {
+    Process,
+    Connection,
+    FileCreated,
+    FileModified,
+    SampleExit,
+    Registry,
+    Dns,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TimelineEvent {
+    pub at_ms: Option<i64>,
+    pub kind: TimelineKind,
+    pub pid: Option<u32>,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct ProcessTreeLine<'a> {
+    pub depth: usize,
+    pub process: &'a SandboxProcess,
+}
+
+impl Detonation {
+    /// The processes as a forest: the sample first, then anything whose parent is
+    /// not in the report. Cycles are broken instead of hanging the view.
+    pub fn process_tree(&self) -> Vec<ProcessTreeLine<'_>> {
+        let pids: HashSet<u32> = self.processes.iter().map(|process| process.pid).collect();
+        let mut children: HashMap<u32, Vec<&SandboxProcess>> = HashMap::new();
+        let mut roots: Vec<&SandboxProcess> = Vec::new();
+
+        for process in &self.processes {
+            if process.parent == process.pid || !pids.contains(&process.parent) {
+                roots.push(process);
+            } else {
+                children.entry(process.parent).or_default().push(process);
+            }
+        }
+
+        roots.sort_by_key(|process| {
+            (
+                Some(process.pid) != self.sample_pid,
+                process.first_seen_ms.unwrap_or(u64::MAX),
+                process.pid,
+            )
+        });
+        for list in children.values_mut() {
+            list.sort_by_key(|process| (process.first_seen_ms.unwrap_or(u64::MAX), process.pid));
+        }
+
+        fn walk<'a>(
+            node: &'a SandboxProcess,
+            depth: usize,
+            children: &HashMap<u32, Vec<&'a SandboxProcess>>,
+            visited: &mut HashSet<u32>,
+            lines: &mut Vec<ProcessTreeLine<'a>>,
+        ) {
+            if !visited.insert(node.pid) {
+                return;
+            }
+            lines.push(ProcessTreeLine {
+                depth,
+                process: node,
+            });
+            if let Some(kids) = children.get(&node.pid) {
+                for kid in kids {
+                    walk(kid, depth + 1, children, visited, lines);
+                }
+            }
+        }
+
+        let mut lines = Vec::with_capacity(self.processes.len());
+        let mut visited = HashSet::new();
+        for root in roots {
+            walk(root, 0, &children, &mut visited, &mut lines);
+        }
+        // A pure parent cycle has no root; every node still has to appear.
+        for process in &self.processes {
+            if !visited.contains(&process.pid) {
+                walk(process, 0, &children, &mut visited, &mut lines);
+            }
+        }
+
+        lines
+    }
+
+    /// Events in time order. End-of-run snapshots (registry, DNS) come last.
+    pub fn timeline(&self) -> Vec<TimelineEvent> {
+        let mut events = Vec::new();
+
+        for process in &self.processes {
+            let name = process.name.as_deref().unwrap_or("?");
+            let detail = match process.command.as_deref().filter(|text| !text.is_empty()) {
+                Some(command) => format!("{name}: {command}"),
+                None => name.to_string(),
+            };
+            events.push(TimelineEvent {
+                at_ms: process.first_seen_ms.map(|millis| millis as i64),
+                kind: TimelineKind::Process,
+                pid: Some(process.pid),
+                detail,
+            });
+        }
+
+        for connection in &self.connections {
+            events.push(TimelineEvent {
+                at_ms: connection.first_seen_ms.map(|millis| millis as i64),
+                kind: TimelineKind::Connection,
+                pid: Some(connection.pid),
+                detail: format!("{} ({})", connection.remote, connection.state),
+            });
+        }
+
+        if self.file_events.is_empty() {
+            for path in &self.files_created {
+                events.push(TimelineEvent {
+                    at_ms: None,
+                    kind: TimelineKind::FileCreated,
+                    pid: None,
+                    detail: path.clone(),
+                });
+            }
+            for path in &self.files_modified {
+                events.push(TimelineEvent {
+                    at_ms: None,
+                    kind: TimelineKind::FileModified,
+                    pid: None,
+                    detail: path.clone(),
+                });
+            }
+        } else {
+            for file in &self.file_events {
+                events.push(TimelineEvent {
+                    at_ms: file.modified_ms,
+                    kind: if file.created {
+                        TimelineKind::FileCreated
+                    } else {
+                        TimelineKind::FileModified
+                    },
+                    pid: None,
+                    detail: format!("{} ({} bytes)", file.path, file.size),
+                });
+            }
+        }
+
+        if let Some(exit_ms) = self.sample_exit_ms {
+            events.push(TimelineEvent {
+                at_ms: Some(exit_ms as i64),
+                kind: TimelineKind::SampleExit,
+                pid: self.sample_pid,
+                detail: match self.sample_exit_code {
+                    Some(code) => format!("exit code {code}"),
+                    None => "exited".to_string(),
+                },
+            });
+        }
+
+        for change in &self.registry_changed {
+            events.push(TimelineEvent {
+                at_ms: None,
+                kind: TimelineKind::Registry,
+                pid: None,
+                detail: change.clone(),
+            });
+        }
+
+        for entry in &self.dns {
+            events.push(TimelineEvent {
+                at_ms: None,
+                kind: TimelineKind::Dns,
+                pid: None,
+                detail: entry.clone(),
+            });
+        }
+
+        events.sort_by(|left, right| match (left.at_ms, right.at_ms) {
+            (Some(left), Some(right)) => left.cmp(&right),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => std::cmp::Ordering::Equal,
+        });
+        events
+    }
+
+    /// The post-run scan of one dropped file, matched by path.
+    pub fn dropped_report(&self, path: &Path) -> Option<&crate::report::ScanReport> {
+        self.dropped_scan
+            .as_ref()?
+            .files
+            .iter()
+            .find(|report| report.target.as_path() == path)
+    }
 }
 
 pub fn detonate(sample: &Path, options: &DetonateOptions) -> Result<Detonation, SandboxError> {
@@ -167,17 +407,41 @@ pub fn detonate_with(
     let _lock = DetonationLock::acquire()
         .ok_or_else(|| SandboxError::Launch("another detonation is already running".to_string()))?;
 
-    match backend {
-        Backend::WindowsSandbox => detonate_windows(sample, options),
+    let mut detonation = match backend {
+        Backend::WindowsSandbox => detonate_windows(sample, options)?,
         Backend::Sandboxie => {
             let paths = sandboxie::discover().ok_or_else(|| {
                 SandboxError::Launch(
                     "Sandboxie-Plus is not installed (Start.exe not found)".to_string(),
                 )
             })?;
-            sandboxie::detonate(sample, options, &paths)
+            sandboxie::detonate(sample, options, &paths)?
         }
+    };
+
+    scan_dropped(&mut detonation);
+    Ok(detonation)
+}
+
+/// The files the sample left are scanned with the same engines as a normal scan,
+/// so the report answers "what did it drop" and not only "where".
+fn scan_dropped(detonation: &mut Detonation) {
+    let Some(directory) = dropped_directory(&detonation.dropped).map(Path::to_path_buf) else {
+        return;
+    };
+
+    let scanner = crate::scanner::Scanner::with_local_engines(crate::scanner::ScanScope::Tree);
+    match scanner.scan_directory(&directory) {
+        Ok(report) => detonation.dropped_scan = Some(report),
+        Err(error) => detonation.dropped_scan_error = Some(error.to_string()),
     }
+}
+
+/// The folder the kept files came from. Windows Sandbox copies them under
+/// `out/dropped`; Sandboxie uses `workspace/dropped`, so the parent of a kept
+/// file is the only path both backends agree on.
+fn dropped_directory(dropped: &[PathBuf]) -> Option<&Path> {
+    dropped.first()?.parent()
 }
 
 fn detonate_windows(sample: &Path, options: &DetonateOptions) -> Result<Detonation, SandboxError> {
@@ -305,8 +569,14 @@ fn detonate_windows(sample: &Path, options: &DetonateOptions) -> Result<Detonati
         dns: report.dns,
         files_created: report.files_created,
         files_modified: report.files_modified,
+        file_events: report.file_events,
         registry_changed: report.registry_changed,
         dropped,
+        dropped_scan: None,
+        dropped_scan_error: None,
+        sample_pid: report.sample_pid,
+        sample_exit_ms: report.sample_exit_ms,
+        sample_exit_code: report.sample_exit_code,
         caveats,
     })
 }
@@ -397,6 +667,7 @@ pub(crate) fn read_report(path: &Path) -> Option<SandboxReport> {
     report.dns.truncate(MAX_REPORT_ENTRIES);
     report.files_created.truncate(MAX_REPORT_ENTRIES);
     report.files_modified.truncate(MAX_REPORT_ENTRIES);
+    report.file_events.truncate(MAX_REPORT_ENTRIES);
     report.registry_changed.truncate(MAX_REPORT_ENTRIES);
     Some(report)
 }
@@ -716,6 +987,7 @@ mod tests {
                     name: Some("sample.exe".to_string()),
                     path: None,
                     command: None,
+                    first_seen_ms: Some(0),
                 },
                 SandboxProcess {
                     pid: 11,
@@ -723,6 +995,7 @@ mod tests {
                     name: None,
                     path: None,
                     command: None,
+                    first_seen_ms: Some(100),
                 },
                 SandboxProcess {
                     pid: 20,
@@ -730,6 +1003,7 @@ mod tests {
                     name: None,
                     path: None,
                     command: None,
+                    first_seen_ms: Some(50),
                 },
             ],
             ..Default::default()
@@ -800,5 +1074,158 @@ mod tests {
         assert!(read_report(&path).is_none());
 
         let _ = fs::remove_file(&path);
+    }
+
+    fn process(pid: u32, parent: u32, first_seen_ms: Option<u64>) -> SandboxProcess {
+        SandboxProcess {
+            pid,
+            parent,
+            name: Some(format!("p{pid}.exe")),
+            path: None,
+            command: None,
+            first_seen_ms,
+        }
+    }
+
+    fn detonation(
+        processes: Vec<SandboxProcess>,
+        connections: Vec<SandboxConnection>,
+    ) -> Detonation {
+        Detonation {
+            sample: PathBuf::from(r"C:\samples\sample.exe"),
+            workspace: PathBuf::from(r"C:\work"),
+            backend: Backend::WindowsSandbox,
+            network_enabled: false,
+            executed: true,
+            unsupported: None,
+            error: None,
+            timed_out: false,
+            duration_ms: 0,
+            processes,
+            connections,
+            dns: Vec::new(),
+            files_created: Vec::new(),
+            files_modified: Vec::new(),
+            file_events: Vec::new(),
+            registry_changed: Vec::new(),
+            dropped: Vec::new(),
+            dropped_scan: None,
+            dropped_scan_error: None,
+            sample_pid: None,
+            sample_exit_ms: None,
+            sample_exit_code: None,
+            caveats: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_process_tree_puts_children_under_their_parent() {
+        let mut run = detonation(
+            vec![
+                process(10, 1, Some(0)),
+                process(11, 10, Some(100)),
+                process(12, 11, Some(200)),
+                process(20, 5, Some(50)),
+            ],
+            Vec::new(),
+        );
+        run.sample_pid = Some(10);
+
+        let shape: Vec<(usize, u32)> = run
+            .process_tree()
+            .iter()
+            .map(|line| (line.depth, line.process.pid))
+            .collect();
+        assert_eq!(shape, vec![(0, 10), (1, 11), (2, 12), (0, 20)]);
+    }
+
+    #[test]
+    fn a_parent_cycle_still_lists_every_process_once() {
+        let run = detonation(
+            vec![process(1, 2, Some(0)), process(2, 1, Some(10))],
+            Vec::new(),
+        );
+
+        let mut pids: Vec<u32> = run
+            .process_tree()
+            .iter()
+            .map(|line| line.process.pid)
+            .collect();
+        pids.sort_unstable();
+        assert_eq!(pids, vec![1, 2]);
+    }
+
+    #[test]
+    fn the_timeline_orders_events_and_puts_snapshots_last() {
+        let mut run = detonation(
+            vec![process(10, 1, Some(0)), process(11, 10, Some(500))],
+            vec![SandboxConnection {
+                remote: "1.2.3.4:443".to_string(),
+                pid: 11,
+                state: "Established".to_string(),
+                first_seen_ms: Some(250),
+            }],
+        );
+        run.sample_pid = Some(10);
+        run.sample_exit_ms = Some(1000);
+        run.sample_exit_code = Some(0);
+        run.file_events = vec![SandboxFileEvent {
+            path: r"C:\created.bin".to_string(),
+            created: true,
+            size: 3,
+            modified_ms: Some(300),
+            sha256: None,
+        }];
+        run.registry_changed = vec![r"HKCU\...\Run\x = y".to_string()];
+        run.dns = vec!["example.com".to_string()];
+
+        let timeline = run.timeline();
+        let times: Vec<Option<i64>> = timeline.iter().map(|event| event.at_ms).collect();
+        assert_eq!(
+            times,
+            vec![
+                Some(0),
+                Some(250),
+                Some(300),
+                Some(500),
+                Some(1000),
+                None,
+                None
+            ]
+        );
+        assert_eq!(timeline[1].kind, TimelineKind::Connection);
+        assert_eq!(timeline[4].kind, TimelineKind::SampleExit);
+        assert_eq!(timeline[5].kind, TimelineKind::Registry);
+        assert_eq!(timeline[6].kind, TimelineKind::Dns);
+    }
+
+    #[test]
+    fn the_timeline_falls_back_to_the_old_file_lists() {
+        let mut run = detonation(Vec::new(), Vec::new());
+        run.files_created = vec![r"C:\created.bin".to_string()];
+        run.files_modified = vec![r"C:\modified.txt".to_string()];
+
+        let timeline = run.timeline();
+        assert_eq!(timeline.len(), 2);
+        assert!(timeline.iter().all(|event| event.at_ms.is_none()));
+        assert_eq!(timeline[0].kind, TimelineKind::FileCreated);
+        assert_eq!(timeline[1].kind, TimelineKind::FileModified);
+    }
+
+    #[test]
+    fn dropped_scan_uses_the_folder_the_kept_files_came_from() {
+        let dropped = vec![PathBuf::from(r"C:\work\out\dropped\00_a.txt")];
+        assert_eq!(
+            dropped_directory(&dropped),
+            Some(Path::new(r"C:\work\out\dropped"))
+        );
+        assert_eq!(dropped_directory(&[]), None);
+    }
+
+    #[test]
+    fn the_guest_script_reports_relative_times_and_file_details() {
+        assert!(RUN_SCRIPT.contains("first_seen_ms"));
+        assert!(RUN_SCRIPT.contains("file_events"));
+        assert!(RUN_SCRIPT.contains("sha256"));
     }
 }

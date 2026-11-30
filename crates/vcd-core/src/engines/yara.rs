@@ -98,6 +98,12 @@ impl Engine for YaraEngine {
             }
         };
 
+        self.report(results, started)
+    }
+}
+
+impl YaraEngine {
+    fn report(&self, results: yara_x::ScanResults, started: Instant) -> EngineReport {
         let mut detections = Vec::new();
         for rule in results.matching_rules() {
             let identifier = rule.identifier().to_string();
@@ -133,6 +139,29 @@ impl Engine for YaraEngine {
             started.elapsed(),
         )
         .with_facts(facts)
+    }
+
+    /// Scan bytes already in memory. Defender blocks a real EICAR file on
+    /// access, so the rule tests cannot depend on reading one from disk; the
+    /// production path keeps using `scan_file` and never loads a whole file.
+    #[cfg(test)]
+    fn scan_bytes_with(&self, bytes: &[u8]) -> EngineReport {
+        let Some(rules) = &self.rules else {
+            return EngineReport::unavailable(
+                self.name(),
+                self.skipped
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| "no rules could be loaded".to_string()),
+            );
+        };
+
+        let started = Instant::now();
+        let mut scanner = Scanner::new(rules);
+        match scanner.scan(bytes) {
+            Ok(results) => self.report(results, started),
+            Err(error) => EngineReport::failed(self.name(), format!("cannot scan: {error}")),
+        }
     }
 }
 
@@ -221,9 +250,13 @@ mod tests {
         YaraEngine::load(None).scan(&target)
     }
 
+    fn scan_memory(bytes: &[u8]) -> EngineReport {
+        YaraEngine::load(None).scan_bytes_with(bytes)
+    }
+
     #[test]
     fn builtin_rules_detect_eicar() {
-        let report = scan_bytes("eicar.com", EICAR.as_bytes());
+        let report = scan_memory(EICAR.as_bytes());
 
         assert_eq!(report.status, EngineStatus::Completed);
         let detection = report
@@ -314,14 +347,7 @@ rule user_marker : marker {
         fs::write(directory.join("broken.yar"), "rule { nope").expect("write bad rule");
 
         let engine = YaraEngine::load(Some(directory.clone()));
-        let file = TempFile::new("eicar.com", EICAR.as_bytes());
-        let target = ScanTarget {
-            path: file.path(),
-            size: EICAR.len() as u64,
-            header: b"",
-            content_type: crate::filetype::ContentType::Text,
-        };
-        let report = engine.scan(&target);
+        let report = engine.scan_bytes_with(EICAR.as_bytes());
 
         // The embedded EICAR rule still works, and the failure is visible.
         assert!(!report.detections.is_empty());

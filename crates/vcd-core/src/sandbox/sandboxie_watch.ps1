@@ -29,6 +29,7 @@ $state = [ordered]@{
     dns              = @()
     files_created    = @()
     files_modified   = @()
+    file_events      = @()
     registry_changed = @()
 }
 
@@ -45,6 +46,34 @@ if (Test-Path $BoxRoot) {
 }
 
 $sampleStarted = Get-Date
+$seen = @{}
+
+# One place that records a process, used by both the launch window and the
+# observation loop, so a process seen only during launch is not lost.
+function Add-Process($process) {
+    $processId = [int]$process.ProcessId
+    if ($beforePids.ContainsKey($processId)) { return }
+    if ($seen.ContainsKey($processId)) { return }
+    $seen[$processId] = $true
+    $state.processes += [ordered]@{
+        pid           = $processId
+        parent        = [int]$process.ParentProcessId
+        name          = $process.Name
+        path          = $process.ExecutablePath
+        command       = $process.CommandLine
+        first_seen_ms = [int]((Get-Date) - $sampleStarted).TotalMilliseconds
+    }
+}
+
+function Get-Sha256([string]$file) {
+    try {
+        $sha = [System.Security.Cryptography.SHA256]::Create()
+        $stream = [System.IO.File]::Open($file, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+        try { return ([BitConverter]::ToString($sha.ComputeHash($stream)) -replace '-', '') }
+        finally { $stream.Dispose(); $sha.Dispose() }
+    } catch { return $null }
+}
+
 $samplePid = $null
 $extension = [IO.Path]::GetExtension($Sample).ToLowerInvariant()
 $launcher = $null
@@ -100,9 +129,11 @@ while ((Get-Date) -lt $launchDeadline) {
         if ($process.ExecutablePath -eq $Sample) {
             $samplePid = [int]$process.ProcessId
             $state.executed = $true
+            Add-Process $process
         } elseif ($process.CommandLine -and $process.CommandLine.Contains($Sample)) {
             if ($null -eq $interpreterPid) { $interpreterPid = [int]$process.ProcessId }
             $state.executed = $true
+            Add-Process $process
         }
     }
 
@@ -111,7 +142,6 @@ while ((Get-Date) -lt $launchDeadline) {
     }
 }
 
-$seen = @{}
 $seenConnections = @{}
 $deadline = (Get-Date).AddSeconds($Seconds)
 $lastSave = Get-Date
@@ -137,16 +167,7 @@ while ((Get-Date) -lt $deadline) {
 
     foreach ($process in Get-CimInstance Win32_Process) {
         $processId = [int]$process.ProcessId
-        if ($beforePids.ContainsKey($processId)) { continue }
-        if ($seen.ContainsKey($processId)) { continue }
-        $seen[$processId] = $true
-        $state.processes += [ordered]@{
-            pid     = $processId
-            parent  = [int]$process.ParentProcessId
-            name    = $process.Name
-            path    = $process.ExecutablePath
-            command = $process.CommandLine
-        }
+        Add-Process $process
 
         # A sample that starts after the launch window still counts.
         if ($process.ExecutablePath -eq $StartExe) { continue }
@@ -164,9 +185,10 @@ while ((Get-Date) -lt $deadline) {
         if (-not $seenConnections.ContainsKey($key)) {
             $seenConnections[$key] = $true
             $state.connections += [ordered]@{
-                remote = "$($connection.RemoteAddress):$($connection.RemotePort)"
-                pid    = [int]$connection.OwningProcess
-                state  = "$($connection.State)"
+                remote        = "$($connection.RemoteAddress):$($connection.RemotePort)"
+                pid           = [int]$connection.OwningProcess
+                state         = "$($connection.State)"
+                first_seen_ms = [int]((Get-Date) - $sampleStarted).TotalMilliseconds
             }
         }
     }
@@ -232,21 +254,39 @@ if (Test-Path $BoxRoot) {
 }
 
 $copied = 0
+$hashed = 0
 foreach ($path in $afterFiles.Keys) {
     if ($path -like '*\RegHive' -or $path -like '*\DONT-USE.TXT') { continue }
 
-    if ($beforeFiles.ContainsKey($path)) {
-        if ($beforeFiles[$path] -ne $afterFiles[$path]) { $state.files_modified += $path }
-        continue
+    $known = $beforeFiles.ContainsKey($path)
+    if ($known -and $beforeFiles[$path] -eq $afterFiles[$path]) { continue }
+
+    $info = Get-Item -LiteralPath $path -ErrorAction SilentlyContinue
+    if ($known) {
+        $state.files_modified += $path
+    } else {
+        $state.files_created += $path
     }
 
-    $state.files_created += $path
-    if ($copied -lt 10) {
-        $info = Get-Item -LiteralPath $path
-        if ($info -and $info.Length -le 5MB) {
-            Copy-Item -LiteralPath $path -Destination (Join-Path $CopyTo ('{0:D2}_{1}' -f $copied, $info.Name))
-            $copied++
+    $hash = $null
+    if (-not $known -and $null -ne $info -and $info.Length -le 5MB -and $hashed -lt 20) {
+        $hash = Get-Sha256 $path
+        $hashed++
+    }
+
+    if ($null -ne $info -and $state.file_events.Count -lt 500) {
+        $state.file_events += [ordered]@{
+            path        = $path
+            created     = (-not $known)
+            size        = [int64]$info.Length
+            modified_ms = [int64](($info.LastWriteTime - $sampleStarted).TotalMilliseconds)
+            sha256      = $hash
         }
+    }
+
+    if (-not $known -and $copied -lt 10 -and $info -and $info.Length -le 5MB) {
+        Copy-Item -LiteralPath $path -Destination (Join-Path $CopyTo ('{0:D2}_{1}' -f $copied, $info.Name))
+        $copied++
     }
 }
 
