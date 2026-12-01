@@ -144,6 +144,12 @@ pub(crate) fn detonate(
     let malformed_file_events = report.file_events.ignored;
     let malformed_processes = report.processes.ignored;
     let malformed_connections = report.connections.ignored;
+    let malformed_list_entries = report.dns.ignored
+        + report.files_created.ignored
+        + report.files_modified.ignored
+        + report.registry_changed.ignored
+        + report.copy_errors.ignored
+        + report.hash_errors.ignored;
 
     let mut caveats = vec![
         "Sandboxie shares the Windows kernel: it is a sandbox, not a virtual machine".to_string(),
@@ -193,14 +199,17 @@ pub(crate) fn detonate(
         malformed_processes,
         connections: report.connections.items,
         malformed_connections,
-        dns: report.dns,
-        files_created: report.files_created,
-        files_modified: report.files_modified,
+        dns: report.dns.items,
+        files_created: report.files_created.items,
+        files_modified: report.files_modified.items,
         file_events: report.file_events.items,
         malformed_file_events,
-        copy_errors: report.copy_errors,
-        hash_errors: report.hash_errors,
-        registry_changed: report.registry_changed,
+        copy_errors: report.copy_errors.items,
+        hash_errors: report.hash_errors.items,
+        copy_skipped: report.copy_skipped,
+        hash_skipped: report.hash_skipped,
+        malformed_list_entries,
+        registry_changed: report.registry_changed.items,
         dropped,
         dropped_scan: None,
         dropped_scan_error: None,
@@ -241,9 +250,10 @@ mod tests {
 
     #[test]
     fn the_watch_script_never_takes_start_exe_for_the_sample() {
-        assert!(WATCH_SCRIPT.contains("$process.ExecutablePath -eq $StartExe"));
-        assert!(WATCH_SCRIPT.contains("$process.Name -eq 'Start.exe'"));
-        assert!(WATCH_SCRIPT.contains("$_.name -ne 'Start.exe'"));
+        assert!(WATCH_SCRIPT.contains("-PassThru"));
+        assert!(WATCH_SCRIPT.contains("$launcherPid"));
+        assert!(WATCH_SCRIPT.contains("ProcessId -eq $launcherPid"));
+        assert!(!WATCH_SCRIPT.contains("$process.Name -eq 'Start.exe'"));
         assert!(
             !WATCH_SCRIPT.contains("$samplePid = $interpreterPid"),
             "the launcher must never become the lifetime proxy"
@@ -287,7 +297,11 @@ mod tests {
     fn the_watch_script_reports_copy_and_hash_failures() {
         assert!(WATCH_SCRIPT.contains("copy_errors"));
         assert!(WATCH_SCRIPT.contains("hash_errors"));
+        assert!(WATCH_SCRIPT.contains("copy_skipped"));
+        assert!(WATCH_SCRIPT.contains("hash_skipped"));
         assert!(WATCH_SCRIPT.contains("Track-Process"));
+        assert!(WATCH_SCRIPT.contains("Get-PriorityPid"));
+        assert!(WATCH_SCRIPT.contains("$trackedForPid -eq $trackedPid"));
         assert!(WATCH_SCRIPT.contains("CreationDate"));
         assert!(WATCH_SCRIPT.contains("Is-CachePath"));
         assert!(WATCH_SCRIPT.contains(r"AppData\Local\Packages"));

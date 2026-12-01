@@ -46,6 +46,8 @@ $state = [ordered]@{
     file_events      = @()
     copy_errors      = @()
     hash_errors      = @()
+    copy_skipped     = 0
+    hash_skipped     = 0
     registry_changed = @()
 }
 
@@ -54,18 +56,24 @@ foreach ($process in Get-CimInstance Win32_Process) {
     $beforePids[[int]$process.ProcessId] = $true
 }
 
-# Known guest caches: the sample's own drops are still collected, but the
-# guest applications' caches would otherwise fill the report and the 10-file
-# budget. Declared as a caveat in the report.
-$cachePrefixes = @(
-    '\AppData\Local\Packages\',
-    '\AppData\Local\Microsoft\Windows\',
-    '\AppData\Local\Microsoft\Edge\',
-    '\WINDOWS\system32\CatRoot2\'
-)
+# Known guest caches: drops inside them are not collected, hashed, copied or
+# scanned (stated as a caveat). Anchor to the box's real profile roots, not to
+# a substring a sample can reproduce elsewhere.
+$cacheRoots = @((Join-Path $BoxRoot 'user\current'))
+$boxUsers = Join-Path $BoxRoot 'drive\C\Users'
+if (Test-Path $boxUsers) {
+    Get-ChildItem -LiteralPath $boxUsers -Directory -ErrorAction SilentlyContinue | ForEach-Object { $cacheRoots += $_.FullName }
+}
+$cachePrefixes = @()
+foreach ($root in $cacheRoots) {
+    $cachePrefixes += Join-Path $root 'AppData\Local\Packages\'
+    $cachePrefixes += Join-Path $root 'AppData\Local\Microsoft\Windows\'
+    $cachePrefixes += Join-Path $root 'AppData\Local\Microsoft\Edge\'
+}
+$cachePrefixes += Join-Path $BoxRoot 'drive\C\WINDOWS\system32\CatRoot2\'
 function Is-CachePath([string]$path) {
     foreach ($prefix in $cachePrefixes) {
-        if ($path.IndexOf($prefix, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
+        if ($path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { return $true }
     }
     return $false
 }
@@ -131,12 +139,21 @@ $trackedForPid = $null
 
 # Capture the process object while it is alive; verify its creation time against
 # the CIM row so a recycled PID cannot supply someone else's exit code.
+function Get-PriorityPid {
+    if ($null -ne $samplePid) { return $samplePid }
+    if ($extension -notmatch '^\.msi$') { return $interpreterPid }
+    return $null
+}
+
 function Track-Process([int]$id, $created) {
+    if ($null -eq $id) { return }
+    if ($id -ne (Get-PriorityPid)) { return }
     if ($id -eq $script:trackedForPid) { return }
     if ($null -ne $script:trackedProcess) { $script:trackedProcess.Dispose() }
     $script:trackedProcess = $null
     $script:trackedHandle = $null
     $script:trackedForPid = $id
+    $candidate = $null
     try {
         $candidate = [System.Diagnostics.Process]::GetProcessById($id)
         if ($null -ne $created -and $created -is [datetime] -and [Math]::Abs(($candidate.StartTime - $created).TotalSeconds) -gt 2) {
@@ -147,6 +164,7 @@ function Track-Process([int]$id, $created) {
         $script:trackedProcess = $candidate
         $script:trackedHandle = $candidate.Handle
     } catch {
+        if ($null -ne $candidate) { $candidate.Dispose() }
         $script:trackedForPid = $null
     }
 }
@@ -179,10 +197,12 @@ switch -Regex ($extension) {
 # executable held by SmartScreen without ever running it. A signed interpreter
 # is started instead, and it creates the sample with CreateProcess inside the
 # box: the child inherits the sandbox, and the shell is never involved.
+$launcherPid = $null
 if ($null -ne $launcher) {
     try {
         $startArgs = @("/box:$Box", '/silent', $launcher) + $launcherArgs
-        Start-Process -FilePath $StartExe -ArgumentList $startArgs | Out-Null
+        $launcherProcess = Start-Process -FilePath $StartExe -ArgumentList $startArgs -PassThru
+        if ($null -ne $launcherProcess) { $launcherPid = [int]$launcherProcess.Id }
     } catch {
         $state.error = $_.Exception.Message
     }
@@ -202,17 +222,17 @@ while ((Get-Date) -lt $launchDeadline) {
 
     foreach ($process in Get-CimInstance Win32_Process) {
         if ($beforePids.ContainsKey([int]$process.ProcessId)) { continue }
-        if ($process.ExecutablePath -eq $StartExe -or $process.Name -eq 'Start.exe') { continue }
+        if ($process.ProcessId -eq $launcherPid) { continue }
         if ($process.ExecutablePath -eq $Sample) {
             $samplePid = [int]$process.ProcessId
             $state.executed = $true
             Add-Process $process
-            Track-Process $samplePid $process.CreationDate
+            Track-Process $processId $process.CreationDate
         } elseif ($process.CommandLine -and $process.CommandLine.Contains($Sample)) {
             if ($null -eq $interpreterPid) { $interpreterPid = [int]$process.ProcessId }
             $state.executed = $true
             Add-Process $process
-            Track-Process $interpreterPid $process.CreationDate
+            Track-Process $processId $process.CreationDate
         }
     }
 
@@ -238,6 +258,9 @@ while ((Get-Date) -lt $deadline) {
     # its exit says nothing about the sample and is not reported.
     $trackedPid = $samplePid
     if ($null -eq $trackedPid -and $extension -notmatch '^\.msi$') { $trackedPid = $interpreterPid }
+    if ($null -ne $trackedPid -and $trackedForPid -ne $trackedPid) {
+        Track-Process $trackedPid $null
+    }
     if ($null -ne $trackedPid -and $null -eq $state.sample_exit_ms) {
         $exited = if ($null -ne $trackedProcess) {
             $trackedProcess.HasExited
@@ -247,7 +270,7 @@ while ((Get-Date) -lt $deadline) {
         if ($exited) {
             $state.sample_exit_ms = [int]((Get-Date) - $sampleStarted).TotalMilliseconds
             $state.sample_pid = $trackedPid
-            if ($null -ne $trackedHandle) {
+            if ($null -ne $trackedHandle -and $trackedForPid -eq $trackedPid) {
                 try {
                     [uint32]$exitCode = 0
                     if ([VcdProcessExit]::GetExitCodeProcess($trackedHandle, [ref]$exitCode)) {
@@ -263,15 +286,15 @@ while ((Get-Date) -lt $deadline) {
         Add-Process $process
 
         # A sample that starts after the launch window still counts.
-        if ($process.ExecutablePath -eq $StartExe -or $process.Name -eq 'Start.exe') { continue }
+        if ($process.ProcessId -eq $launcherPid) { continue }
         if ($process.ExecutablePath -eq $Sample) {
             if ($null -eq $samplePid) { $samplePid = $processId }
             $state.executed = $true
-            Track-Process $samplePid $process.CreationDate
+            Track-Process $processId $process.CreationDate
         } elseif ($process.CommandLine -and $process.CommandLine.Contains($Sample)) {
             if ($null -eq $interpreterPid) { $interpreterPid = $processId }
             $state.executed = $true
-            Track-Process $interpreterPid $process.CreationDate
+            Track-Process $processId $process.CreationDate
         }
     }
 
@@ -323,7 +346,7 @@ foreach ($process in $state.processes) {
 }
 if ($inScope.Count -eq 0) {
     foreach ($process in $state.processes) {
-        if ($process.path -ne $StartExe -and $process.name -ne 'Start.exe' -and $process.command -and $process.command.Contains($Sample)) {
+        if ($process.pid -ne $launcherPid -and $process.command -and $process.command.Contains($Sample)) {
             $inScope[[int]$process.pid] = $true
             break
         }
@@ -343,7 +366,7 @@ while ($changed) {
     }
 }
 
-$state.processes = @($state.processes | Where-Object { $inScope.ContainsKey([int]$_.pid) -and $_.path -ne $StartExe -and $_.name -ne 'Start.exe' })
+$state.processes = @($state.processes | Where-Object { $inScope.ContainsKey([int]$_.pid) -and $_.pid -ne $launcherPid })
 $state.connections = @($state.connections | Where-Object { $inScope.ContainsKey([int]$_.pid) })
 
 $afterFiles = @{}
@@ -376,11 +399,15 @@ foreach ($path in $paths) {
     }
 
     $hash = $null
-    if (-not $known -and $null -ne $info -and $info.Length -le 5MB -and $hashed -lt 20) {
-        $hash = Get-Sha256 $path
-        $hashed++
-        if ($null -eq $hash) {
-            $state.hash_errors += "${path}: could not hash"
+    if (-not $known -and $null -ne $info -and $info.Length -le 5MB) {
+        if ($hashed -ge 20) {
+            $state.hash_skipped++
+        } else {
+            $hash = Get-Sha256 $path
+            $hashed++
+            if ($null -eq $hash) {
+                $state.hash_errors += "${path}: could not hash"
+            }
         }
     }
 
@@ -396,15 +423,19 @@ foreach ($path in $paths) {
         }
     }
 
-    if (-not $known -and $copied -lt 10 -and $copyAttempts -lt 20 -and $info -and $info.Length -le 5MB) {
-        $copyAttempts++
-        $destination = Join-Path $CopyTo ('{0:D2}_{1}' -f $copied, $info.Name)
-        try {
-            Copy-Item -LiteralPath $path -Destination $destination -ErrorAction Stop
-            $copied++
-        } catch {
-            Remove-Item -LiteralPath $destination -Force -ErrorAction SilentlyContinue
-            $state.copy_errors += "${path}: $($_.Exception.Message)"
+    if (-not $known -and $info -and $info.Length -le 5MB) {
+        if ($copied -ge 10 -or $copyAttempts -ge 20) {
+            $state.copy_skipped++
+        } else {
+            $copyAttempts++
+            $destination = Join-Path $CopyTo ('{0:D2}_{1}' -f $copied, $info.Name)
+            try {
+                Copy-Item -LiteralPath $path -Destination $destination -ErrorAction Stop
+                $copied++
+            } catch {
+                Remove-Item -LiteralPath $destination -Force -ErrorAction SilentlyContinue
+                $state.copy_errors += "${path}: $($_.Exception.Message)"
+            }
         }
     }
 }

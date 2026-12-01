@@ -55,7 +55,7 @@ pub(crate) const FILE_SNAPSHOT_CAVEAT: &str =
     "files are found by a snapshot and are not attributed to a process";
 pub(crate) const DNS_CAVEAT: &str =
     "DNS is the system cache at the end of the run, not per-process";
-pub(crate) const CACHE_EXCLUSION_CAVEAT: &str = "files under known guest caches (AppData\\Local\\Packages, AppData\\Local\\Microsoft\\Windows, AppData\\Local\\Microsoft\\Edge, CatRoot2) are excluded from the file snapshot";
+pub(crate) const CACHE_EXCLUSION_CAVEAT: &str = "files under known guest caches (AppData\\Local\\Packages, AppData\\Local\\Microsoft\\Windows, AppData\\Local\\Microsoft\\Edge, CatRoot2) are not enumerated, hashed, copied or scanned; a sample that writes there is not reported";
 pub(crate) const POLLING_CAVEAT: &str =
     "processes and connections are sampled every 250 ms; very short-lived ones can be missed";
 const WINDOWS_COLLECTION_CAVEAT: &str = "files are collected at the end of the run while the sample may still be running; a file being written can be recorded partially";
@@ -231,19 +231,23 @@ pub(crate) struct SandboxReport {
     #[serde(default)]
     pub(crate) connections: TolerantList<SandboxConnection>,
     #[serde(default)]
-    pub(crate) dns: Vec<String>,
+    pub(crate) dns: TolerantList<String>,
     #[serde(default)]
-    pub(crate) files_created: Vec<String>,
+    pub(crate) files_created: TolerantList<String>,
     #[serde(default)]
-    pub(crate) files_modified: Vec<String>,
+    pub(crate) files_modified: TolerantList<String>,
     #[serde(default)]
     pub(crate) file_events: TolerantList<SandboxFileEvent>,
     #[serde(default)]
-    pub(crate) copy_errors: Vec<String>,
+    pub(crate) copy_errors: TolerantList<String>,
     #[serde(default)]
-    pub(crate) hash_errors: Vec<String>,
+    pub(crate) hash_errors: TolerantList<String>,
     #[serde(default)]
-    pub(crate) registry_changed: Vec<String>,
+    pub(crate) copy_skipped: usize,
+    #[serde(default)]
+    pub(crate) hash_skipped: usize,
+    #[serde(default)]
+    pub(crate) registry_changed: TolerantList<String>,
     /// How the sample process ended, measured from the guest's own clock.
     #[serde(default)]
     pub(crate) sample_exit_ms: Option<u64>,
@@ -291,6 +295,15 @@ pub struct Detonation {
     /// Files the guest could not hash, with the reason.
     #[serde(default)]
     pub hash_errors: Vec<String>,
+    /// Created files that hit the copy budget, not a failure.
+    #[serde(default)]
+    pub copy_skipped: usize,
+    /// Created files that hit the hash budget, not a failure.
+    #[serde(default)]
+    pub hash_skipped: usize,
+    /// Malformed entries ignored across the guest-written string lists.
+    #[serde(default)]
+    pub malformed_list_entries: usize,
     pub registry_changed: Vec<String>,
     /// Host paths of dropped files copied out of the sandbox (max 10, 5 MiB each).
     pub dropped: Vec<PathBuf>,
@@ -608,6 +621,12 @@ pub fn detonate_with(
             detonation.malformed_connections
         ));
     }
+    if detonation.malformed_list_entries > 0 {
+        detonation.caveats.push(format!(
+            "malformed list entries ignored: {}",
+            detonation.malformed_list_entries
+        ));
+    }
     add_transfer_caveats(&mut detonation);
     Ok(detonation)
 }
@@ -625,6 +644,18 @@ fn add_transfer_caveats(detonation: &mut Detonation) {
             "{} created file(s) could not be hashed: {}",
             detonation.hash_errors.len(),
             preview_errors(&detonation.hash_errors)
+        ));
+    }
+    if detonation.copy_skipped > 0 {
+        detonation.caveats.push(format!(
+            "{} created file(s) were not copied because the collection cap was reached",
+            detonation.copy_skipped
+        ));
+    }
+    if detonation.hash_skipped > 0 {
+        detonation.caveats.push(format!(
+            "{} created file(s) were not hashed because the collection cap was reached",
+            detonation.hash_skipped
         ));
     }
 }
@@ -770,6 +801,12 @@ fn detonate_windows(sample: &Path, options: &DetonateOptions) -> Result<Detonati
     let malformed_file_events = report.file_events.ignored;
     let malformed_processes = report.processes.ignored;
     let malformed_connections = report.connections.ignored;
+    let malformed_list_entries = report.dns.ignored
+        + report.files_created.ignored
+        + report.files_modified.ignored
+        + report.registry_changed.ignored
+        + report.copy_errors.ignored
+        + report.hash_errors.ignored;
 
     let mut caveats = vec![format!(
         "networking {}",
@@ -821,14 +858,17 @@ fn detonate_windows(sample: &Path, options: &DetonateOptions) -> Result<Detonati
         malformed_processes,
         connections: report.connections.items,
         malformed_connections,
-        dns: report.dns,
-        files_created: report.files_created,
-        files_modified: report.files_modified,
+        dns: report.dns.items,
+        files_created: report.files_created.items,
+        files_modified: report.files_modified.items,
         file_events: report.file_events.items,
         malformed_file_events,
-        copy_errors: report.copy_errors,
-        hash_errors: report.hash_errors,
-        registry_changed: report.registry_changed,
+        copy_errors: report.copy_errors.items,
+        hash_errors: report.hash_errors.items,
+        copy_skipped: report.copy_skipped,
+        hash_skipped: report.hash_skipped,
+        malformed_list_entries,
+        registry_changed: report.registry_changed.items,
         dropped,
         dropped_scan: None,
         dropped_scan_error: None,
@@ -922,11 +962,13 @@ pub(crate) fn read_report(path: &Path) -> Option<SandboxReport> {
     let mut report: SandboxReport = serde_json::from_str(text).ok()?;
     report.processes.items.truncate(MAX_REPORT_ENTRIES);
     report.connections.items.truncate(MAX_REPORT_ENTRIES);
-    report.dns.truncate(MAX_REPORT_ENTRIES);
-    report.files_created.truncate(MAX_REPORT_ENTRIES);
-    report.files_modified.truncate(MAX_REPORT_ENTRIES);
+    report.dns.items.truncate(MAX_REPORT_ENTRIES);
+    report.files_created.items.truncate(MAX_REPORT_ENTRIES);
+    report.files_modified.items.truncate(MAX_REPORT_ENTRIES);
     report.file_events.items.truncate(MAX_REPORT_ENTRIES);
-    report.registry_changed.truncate(MAX_REPORT_ENTRIES);
+    report.copy_errors.items.truncate(MAX_REPORT_ENTRIES);
+    report.hash_errors.items.truncate(MAX_REPORT_ENTRIES);
+    report.registry_changed.items.truncate(MAX_REPORT_ENTRIES);
     Some(report)
 }
 
@@ -1290,7 +1332,7 @@ mod tests {
         report.processes.items.truncate(1);
         assert!(exited_before_acting(&report));
 
-        report.files_created.push("a file".to_string());
+        report.files_created.items.push("a file".to_string());
         assert!(!exited_before_acting(&report), "a file proves it acted");
     }
 
@@ -1327,6 +1369,22 @@ mod tests {
         let report = read_report(&path).expect("parse report");
         assert!(report.executed);
         assert!(report.finished);
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_malformed_files_created_entry_is_skipped_not_fatal() {
+        let path = report_path("malformed-files-created");
+        fs::write(
+            &path,
+            r#"{"executed":true,"finished":true,"files_created":["ok",1,null]}"#,
+        )
+        .expect("write report");
+
+        let report = read_report(&path).expect("the report still parses");
+        assert_eq!(report.files_created.items, vec!["ok".to_string()]);
+        assert_eq!(report.files_created.ignored, 2);
 
         let _ = fs::remove_file(&path);
     }
@@ -1451,6 +1509,7 @@ mod tests {
             malformed_processes: 0,
             connections,
             malformed_connections: 0,
+            malformed_list_entries: 0,
             dns: Vec::new(),
             files_created: Vec::new(),
             files_modified: Vec::new(),
@@ -1458,6 +1517,8 @@ mod tests {
             malformed_file_events: 0,
             copy_errors: Vec::new(),
             hash_errors: Vec::new(),
+            copy_skipped: 0,
+            hash_skipped: 0,
             registry_changed: Vec::new(),
             dropped: Vec::new(),
             dropped_scan: None,
@@ -1720,6 +1781,8 @@ mod tests {
         let mut run = detonation(Vec::new(), Vec::new());
         run.copy_errors = vec![r"C:\a.exe: denied".to_string()];
         run.hash_errors = vec![r"C:\b.bin: locked".to_string()];
+        run.copy_skipped = 3;
+        run.hash_skipped = 2;
 
         add_transfer_caveats(&mut run);
         assert!(
@@ -1731,6 +1794,16 @@ mod tests {
             run.caveats
                 .iter()
                 .any(|caveat| caveat.contains("could not be hashed"))
+        );
+        assert!(
+            run.caveats
+                .iter()
+                .any(|caveat| caveat.contains("were not copied because"))
+        );
+        assert!(
+            run.caveats
+                .iter()
+                .any(|caveat| caveat.contains("were not hashed because"))
         );
     }
 
@@ -1754,5 +1827,7 @@ mod tests {
         assert!(RUN_SCRIPT.contains(r"AppData\Local\Packages"));
         assert!(RUN_SCRIPT.contains("copy_errors"));
         assert!(RUN_SCRIPT.contains("hash_errors"));
+        assert!(RUN_SCRIPT.contains("copy_skipped"));
+        assert!(RUN_SCRIPT.contains("hash_skipped"));
     }
 }

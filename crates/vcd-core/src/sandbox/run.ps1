@@ -7,18 +7,17 @@ $payload = Join-Path $desktop 'payload'
 $droppedDir = Join-Path $out 'dropped'
 New-Item -ItemType Directory -Force -Path $droppedDir | Out-Null
 
-# Known guest caches: the sample's own drops are still collected, but the
-# guest applications' caches would otherwise fill the report and the 10-file
-# budget. Declared as a caveat in the report.
+# Known guest caches: drops inside them are not collected, hashed, copied or
+# scanned (stated as a caveat). Anchored to the real profile roots so a sample
+# path that merely contains the same words is not hidden.
 $cachePrefixes = @(
-    '\AppData\Local\Packages\',
-    '\AppData\Local\Microsoft\Windows\',
-    '\AppData\Local\Microsoft\Edge\',
-    '\WINDOWS\system32\CatRoot2\'
+    (Join-Path $env:USERPROFILE 'AppData\Local\Packages\'),
+    (Join-Path $env:USERPROFILE 'AppData\Local\Microsoft\Windows\'),
+    (Join-Path $env:USERPROFILE 'AppData\Local\Microsoft\Edge\')
 )
 function Is-CachePath([string]$path) {
     foreach ($prefix in $cachePrefixes) {
-        if ($path.IndexOf($prefix, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
+        if ($path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { return $true }
     }
     return $false
 }
@@ -53,6 +52,8 @@ $state = [ordered]@{
     file_events      = @()
     copy_errors      = @()
     hash_errors      = @()
+    copy_skipped     = 0
+    hash_skipped     = 0
     registry_changed = @()
 }
 
@@ -268,11 +269,15 @@ foreach ($path in $paths) {
     }
 
     $hash = $null
-    if (-not $known -and $null -ne $info -and $info.Length -le 5MB -and $hashed -lt 20) {
-        $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash
-        $hashed++
-        if ($null -eq $hash) {
-            $state.hash_errors += "${path}: could not hash"
+    if (-not $known -and $null -ne $info -and $info.Length -le 5MB) {
+        if ($hashed -ge 20) {
+            $state.hash_skipped++
+        } else {
+            $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash
+            $hashed++
+            if ($null -eq $hash) {
+                $state.hash_errors += "${path}: could not hash"
+            }
         }
     }
 
@@ -288,15 +293,19 @@ foreach ($path in $paths) {
         }
     }
 
-    if (-not $known -and $copied -lt 10 -and $copyAttempts -lt 20 -and $info -and $info.Length -le 5MB) {
-        $copyAttempts++
-        $destination = Join-Path $droppedDir ('{0:D2}_{1}' -f $copied, $info.Name)
-        try {
-            Copy-Item -LiteralPath $path -Destination $destination -ErrorAction Stop
-            $copied++
-        } catch {
-            Remove-Item -LiteralPath $destination -Force -ErrorAction SilentlyContinue
-            $state.copy_errors += "${path}: $($_.Exception.Message)"
+    if (-not $known -and $info -and $info.Length -le 5MB) {
+        if ($copied -ge 10 -or $copyAttempts -ge 20) {
+            $state.copy_skipped++
+        } else {
+            $copyAttempts++
+            $destination = Join-Path $droppedDir ('{0:D2}_{1}' -f $copied, $info.Name)
+            try {
+                Copy-Item -LiteralPath $path -Destination $destination -ErrorAction Stop
+                $copied++
+            } catch {
+                Remove-Item -LiteralPath $destination -Force -ErrorAction SilentlyContinue
+                $state.copy_errors += "${path}: $($_.Exception.Message)"
+            }
         }
     }
 }
