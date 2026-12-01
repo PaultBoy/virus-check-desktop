@@ -7,6 +7,22 @@ $payload = Join-Path $desktop 'payload'
 $droppedDir = Join-Path $out 'dropped'
 New-Item -ItemType Directory -Force -Path $droppedDir | Out-Null
 
+# Known guest caches: the sample's own drops are still collected, but the
+# guest applications' caches would otherwise fill the report and the 10-file
+# budget. Declared as a caveat in the report.
+$cachePrefixes = @(
+    '\AppData\Local\Packages\',
+    '\AppData\Local\Microsoft\Windows\',
+    '\AppData\Local\Microsoft\Edge\',
+    '\WINDOWS\system32\CatRoot2\'
+)
+function Is-CachePath([string]$path) {
+    foreach ($prefix in $cachePrefixes) {
+        if ($path.IndexOf($prefix, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
+    }
+    return $false
+}
+
 $duration = 30
 $durationFile = Join-Path $out 'duration.txt'
 if (Test-Path $durationFile) {
@@ -54,7 +70,7 @@ function Snapshot-Files {
     $map = @{}
     foreach ($root in @($env:USERPROFILE, 'C:\Users\Public', 'C:\Windows\Temp')) {
         Get-ChildItem -LiteralPath $root -Recurse -File -Force -ErrorAction SilentlyContinue |
-            Where-Object { $_.FullName -notlike "$out*" -and $_.FullName -notlike "$payload*" } |
+            Where-Object { $_.FullName -notlike "$out*" -and $_.FullName -notlike "$payload*" -and -not (Is-CachePath $_.FullName) } |
             ForEach-Object { $map[$_.FullName] = "$($_.Length)|$($_.LastWriteTimeUtc.Ticks)" }
     }
     return $map

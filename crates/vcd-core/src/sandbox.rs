@@ -55,6 +55,7 @@ pub(crate) const FILE_SNAPSHOT_CAVEAT: &str =
     "files are found by a snapshot and are not attributed to a process";
 pub(crate) const DNS_CAVEAT: &str =
     "DNS is the system cache at the end of the run, not per-process";
+pub(crate) const CACHE_EXCLUSION_CAVEAT: &str = "files under known guest caches (AppData\\Local\\Packages, AppData\\Local\\Microsoft\\Windows, AppData\\Local\\Microsoft\\Edge, CatRoot2) are excluded from the file snapshot";
 pub(crate) const POLLING_CAVEAT: &str =
     "processes and connections are sampled every 250 ms; very short-lived ones can be missed";
 const WINDOWS_COLLECTION_CAVEAT: &str = "files are collected at the end of the run while the sample may still be running; a file being written can be recorded partially";
@@ -588,6 +589,7 @@ pub fn detonate_with(
     scan_dropped(&mut detonation);
     detonation.caveats.push(FILE_SNAPSHOT_CAVEAT.to_string());
     detonation.caveats.push(DNS_CAVEAT.to_string());
+    detonation.caveats.push(CACHE_EXCLUSION_CAVEAT.to_string());
     if detonation.malformed_file_events > 0 {
         detonation.caveats.push(format!(
             "{} malformed file event(s) were ignored",
@@ -1709,6 +1711,8 @@ mod tests {
         assert!(FILE_SNAPSHOT_CAVEAT.contains("not attributed"));
         assert!(DNS_CAVEAT.contains("system cache"));
         assert!(POLLING_CAVEAT.contains("250 ms"));
+        assert!(CACHE_EXCLUSION_CAVEAT.contains("Packages"));
+        assert!(CACHE_EXCLUSION_CAVEAT.contains("CatRoot2"));
     }
 
     #[test]
@@ -1746,6 +1750,8 @@ mod tests {
         assert!(RUN_SCRIPT.contains("file_events"));
         assert!(RUN_SCRIPT.contains("sha256"));
         assert!(RUN_SCRIPT.contains("-Force"));
+        assert!(RUN_SCRIPT.contains("Is-CachePath"));
+        assert!(RUN_SCRIPT.contains(r"AppData\Local\Packages"));
         assert!(RUN_SCRIPT.contains("copy_errors"));
         assert!(RUN_SCRIPT.contains("hash_errors"));
     }

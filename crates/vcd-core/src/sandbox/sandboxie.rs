@@ -289,6 +289,8 @@ mod tests {
         assert!(WATCH_SCRIPT.contains("hash_errors"));
         assert!(WATCH_SCRIPT.contains("Track-Process"));
         assert!(WATCH_SCRIPT.contains("CreationDate"));
+        assert!(WATCH_SCRIPT.contains("Is-CachePath"));
+        assert!(WATCH_SCRIPT.contains(r"AppData\Local\Packages"));
     }
 
     #[test]

@@ -54,6 +54,22 @@ foreach ($process in Get-CimInstance Win32_Process) {
     $beforePids[[int]$process.ProcessId] = $true
 }
 
+# Known guest caches: the sample's own drops are still collected, but the
+# guest applications' caches would otherwise fill the report and the 10-file
+# budget. Declared as a caveat in the report.
+$cachePrefixes = @(
+    '\AppData\Local\Packages\',
+    '\AppData\Local\Microsoft\Windows\',
+    '\AppData\Local\Microsoft\Edge\',
+    '\WINDOWS\system32\CatRoot2\'
+)
+function Is-CachePath([string]$path) {
+    foreach ($prefix in $cachePrefixes) {
+        if ($path.IndexOf($prefix, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
+    }
+    return $false
+}
+
 # Walk the box without following reparse points: a sample can create a junction
 # inside it, and the host must not read or copy files outside the box.
 function Get-BoxFile([string]$root) {
@@ -63,6 +79,7 @@ function Get-BoxFile([string]$root) {
         $directory = $stack.Pop()
         foreach ($entry in Get-ChildItem -LiteralPath $directory -Force -ErrorAction SilentlyContinue) {
             if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+            if (Is-CachePath $entry.FullName) { continue }
             if ($entry.PSIsContainer) {
                 $stack.Push($entry.FullName)
             } else {

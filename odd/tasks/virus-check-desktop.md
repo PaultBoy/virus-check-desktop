@@ -250,3 +250,4 @@ Regression review of v0.1.19/v0.1.20: no blockers; fixed the cached-tree duplica
 Tolerant per-element parsing now covers processes and connections; v0.1.22. See odd/tasks/detonation-timeline.md L11.
 Closed the Sandboxie collection gaps: copy/hash errors, hidden entries and PID identity; v0.1.23. See odd/tasks/detonation-timeline.md L12.
 Windows Sandbox hidden entries are collected with -Force and ordered relative to the sample; v0.1.24. See odd/tasks/detonation-timeline.md L13.
+Known guest cache exclusions reduce report noise; hidden drops preserved; v0.1.25. See odd/tasks/detonation-timeline.md L14.
