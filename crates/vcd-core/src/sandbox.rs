@@ -1745,6 +1745,7 @@ mod tests {
         assert!(RUN_SCRIPT.contains("first_seen_ms"));
         assert!(RUN_SCRIPT.contains("file_events"));
         assert!(RUN_SCRIPT.contains("sha256"));
+        assert!(RUN_SCRIPT.contains("-Force"));
         assert!(RUN_SCRIPT.contains("copy_errors"));
         assert!(RUN_SCRIPT.contains("hash_errors"));
     }

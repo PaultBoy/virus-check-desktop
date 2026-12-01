@@ -339,7 +339,12 @@ if (Test-Path $BoxRoot) {
 $copied = 0
 $copyAttempts = 0
 $hashed = 0
-$paths = @($afterFiles.Keys | Sort-Object { [int64](($afterFiles[$_] -split '\|')[1]) })
+$startTicks = $sampleStarted.ToUniversalTime().Ticks
+$paths = @($afterFiles.Keys | Sort-Object {
+    $ticks = [int64](($afterFiles[$_] -split '\|')[1])
+    $relative = $ticks - $startTicks
+    if ($relative -lt 0) { [int64]::MaxValue } else { $relative }
+})
 foreach ($path in $paths) {
     if ($path -like '*\RegHive' -or $path -like '*\DONT-USE.TXT') { continue }
 

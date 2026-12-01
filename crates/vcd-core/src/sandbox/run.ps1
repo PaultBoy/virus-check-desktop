@@ -53,7 +53,7 @@ function Save-State {
 function Snapshot-Files {
     $map = @{}
     foreach ($root in @($env:USERPROFILE, 'C:\Users\Public', 'C:\Windows\Temp')) {
-        Get-ChildItem -LiteralPath $root -Recurse -File -ErrorAction SilentlyContinue |
+        Get-ChildItem -LiteralPath $root -Recurse -File -Force -ErrorAction SilentlyContinue |
             Where-Object { $_.FullName -notlike "$out*" -and $_.FullName -notlike "$payload*" } |
             ForEach-Object { $map[$_.FullName] = "$($_.Length)|$($_.LastWriteTimeUtc.Ticks)" }
     }
@@ -234,7 +234,12 @@ $afterFiles = Snapshot-Files
 $copied = 0
 $copyAttempts = 0
 $hashed = 0
-$paths = @($afterFiles.Keys | Sort-Object { [int64](($afterFiles[$_] -split '\|')[1]) })
+$startTicks = $sampleStarted.ToUniversalTime().Ticks
+$paths = @($afterFiles.Keys | Sort-Object {
+    $ticks = [int64](($afterFiles[$_] -split '\|')[1])
+    $relative = $ticks - $startTicks
+    if ($relative -lt 0) { [int64]::MaxValue } else { $relative }
+})
 foreach ($path in $paths) {
     $known = $beforeFiles.ContainsKey($path)
     if ($known -and $beforeFiles[$path] -eq $afterFiles[$path]) { continue }

@@ -249,3 +249,4 @@ Closed the cached detonation view and tolerant file_events parsing; v0.1.20. See
 Regression review of v0.1.19/v0.1.20: no blockers; fixed the cached-tree duplicate pid, null file_events, sample attribution and the junction rationale; v0.1.21.
 Tolerant per-element parsing now covers processes and connections; v0.1.22. See odd/tasks/detonation-timeline.md L11.
 Closed the Sandboxie collection gaps: copy/hash errors, hidden entries and PID identity; v0.1.23. See odd/tasks/detonation-timeline.md L12.
+Windows Sandbox hidden entries are collected with -Force and ordered relative to the sample; v0.1.24. See odd/tasks/detonation-timeline.md L13.
