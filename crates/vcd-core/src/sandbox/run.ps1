@@ -35,6 +35,8 @@ $state = [ordered]@{
     files_created    = @()
     files_modified   = @()
     file_events      = @()
+    copy_errors      = @()
+    hash_errors      = @()
     registry_changed = @()
 }
 
@@ -230,8 +232,10 @@ $state.dns = @(Get-DnsClientCache -ErrorAction SilentlyContinue |
 
 $afterFiles = Snapshot-Files
 $copied = 0
+$copyAttempts = 0
 $hashed = 0
-foreach ($path in $afterFiles.Keys) {
+$paths = @($afterFiles.Keys | Sort-Object { [int64](($afterFiles[$_] -split '\|')[1]) })
+foreach ($path in $paths) {
     $known = $beforeFiles.ContainsKey($path)
     if ($known -and $beforeFiles[$path] -eq $afterFiles[$path]) { continue }
 
@@ -246,6 +250,9 @@ foreach ($path in $afterFiles.Keys) {
     if (-not $known -and $null -ne $info -and $info.Length -le 5MB -and $hashed -lt 20) {
         $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash
         $hashed++
+        if ($null -eq $hash) {
+            $state.hash_errors += "${path}: could not hash"
+        }
     }
 
     if ($null -ne $info -and $state.file_events.Count -lt 500) {
@@ -260,9 +267,16 @@ foreach ($path in $afterFiles.Keys) {
         }
     }
 
-    if (-not $known -and $copied -lt 10 -and $info -and $info.Length -le 5MB) {
-        Copy-Item -LiteralPath $path -Destination (Join-Path $droppedDir ('{0:D2}_{1}' -f $copied, $info.Name)) -ErrorAction SilentlyContinue
-        $copied++
+    if (-not $known -and $copied -lt 10 -and $copyAttempts -lt 20 -and $info -and $info.Length -le 5MB) {
+        $copyAttempts++
+        $destination = Join-Path $droppedDir ('{0:D2}_{1}' -f $copied, $info.Name)
+        try {
+            Copy-Item -LiteralPath $path -Destination $destination -ErrorAction Stop
+            $copied++
+        } catch {
+            Remove-Item -LiteralPath $destination -Force -ErrorAction SilentlyContinue
+            $state.copy_errors += "${path}: $($_.Exception.Message)"
+        }
     }
 }
 

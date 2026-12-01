@@ -44,6 +44,8 @@ $state = [ordered]@{
     files_created    = @()
     files_modified   = @()
     file_events      = @()
+    copy_errors      = @()
+    hash_errors      = @()
     registry_changed = @()
 }
 
@@ -59,7 +61,7 @@ function Get-BoxFile([string]$root) {
     $stack.Push($root)
     while ($stack.Count -gt 0) {
         $directory = $stack.Pop()
-        foreach ($entry in Get-ChildItem -LiteralPath $directory -ErrorAction SilentlyContinue) {
+        foreach ($entry in Get-ChildItem -LiteralPath $directory -Force -ErrorAction SilentlyContinue) {
             if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
             if ($entry.PSIsContainer) {
                 $stack.Push($entry.FullName)
@@ -104,6 +106,32 @@ function Get-Sha256([string]$file) {
         try { return ([BitConverter]::ToString($sha.ComputeHash($stream)) -replace '-', '') }
         finally { $stream.Dispose(); $sha.Dispose() }
     } catch { return $null }
+}
+
+$trackedProcess = $null
+$trackedHandle = $null
+$trackedForPid = $null
+
+# Capture the process object while it is alive; verify its creation time against
+# the CIM row so a recycled PID cannot supply someone else's exit code.
+function Track-Process([int]$id, $created) {
+    if ($id -eq $script:trackedForPid) { return }
+    if ($null -ne $script:trackedProcess) { $script:trackedProcess.Dispose() }
+    $script:trackedProcess = $null
+    $script:trackedHandle = $null
+    $script:trackedForPid = $id
+    try {
+        $candidate = [System.Diagnostics.Process]::GetProcessById($id)
+        if ($null -ne $created -and $created -is [datetime] -and [Math]::Abs(($candidate.StartTime - $created).TotalSeconds) -gt 2) {
+            $candidate.Dispose()
+            $script:trackedForPid = $null
+            return
+        }
+        $script:trackedProcess = $candidate
+        $script:trackedHandle = $candidate.Handle
+    } catch {
+        $script:trackedForPid = $null
+    }
 }
 
 $samplePid = $null
@@ -157,15 +185,17 @@ while ((Get-Date) -lt $launchDeadline) {
 
     foreach ($process in Get-CimInstance Win32_Process) {
         if ($beforePids.ContainsKey([int]$process.ProcessId)) { continue }
-        if ($process.ExecutablePath -eq $StartExe) { continue }
+        if ($process.ExecutablePath -eq $StartExe -or $process.Name -eq 'Start.exe') { continue }
         if ($process.ExecutablePath -eq $Sample) {
             $samplePid = [int]$process.ProcessId
             $state.executed = $true
             Add-Process $process
+            Track-Process $samplePid $process.CreationDate
         } elseif ($process.CommandLine -and $process.CommandLine.Contains($Sample)) {
             if ($null -eq $interpreterPid) { $interpreterPid = [int]$process.ProcessId }
             $state.executed = $true
             Add-Process $process
+            Track-Process $interpreterPid $process.CreationDate
         }
     }
 
@@ -177,9 +207,6 @@ while ((Get-Date) -lt $launchDeadline) {
 $seenConnections = @{}
 $deadline = (Get-Date).AddSeconds($Seconds)
 $lastSave = Get-Date
-$trackedProcess = $null
-$trackedHandle = $null
-$trackedForPid = $null
 
 function Save-State([bool]$final) {
     $state.finished = $final
@@ -194,20 +221,6 @@ while ((Get-Date) -lt $deadline) {
     # its exit says nothing about the sample and is not reported.
     $trackedPid = $samplePid
     if ($null -eq $trackedPid -and $extension -notmatch '^\.msi$') { $trackedPid = $interpreterPid }
-    if ($trackedPid -ne $trackedForPid) {
-        if ($null -ne $trackedProcess) { $trackedProcess.Dispose() }
-        $trackedProcess = $null
-        $trackedHandle = $null
-        $trackedForPid = $trackedPid
-    }
-    if ($null -ne $trackedPid -and $null -eq $trackedProcess) {
-        # Capture the handle while the process is alive: GetProcessById cannot
-        # find it once it has exited.
-        try {
-            $trackedProcess = [System.Diagnostics.Process]::GetProcessById($trackedPid)
-            $trackedHandle = $trackedProcess.Handle
-        } catch { }
-    }
     if ($null -ne $trackedPid -and $null -eq $state.sample_exit_ms) {
         $exited = if ($null -ne $trackedProcess) {
             $trackedProcess.HasExited
@@ -233,13 +246,15 @@ while ((Get-Date) -lt $deadline) {
         Add-Process $process
 
         # A sample that starts after the launch window still counts.
-        if ($process.ExecutablePath -eq $StartExe) { continue }
+        if ($process.ExecutablePath -eq $StartExe -or $process.Name -eq 'Start.exe') { continue }
         if ($process.ExecutablePath -eq $Sample) {
             if ($null -eq $samplePid) { $samplePid = $processId }
             $state.executed = $true
+            Track-Process $samplePid $process.CreationDate
         } elseif ($process.CommandLine -and $process.CommandLine.Contains($Sample)) {
             if ($null -eq $interpreterPid) { $interpreterPid = $processId }
             $state.executed = $true
+            Track-Process $interpreterPid $process.CreationDate
         }
     }
 
@@ -291,7 +306,7 @@ foreach ($process in $state.processes) {
 }
 if ($inScope.Count -eq 0) {
     foreach ($process in $state.processes) {
-        if ($process.path -ne $StartExe -and $process.command -and $process.command.Contains($Sample)) {
+        if ($process.path -ne $StartExe -and $process.name -ne 'Start.exe' -and $process.command -and $process.command.Contains($Sample)) {
             $inScope[[int]$process.pid] = $true
             break
         }
@@ -311,7 +326,7 @@ while ($changed) {
     }
 }
 
-$state.processes = @($state.processes | Where-Object { $inScope.ContainsKey([int]$_.pid) -and $_.path -ne $StartExe })
+$state.processes = @($state.processes | Where-Object { $inScope.ContainsKey([int]$_.pid) -and $_.path -ne $StartExe -and $_.name -ne 'Start.exe' })
 $state.connections = @($state.connections | Where-Object { $inScope.ContainsKey([int]$_.pid) })
 
 $afterFiles = @{}
@@ -322,8 +337,10 @@ if (Test-Path $BoxRoot) {
 }
 
 $copied = 0
+$copyAttempts = 0
 $hashed = 0
-foreach ($path in $afterFiles.Keys) {
+$paths = @($afterFiles.Keys | Sort-Object { [int64](($afterFiles[$_] -split '\|')[1]) })
+foreach ($path in $paths) {
     if ($path -like '*\RegHive' -or $path -like '*\DONT-USE.TXT') { continue }
 
     $known = $beforeFiles.ContainsKey($path)
@@ -340,6 +357,9 @@ foreach ($path in $afterFiles.Keys) {
     if (-not $known -and $null -ne $info -and $info.Length -le 5MB -and $hashed -lt 20) {
         $hash = Get-Sha256 $path
         $hashed++
+        if ($null -eq $hash) {
+            $state.hash_errors += "${path}: could not hash"
+        }
     }
 
     if ($null -ne $info -and $state.file_events.Count -lt 500) {
@@ -354,9 +374,16 @@ foreach ($path in $afterFiles.Keys) {
         }
     }
 
-    if (-not $known -and $copied -lt 10 -and $info -and $info.Length -le 5MB) {
-        Copy-Item -LiteralPath $path -Destination (Join-Path $CopyTo ('{0:D2}_{1}' -f $copied, $info.Name))
-        $copied++
+    if (-not $known -and $copied -lt 10 -and $copyAttempts -lt 20 -and $info -and $info.Length -le 5MB) {
+        $copyAttempts++
+        $destination = Join-Path $CopyTo ('{0:D2}_{1}' -f $copied, $info.Name)
+        try {
+            Copy-Item -LiteralPath $path -Destination $destination -ErrorAction Stop
+            $copied++
+        } catch {
+            Remove-Item -LiteralPath $destination -Force -ErrorAction SilentlyContinue
+            $state.copy_errors += "${path}: $($_.Exception.Message)"
+        }
     }
 }
 

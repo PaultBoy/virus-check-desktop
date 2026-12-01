@@ -156,7 +156,7 @@ pub(crate) fn detonate(
             }
         ),
         "registry writes are virtualized into the box's RegHive and are not decoded".to_string(),
-        "reparse points and hidden entries inside the box are not enumerated; a file behind them is not reported or copied".to_string(),
+        "reparse points inside the box are not enumerated; a file behind one is not reported or copied".to_string(),
         super::POLLING_CAVEAT.to_string(),
         format!(
             "the box is kept at {} until it is deleted",
@@ -198,6 +198,8 @@ pub(crate) fn detonate(
         files_modified: report.files_modified,
         file_events: report.file_events.items,
         malformed_file_events,
+        copy_errors: report.copy_errors,
+        hash_errors: report.hash_errors,
         registry_changed: report.registry_changed,
         dropped,
         dropped_scan: None,
@@ -240,6 +242,8 @@ mod tests {
     #[test]
     fn the_watch_script_never_takes_start_exe_for_the_sample() {
         assert!(WATCH_SCRIPT.contains("$process.ExecutablePath -eq $StartExe"));
+        assert!(WATCH_SCRIPT.contains("$process.Name -eq 'Start.exe'"));
+        assert!(WATCH_SCRIPT.contains("$_.name -ne 'Start.exe'"));
         assert!(
             !WATCH_SCRIPT.contains("$samplePid = $interpreterPid"),
             "the launcher must never become the lifetime proxy"
@@ -276,6 +280,15 @@ mod tests {
     fn both_box_snapshots_use_the_reparse_safe_walker() {
         assert_eq!(WATCH_SCRIPT.matches("Get-BoxFile $BoxRoot").count(), 2);
         assert!(!WATCH_SCRIPT.contains("-Recurse"));
+        assert!(WATCH_SCRIPT.contains("-Force"));
+    }
+
+    #[test]
+    fn the_watch_script_reports_copy_and_hash_failures() {
+        assert!(WATCH_SCRIPT.contains("copy_errors"));
+        assert!(WATCH_SCRIPT.contains("hash_errors"));
+        assert!(WATCH_SCRIPT.contains("Track-Process"));
+        assert!(WATCH_SCRIPT.contains("CreationDate"));
     }
 
     #[test]

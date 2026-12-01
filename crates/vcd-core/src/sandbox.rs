@@ -238,6 +238,10 @@ pub(crate) struct SandboxReport {
     #[serde(default)]
     pub(crate) file_events: TolerantList<SandboxFileEvent>,
     #[serde(default)]
+    pub(crate) copy_errors: Vec<String>,
+    #[serde(default)]
+    pub(crate) hash_errors: Vec<String>,
+    #[serde(default)]
     pub(crate) registry_changed: Vec<String>,
     /// How the sample process ended, measured from the guest's own clock.
     #[serde(default)]
@@ -280,6 +284,12 @@ pub struct Detonation {
     /// File events the guest wrote with a shape this version could not read.
     #[serde(default)]
     pub malformed_file_events: usize,
+    /// Files the watcher could not copy out, with the reason.
+    #[serde(default)]
+    pub copy_errors: Vec<String>,
+    /// Files the guest could not hash, with the reason.
+    #[serde(default)]
+    pub hash_errors: Vec<String>,
     pub registry_changed: Vec<String>,
     /// Host paths of dropped files copied out of the sandbox (max 10, 5 MiB each).
     pub dropped: Vec<PathBuf>,
@@ -596,7 +606,34 @@ pub fn detonate_with(
             detonation.malformed_connections
         ));
     }
+    add_transfer_caveats(&mut detonation);
     Ok(detonation)
+}
+
+fn add_transfer_caveats(detonation: &mut Detonation) {
+    if !detonation.copy_errors.is_empty() {
+        detonation.caveats.push(format!(
+            "{} dropped file(s) could not be copied: {}",
+            detonation.copy_errors.len(),
+            preview_errors(&detonation.copy_errors)
+        ));
+    }
+    if !detonation.hash_errors.is_empty() {
+        detonation.caveats.push(format!(
+            "{} created file(s) could not be hashed: {}",
+            detonation.hash_errors.len(),
+            preview_errors(&detonation.hash_errors)
+        ));
+    }
+}
+
+fn preview_errors(errors: &[String]) -> String {
+    errors
+        .iter()
+        .take(3)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 /// The files the sample left are scanned with the same engines as a normal scan,
@@ -787,6 +824,8 @@ fn detonate_windows(sample: &Path, options: &DetonateOptions) -> Result<Detonati
         files_modified: report.files_modified,
         file_events: report.file_events.items,
         malformed_file_events,
+        copy_errors: report.copy_errors,
+        hash_errors: report.hash_errors,
         registry_changed: report.registry_changed,
         dropped,
         dropped_scan: None,
@@ -1415,6 +1454,8 @@ mod tests {
             files_modified: Vec::new(),
             file_events: Vec::new(),
             malformed_file_events: 0,
+            copy_errors: Vec::new(),
+            hash_errors: Vec::new(),
             registry_changed: Vec::new(),
             dropped: Vec::new(),
             dropped_scan: None,
@@ -1671,6 +1712,25 @@ mod tests {
     }
 
     #[test]
+    fn transfer_failures_are_reported_as_caveats() {
+        let mut run = detonation(Vec::new(), Vec::new());
+        run.copy_errors = vec![r"C:\a.exe: denied".to_string()];
+        run.hash_errors = vec![r"C:\b.bin: locked".to_string()];
+
+        add_transfer_caveats(&mut run);
+        assert!(
+            run.caveats
+                .iter()
+                .any(|caveat| caveat.contains("could not be copied"))
+        );
+        assert!(
+            run.caveats
+                .iter()
+                .any(|caveat| caveat.contains("could not be hashed"))
+        );
+    }
+
+    #[test]
     fn dropped_scan_uses_the_folder_the_kept_files_came_from() {
         let dropped = vec![PathBuf::from(r"C:\work\out\dropped\00_a.txt")];
         assert_eq!(
@@ -1685,5 +1745,7 @@ mod tests {
         assert!(RUN_SCRIPT.contains("first_seen_ms"));
         assert!(RUN_SCRIPT.contains("file_events"));
         assert!(RUN_SCRIPT.contains("sha256"));
+        assert!(RUN_SCRIPT.contains("copy_errors"));
+        assert!(RUN_SCRIPT.contains("hash_errors"));
     }
 }
