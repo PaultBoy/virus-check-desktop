@@ -240,6 +240,13 @@ impl Strings {
         }
     }
 
+    pub fn etw(&self, count: usize) -> String {
+        match self.lang {
+            Lang::En => format!("ETW events ({count})"),
+            Lang::Es => format!("eventos ETW ({count})"),
+        }
+    }
+
     pub fn timeline_kind(&self, kind: TimelineKind) -> &'static str {
         match (self.lang, kind) {
             (Lang::En, TimelineKind::Process) => "process",

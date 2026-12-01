@@ -55,6 +55,9 @@ $state = [ordered]@{
     copy_skipped     = 0
     hash_skipped     = 0
     registry_changed = @()
+    etw_events       = @()
+    etw_error        = $null
+    etw_truncated    = $false
 }
 
 function Save-State {
@@ -108,6 +111,165 @@ function Start-Sample([string]$file, [string[]]$arguments, [string]$workingDirec
     return [System.Diagnostics.Process]::Start($info)
 }
 
+# ETW: process/file/registry events with their own timestamps. The guest is
+# disposable and runs as an administrator inside the sandbox, so a local
+# session is allowed. Polling stays as a fallback if this fails.
+$etwSession = 'VCDEtwTrace'
+$etwFile = Join-Path $out 'etw.etl'
+$etwXml = Join-Path $out 'etw.xml'
+$etwProviders = Join-Path $out 'etw-providers.txt'
+$etwStarted = $false
+$etwEventCap = 2000
+
+function Start-EtwTrace {
+    @(
+        '{22FB2CD6-0E7B-422B-A0C7-2FAD1FD0E716} 0x10 0x4',
+        '{EDD08927-9CC4-4E65-B970-C2560FB5C289} 0x1C90 0x4',
+        '{70EB4F03-C1DE-4F73-A051-33D13D5413BD} 0x5100 0x4'
+    ) | Set-Content -LiteralPath $etwProviders -Encoding ascii
+
+    & "$env:WINDIR\System32\logman.exe" stop $etwSession -ets 2>$null | Out-Null
+    & "$env:WINDIR\System32\logman.exe" create trace $etwSession -pf $etwProviders -o $etwFile -f bincirc -max 128 -ets 2>$null | Out-Null
+    if ($LASTEXITCODE -eq 0) { return $true }
+    $state.etw_error = 'logman could not start the ETW session'
+    Remove-Item -LiteralPath $etwProviders -Force -ErrorAction SilentlyContinue
+    return $false
+}
+
+function Convert-EtwPath([string]$path) {
+    if ($path -match '^\\Device\\HarddiskVolume\d+(.*)$') { return "C:$($matches[1])" }
+    return $path
+}
+
+function Get-EtwData($event) {
+    $data = @{}
+    foreach ($item in $event.EventData.Data) {
+        $data[[string]$item.Name] = [string]$item.'#text'
+    }
+    return $data
+}
+
+function Parse-EtwTrace([string]$xmlPath) {
+    [xml]$doc = Get-Content -LiteralPath $xmlPath -Raw
+    $processParent = @{}
+    $keyPaths = @{}
+    $events = @()
+    $etwSampleTime = $null
+
+    foreach ($event in $doc.Events.Event) {
+        $provider = [string]$event.System.Provider.Name
+        $id = [int]$event.System.EventID
+        if ($provider -eq 'Microsoft-Windows-Kernel-Process' -and $id -eq 1) {
+            $data = Get-EtwData $event
+            if ($data.ProcessID) {
+                $processPid = [int]$data.ProcessID.Trim()
+                $processParent[$processPid] = [int]$data.ParentProcessID.Trim()
+                if ($null -ne $sampleProcess -and $processPid -eq [int]$sampleProcess.Id) {
+                    try {
+                        $etwSampleTime = ([DateTimeOffset]::Parse([string]$event.System.TimeCreated.SystemTime, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind)).UtcDateTime
+                    } catch { }
+                }
+            }
+        }
+    }
+
+    $reference = if ($null -ne $etwSampleTime) { $etwSampleTime } else { $sampleStarted.ToUniversalTime() }
+
+    $tree = @{}
+    if ($null -ne $sampleProcess) { $tree[[int]$sampleProcess.Id] = $true }
+    $changed = $true
+    while ($changed) {
+        $changed = $false
+        foreach ($entry in $processParent.GetEnumerator()) {
+            if ($tree.ContainsKey([int]$entry.Value) -and -not $tree.ContainsKey([int]$entry.Key)) {
+                $tree[[int]$entry.Key] = $true
+                $changed = $true
+            }
+        }
+    }
+
+    foreach ($event in $doc.Events.Event) {
+        $provider = [string]$event.System.Provider.Name
+        $id = [int]$event.System.EventID
+        if ($provider -notin @('Microsoft-Windows-Kernel-Process', 'Microsoft-Windows-Kernel-File', 'Microsoft-Windows-Kernel-Registry')) { continue }
+        $timeText = [string]$event.System.TimeCreated.SystemTime
+        try {
+            $dto = [DateTimeOffset]::Parse($timeText, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind)
+            $time = $dto.UtcDateTime
+        } catch { continue }
+        $at = [int](($time - $reference).TotalMilliseconds)
+        if ($at -lt -50) { continue }
+        $data = Get-EtwData $event
+        $eventPid = $null
+        if ($event.System.Execution.ProcessID) { $eventPid = [int]$event.System.Execution.ProcessID }
+        $kind = $null
+        $detail = $null
+
+        if ($provider -eq 'Microsoft-Windows-Kernel-Process') {
+            if ($data.ProcessID) { $eventPid = [int]$data.ProcessID.Trim() }
+            if ($id -eq 1) { $kind = 'process-start'; $detail = Convert-EtwPath ([string]$data.ImageName) }
+            elseif ($id -eq 2) { $kind = 'process-stop'; $detail = "exit code $($data.ExitCode.Trim())" }
+        } elseif ($provider -eq 'Microsoft-Windows-Kernel-File') {
+            $path = [string]$data.FileName
+            if ([string]::IsNullOrEmpty($path)) { $path = [string]$data.FilePath }
+            if ([string]::IsNullOrEmpty($path)) { continue }
+            $path = Convert-EtwPath $path
+            if ($path -like "$out*" -or $path -like "$payload*" -or $path -like '\Device\vmsmb\*') { continue }
+            if ($id -eq 12 -or $id -eq 30) { $kind = 'file-create' }
+            elseif ($id -eq 26) { $kind = 'file-delete' }
+            elseif ($id -eq 27) { $kind = 'file-rename' }
+            $detail = $path
+        } elseif ($provider -eq 'Microsoft-Windows-Kernel-Registry') {
+            if ($id -eq 1) {
+                if ($data.KeyObject) {
+                    $path = [string]$data.RelativeName
+                    if (-not [string]::IsNullOrEmpty($data.BaseName)) {
+                        $path = [string]$data.BaseName
+                    } elseif ($data.BaseObject -and $keyPaths.ContainsKey([string]$data.BaseObject)) {
+                        $path = $keyPaths[[string]$data.BaseObject]
+                        if (-not [string]::IsNullOrEmpty($data.RelativeName)) { $path = "$path\$($data.RelativeName)" }
+                    }
+                    $keyPaths[[string]$data.KeyObject] = $path
+                    $kind = 'registry-create'
+                    $detail = $path
+                }
+            } elseif ($id -eq 5) {
+                $key = $keyPaths[[string]$data.KeyObject]
+                if ($key) { $kind = 'registry-set'; $detail = "$key\$($data.ValueName)" }
+            } elseif ($id -eq 3) {
+                $key = $keyPaths[[string]$data.KeyObject]
+                if ($key) { $kind = 'registry-delete'; $detail = $key }
+            }
+        }
+
+        if ($null -eq $kind -or $null -eq $eventPid -or -not $tree.ContainsKey($eventPid)) { continue }
+        if ($null -eq $detail -or [string]::IsNullOrEmpty($detail)) { continue }
+        if ($kind -like 'registry-*' -and ($detail.StartsWith('\') -or $detail.Contains('\Device\') -or $detail.Contains('\\'))) { continue }
+        $events += [ordered]@{ at_ms = $at; kind = $kind; pid = $eventPid; detail = $detail }
+    }
+
+    $events = @($events | Sort-Object at_ms)
+    if ($events.Count -gt $etwEventCap) {
+        $state.etw_truncated = $true
+        $events = @($events | Select-Object -First $etwEventCap)
+    }
+    $state.etw_events = @($events)
+}
+
+function Stop-EtwTrace {
+    if (-not $etwStarted) { return }
+    & "$env:WINDIR\System32\logman.exe" stop $etwSession -ets 2>$null | Out-Null
+    Start-Sleep -Milliseconds 500
+    try {
+        & "$env:WINDIR\System32\tracerpt.exe" $etwFile -of XML -o $etwXml -y 2>$null | Out-Null
+        if (-not (Test-Path -LiteralPath $etwXml)) { throw 'tracerpt produced no XML' }
+        Parse-EtwTrace $etwXml
+    } catch {
+        $state.etw_error = $_.Exception.Message
+    }
+    Remove-Item -LiteralPath $etwFile, $etwXml, $etwProviders -Force -ErrorAction SilentlyContinue
+}
+
 # Everything alive before the payload starts is background noise.
 $initialPids = @{}
 foreach ($process in Get-CimInstance Win32_Process -ErrorAction SilentlyContinue) {
@@ -146,6 +308,8 @@ if ($null -eq $sample) {
 $state.sample = $sample.Name
 $extension = $sample.Extension.ToLowerInvariant()
 $sampleProcess = $null
+$etwStarted = Start-EtwTrace
+if ($etwStarted) { Start-Sleep -Milliseconds 500 }
 $sampleStarted = Get-Date
 
 try {
@@ -243,6 +407,8 @@ while ((Get-Date) -lt $deadline) {
 
     Start-Sleep -Milliseconds 250
 }
+
+Stop-EtwTrace
 
 $state.dns = @(Get-DnsClientCache -ErrorAction SilentlyContinue |
     Select-Object -ExpandProperty Entry -Unique | Select-Object -First 50)

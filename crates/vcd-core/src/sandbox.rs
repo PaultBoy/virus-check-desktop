@@ -146,6 +146,16 @@ impl SandboxFileEvent {
     }
 }
 
+/// One event from the guest's ETW session, already filtered to the sample tree.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SandboxEtwEvent {
+    pub at_ms: i64,
+    pub kind: String,
+    #[serde(default)]
+    pub pid: Option<u32>,
+    pub detail: String,
+}
+
 /// A guest-written list parsed element by element. The report is hostile input:
 /// one malformed element must not throw away every other observation.
 #[derive(Debug, Clone)]
@@ -251,6 +261,12 @@ pub(crate) struct SandboxReport {
     pub(crate) hash_skipped: usize,
     #[serde(default)]
     pub(crate) registry_changed: TolerantList<String>,
+    #[serde(default)]
+    pub(crate) etw_events: TolerantList<SandboxEtwEvent>,
+    #[serde(default)]
+    pub(crate) etw_error: Option<String>,
+    #[serde(default)]
+    pub(crate) etw_truncated: bool,
     /// How the sample process ended, measured from the guest's own clock.
     #[serde(default)]
     pub(crate) sample_exit_ms: Option<u64>,
@@ -308,6 +324,16 @@ pub struct Detonation {
     #[serde(default)]
     pub malformed_list_entries: usize,
     pub registry_changed: Vec<String>,
+    /// Events captured by the guest's ETW session, filtered to the sample tree.
+    #[serde(default)]
+    pub etw_events: Vec<SandboxEtwEvent>,
+    #[serde(default)]
+    pub etw_error: Option<String>,
+    #[serde(default)]
+    pub etw_truncated: bool,
+    /// ETW entries the guest wrote with a shape this version could not read.
+    #[serde(default)]
+    pub malformed_etw_events: usize,
     /// Host paths of dropped files copied out of the sandbox (max 10, 5 MiB each).
     pub dropped: Vec<PathBuf>,
     /// The post-run scan of `dropped`, with the same engines as a normal scan.
@@ -640,6 +666,23 @@ pub fn detonate_with(
             detonation.malformed_list_entries
         ));
     }
+    if let Some(error) = &detonation.etw_error {
+        detonation
+            .caveats
+            .push(format!("ETW tracing failed: {error}"));
+    }
+    if detonation.etw_truncated {
+        detonation.caveats.push(format!(
+            "ETW events were truncated to {}",
+            detonation.etw_events.len()
+        ));
+    }
+    if detonation.malformed_etw_events > 0 {
+        detonation.caveats.push(format!(
+            "malformed ETW entries ignored: {}",
+            detonation.malformed_etw_events
+        ));
+    }
     add_transfer_caveats(&mut detonation);
     Ok(detonation)
 }
@@ -820,6 +863,7 @@ fn detonate_windows(sample: &Path, options: &DetonateOptions) -> Result<Detonati
         + report.registry_changed.ignored
         + report.copy_errors.ignored
         + report.hash_errors.ignored;
+    let malformed_etw_events = report.etw_events.ignored;
 
     let mut caveats = vec![format!(
         "networking {}",
@@ -882,6 +926,10 @@ fn detonate_windows(sample: &Path, options: &DetonateOptions) -> Result<Detonati
         hash_skipped: report.hash_skipped,
         malformed_list_entries,
         registry_changed: report.registry_changed.items,
+        etw_events: report.etw_events.items,
+        etw_error: report.etw_error,
+        etw_truncated: report.etw_truncated,
+        malformed_etw_events,
         dropped,
         dropped_scan: None,
         dropped_scan_error: None,
@@ -982,6 +1030,7 @@ pub(crate) fn read_report(path: &Path) -> Option<SandboxReport> {
     report.copy_errors.items.truncate(MAX_REPORT_ENTRIES);
     report.hash_errors.items.truncate(MAX_REPORT_ENTRIES);
     report.registry_changed.items.truncate(MAX_REPORT_ENTRIES);
+    report.etw_events.items.truncate(MAX_REPORT_ENTRIES);
     Some(report)
 }
 
@@ -1387,6 +1436,22 @@ mod tests {
     }
 
     #[test]
+    fn a_malformed_etw_event_is_skipped_not_fatal() {
+        let path = report_path("malformed-etw");
+        fs::write(
+            &path,
+            r#"{"executed":true,"finished":true,"etw_events":[{"at_ms":1,"kind":"process-start","detail":"x"},{"at_ms":2}]}"#,
+        )
+        .expect("write report");
+
+        let report = read_report(&path).expect("the report still parses");
+        assert_eq!(report.etw_events.items.len(), 1);
+        assert_eq!(report.etw_events.ignored, 1);
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
     fn a_malformed_files_created_entry_is_skipped_not_fatal() {
         let path = report_path("malformed-files-created");
         fs::write(
@@ -1533,6 +1598,10 @@ mod tests {
             copy_skipped: 0,
             hash_skipped: 0,
             registry_changed: Vec::new(),
+            etw_events: Vec::new(),
+            etw_error: None,
+            etw_truncated: false,
+            malformed_etw_events: 0,
             dropped: Vec::new(),
             dropped_scan: None,
             dropped_scan_error: None,
@@ -1867,5 +1936,9 @@ mod tests {
         assert!(RUN_SCRIPT.contains("hash_skipped"));
         assert!(RUN_SCRIPT.contains("cache       = $isCache"));
         assert!(RUN_SCRIPT.contains("-and -not $isCache"));
+        assert!(RUN_SCRIPT.contains("Start-EtwTrace"));
+        assert!(RUN_SCRIPT.contains("tracerpt"));
+        assert!(RUN_SCRIPT.contains("etw_events"));
+        assert!(RUN_SCRIPT.contains("22FB2CD6"));
     }
 }

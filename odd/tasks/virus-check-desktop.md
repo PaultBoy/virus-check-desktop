@@ -253,3 +253,4 @@ Windows Sandbox hidden entries are collected with -Force and ordered relative to
 Known guest cache exclusions reduce report noise; hidden drops preserved; v0.1.25. See odd/tasks/detonation-timeline.md L14.
 Fixed the Start.exe launcher guard, anchored cache exclusions, extended tolerant lists and counted budget skips; v0.1.26. See odd/tasks/detonation-timeline.md L15.
 Cache files are now inventory-only with a [cache] marker; launcher re-exec excluded by path; v0.1.27. See odd/tasks/detonation-timeline.md L16.
+ETW process/file/registry events in the Windows Sandbox guest; v0.1.28. See odd/tasks/etw-events.md.

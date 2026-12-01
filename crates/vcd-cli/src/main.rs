@@ -347,6 +347,21 @@ fn print_detonation(report: &Detonation) {
         }
     }
 
+    if !report.etw_events.is_empty() {
+        println!();
+        println!("ETW        {} event(s)", report.etw_events.len());
+        for event in report.etw_events.iter().take(40) {
+            let pid = event
+                .pid
+                .map(|pid| format!(" pid {pid}"))
+                .unwrap_or_default();
+            println!(
+                "  {:+9} ms {:<15}{pid}  {}",
+                event.at_ms, event.kind, event.detail
+            );
+        }
+    }
+
     if report.connections.is_empty() {
         println!("Network    no connections observed");
     } else {

@@ -1097,6 +1097,26 @@ fn render_detonation(
         }
     }
 
+    if !detonation.etw_events.is_empty() {
+        ui.label(strings.etw(detonation.etw_events.len()));
+        for event in detonation.etw_events.iter().take(30) {
+            let pid = event
+                .pid
+                .map(|pid| format!(" pid {pid}"))
+                .unwrap_or_default();
+            ui.label(
+                RichText::new(format!(
+                    "  {:+9} ms {:<15}{pid}  {}",
+                    event.at_ms,
+                    event.kind,
+                    shorten(&event.detail, 90)
+                ))
+                .monospace()
+                .weak(),
+            );
+        }
+    }
+
     if !detonation.dns.is_empty() {
         ui.label(format!("dns: {}", detonation.dns.join(", ")));
     }

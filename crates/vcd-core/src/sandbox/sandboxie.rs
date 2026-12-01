@@ -150,6 +150,7 @@ pub(crate) fn detonate(
         + report.registry_changed.ignored
         + report.copy_errors.ignored
         + report.hash_errors.ignored;
+    let malformed_etw_events = report.etw_events.ignored;
 
     let mut caveats = vec![
         "Sandboxie shares the Windows kernel: it is a sandbox, not a virtual machine".to_string(),
@@ -164,6 +165,7 @@ pub(crate) fn detonate(
         "registry writes are virtualized into the box's RegHive and are not decoded".to_string(),
         "reparse points inside the box are not enumerated; a file behind one is not reported or copied".to_string(),
         super::POLLING_CAVEAT.to_string(),
+        "ETW is not available in Sandboxie; this backend uses polling".to_string(),
         format!(
             "the box is kept at {} until it is deleted",
             paths.box_root.display()
@@ -210,6 +212,10 @@ pub(crate) fn detonate(
         hash_skipped: report.hash_skipped,
         malformed_list_entries,
         registry_changed: report.registry_changed.items,
+        etw_events: report.etw_events.items,
+        etw_error: report.etw_error,
+        etw_truncated: report.etw_truncated,
+        malformed_etw_events,
         dropped,
         dropped_scan: None,
         dropped_scan_error: None,
