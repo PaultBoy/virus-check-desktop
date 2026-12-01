@@ -247,3 +247,4 @@ Shipped in v0.1.18 after the manual review correction batch; native Gentle AI re
 Closed the Sandboxie exit code, the junction traversal and the stale ClamAV manual test; v0.1.19. See odd/tasks/detonation-timeline.md L8.
 Closed the cached detonation view and tolerant file_events parsing; v0.1.20. See odd/tasks/detonation-timeline.md L9.
 Regression review of v0.1.19/v0.1.20: no blockers; fixed the cached-tree duplicate pid, null file_events, sample attribution and the junction rationale; v0.1.21.
+Tolerant per-element parsing now covers processes and connections; v0.1.22. See odd/tasks/detonation-timeline.md L11.

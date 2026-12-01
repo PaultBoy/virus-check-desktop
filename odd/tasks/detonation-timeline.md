@@ -94,3 +94,7 @@ Confirmed and fixed:
 Residual, stated: PID reuse can still lose an exit code if the sample dies before the handle is captured; the 250 ms polling can miss a <2 s sample; malformed `processes`/`connections` elements still void the Windows report (pre-existing, follow-up); copy/hash failures remain silent (pre-existing).
 
 Checks: fmt, clippy `-D warnings`, **147 tests** (144 + 3, 2 ignored), release build. Released as v0.1.21.
+
+L11. Tolerant lists for processes and connections. The per-element guest-list parser is now generic (`TolerantList<T>`) and covers `processes` and `connections`, not only `file_events`: one malformed element is skipped and counted, the rest of the report is kept, and `Detonation` carries `malformed_processes`/`malformed_connections` so both backends add a caveat. No `pid 0` or default parent is invented, so the process tree and the sample lineage keep their invariants. This closes the last known way for a guest-written report to turn a completed Windows Sandbox run into a 120 s timeout with an empty report.
+
+Verified: malformed process and connection tests, a real Windows Sandbox detonation (4 processes, timeline, dropped scan, no malformed caveat on a valid report), **149 tests** (146 + 3, 2 ignored), fmt and clippy clean. Released as v0.1.22.

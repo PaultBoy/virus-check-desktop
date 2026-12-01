@@ -142,6 +142,8 @@ pub(crate) fn detonate(
     };
     let dropped = super::dropped_files(&dropped_dir);
     let malformed_file_events = report.file_events.ignored;
+    let malformed_processes = report.processes.ignored;
+    let malformed_connections = report.connections.ignored;
 
     let mut caveats = vec![
         "Sandboxie shares the Windows kernel: it is a sandbox, not a virtual machine".to_string(),
@@ -187,12 +189,14 @@ pub(crate) fn detonate(
         error: report.error.clone(),
         timed_out,
         duration_ms: started.elapsed().as_millis() as u64,
-        processes: report.processes,
-        connections: report.connections,
+        processes: report.processes.items,
+        malformed_processes,
+        connections: report.connections.items,
+        malformed_connections,
         dns: report.dns,
         files_created: report.files_created,
         files_modified: report.files_modified,
-        file_events: report.file_events.events,
+        file_events: report.file_events.items,
         malformed_file_events,
         registry_changed: report.registry_changed,
         dropped,

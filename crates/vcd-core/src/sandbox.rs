@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::report::DirectoryReport;
@@ -141,24 +142,49 @@ impl SandboxFileEvent {
     }
 }
 
-/// The guest's file-event list, parsed element by element. The report is hostile
-/// input: one malformed entry must not throw away every other observation.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct FileEvents {
-    pub events: Vec<SandboxFileEvent>,
+/// A guest-written list parsed element by element. The report is hostile input:
+/// one malformed element must not throw away every other observation.
+#[derive(Debug, Clone)]
+pub(crate) struct TolerantList<T> {
+    pub items: Vec<T>,
     pub ignored: usize,
 }
 
-impl Serialize for FileEvents {
+impl<T> Default for TolerantList<T> {
+    fn default() -> Self {
+        Self {
+            items: Vec::new(),
+            ignored: 0,
+        }
+    }
+}
+
+impl<T> TolerantList<T> {
+    pub(crate) fn iter(&self) -> std::slice::Iter<'_, T> {
+        self.items.iter()
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+}
+
+impl<T> From<Vec<T>> for TolerantList<T> {
+    fn from(items: Vec<T>) -> Self {
+        Self { items, ignored: 0 }
+    }
+}
+
+impl<T: Serialize> Serialize for TolerantList<T> {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
-        self.events.serialize(serializer)
+        self.items.serialize(serializer)
     }
 }
 
-impl<'de> Deserialize<'de> for FileEvents {
+impl<'de, T: DeserializeOwned> Deserialize<'de> for TolerantList<T> {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: Deserializer<'de>,
@@ -168,22 +194,22 @@ impl<'de> Deserialize<'de> for FileEvents {
             serde_json::Value::Array(values) => values,
             _ => {
                 return Ok(Self {
-                    events: Vec::new(),
+                    items: Vec::new(),
                     ignored: 1,
                 });
             }
         };
-        let mut events = Vec::new();
+        let mut items = Vec::new();
         let mut ignored = 0;
 
         for value in values {
             match serde_json::from_value(value) {
-                Ok(event) => events.push(event),
+                Ok(item) => items.push(item),
                 Err(_) => ignored += 1,
             }
         }
 
-        Ok(Self { events, ignored })
+        Ok(Self { items, ignored })
     }
 }
 
@@ -200,9 +226,9 @@ pub(crate) struct SandboxReport {
     #[serde(default)]
     pub(crate) sample: Option<String>,
     #[serde(default)]
-    pub(crate) processes: Vec<SandboxProcess>,
+    pub(crate) processes: TolerantList<SandboxProcess>,
     #[serde(default)]
-    pub(crate) connections: Vec<SandboxConnection>,
+    pub(crate) connections: TolerantList<SandboxConnection>,
     #[serde(default)]
     pub(crate) dns: Vec<String>,
     #[serde(default)]
@@ -210,7 +236,7 @@ pub(crate) struct SandboxReport {
     #[serde(default)]
     pub(crate) files_modified: Vec<String>,
     #[serde(default)]
-    pub(crate) file_events: FileEvents,
+    pub(crate) file_events: TolerantList<SandboxFileEvent>,
     #[serde(default)]
     pub(crate) registry_changed: Vec<String>,
     /// How the sample process ended, measured from the guest's own clock.
@@ -239,7 +265,11 @@ pub struct Detonation {
     pub timed_out: bool,
     pub duration_ms: u64,
     pub processes: Vec<SandboxProcess>,
+    #[serde(default)]
+    pub malformed_processes: usize,
     pub connections: Vec<SandboxConnection>,
+    #[serde(default)]
+    pub malformed_connections: usize,
     pub dns: Vec<String>,
     pub files_created: Vec<String>,
     pub files_modified: Vec<String>,
@@ -554,6 +584,18 @@ pub fn detonate_with(
             detonation.malformed_file_events
         ));
     }
+    if detonation.malformed_processes > 0 {
+        detonation.caveats.push(format!(
+            "malformed process entries ignored: {}",
+            detonation.malformed_processes
+        ));
+    }
+    if detonation.malformed_connections > 0 {
+        detonation.caveats.push(format!(
+            "malformed connection entries ignored: {}",
+            detonation.malformed_connections
+        ));
+    }
     Ok(detonation)
 }
 
@@ -687,6 +729,8 @@ fn detonate_windows(sample: &Path, options: &DetonateOptions) -> Result<Detonati
     let report = report.unwrap_or_default();
     let dropped = dropped_files(&out.join("dropped"));
     let malformed_file_events = report.file_events.ignored;
+    let malformed_processes = report.processes.ignored;
+    let malformed_connections = report.connections.ignored;
 
     let mut caveats = vec![format!(
         "networking {}",
@@ -734,12 +778,14 @@ fn detonate_windows(sample: &Path, options: &DetonateOptions) -> Result<Detonati
         error: report.error.clone(),
         timed_out,
         duration_ms: started.elapsed().as_millis() as u64,
-        processes: report.processes,
-        connections: report.connections,
+        processes: report.processes.items,
+        malformed_processes,
+        connections: report.connections.items,
+        malformed_connections,
         dns: report.dns,
         files_created: report.files_created,
         files_modified: report.files_modified,
-        file_events: report.file_events.events,
+        file_events: report.file_events.items,
         malformed_file_events,
         registry_changed: report.registry_changed,
         dropped,
@@ -833,12 +879,12 @@ pub(crate) fn read_report(path: &Path) -> Option<SandboxReport> {
     let text = text.trim_start_matches('\u{feff}');
 
     let mut report: SandboxReport = serde_json::from_str(text).ok()?;
-    report.processes.truncate(MAX_REPORT_ENTRIES);
-    report.connections.truncate(MAX_REPORT_ENTRIES);
+    report.processes.items.truncate(MAX_REPORT_ENTRIES);
+    report.connections.items.truncate(MAX_REPORT_ENTRIES);
     report.dns.truncate(MAX_REPORT_ENTRIES);
     report.files_created.truncate(MAX_REPORT_ENTRIES);
     report.files_modified.truncate(MAX_REPORT_ENTRIES);
-    report.file_events.events.truncate(MAX_REPORT_ENTRIES);
+    report.file_events.items.truncate(MAX_REPORT_ENTRIES);
     report.registry_changed.truncate(MAX_REPORT_ENTRIES);
     Some(report)
 }
@@ -853,7 +899,7 @@ pub(crate) fn sample_tree(report: &SandboxReport) -> std::collections::HashSet<u
 
     loop {
         let before = ids.len();
-        for process in &report.processes {
+        for process in report.processes.iter() {
             if ids.contains(&process.parent) {
                 ids.insert(process.pid);
             }
@@ -1159,7 +1205,7 @@ mod tests {
         SandboxReport {
             sample_pid: Some(10),
             sample_exit_ms: exit_ms,
-            processes: vec![
+            processes: TolerantList::from(vec![
                 SandboxProcess {
                     pid: 10,
                     parent: 1,
@@ -1184,7 +1230,7 @@ mod tests {
                     command: None,
                     first_seen_ms: Some(50),
                 },
-            ],
+            ]),
             ..Default::default()
         }
     }
@@ -1200,7 +1246,7 @@ mod tests {
     #[test]
     fn an_immediate_exit_without_descendants_is_flagged() {
         let mut report = sample_report(Some(59));
-        report.processes.truncate(1);
+        report.processes.items.truncate(1);
         assert!(exited_before_acting(&report));
 
         report.files_created.push("a file".to_string());
@@ -1245,6 +1291,38 @@ mod tests {
     }
 
     #[test]
+    fn a_malformed_process_entry_is_skipped_not_fatal() {
+        let path = report_path("malformed-processes");
+        fs::write(
+            &path,
+            r#"{"executed":true,"finished":true,"processes":[{"pid":10,"parent":1},{"pid":"x"},{}]}"#,
+        )
+        .expect("write report");
+
+        let report = read_report(&path).expect("the report still parses");
+        assert_eq!(report.processes.items.len(), 1);
+        assert_eq!(report.processes.ignored, 2);
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_malformed_connection_entry_is_skipped_not_fatal() {
+        let path = report_path("malformed-connections");
+        fs::write(
+            &path,
+            r#"{"executed":true,"finished":true,"connections":[{"remote":"1.2.3.4:443","pid":10},{"pid":10}]}"#,
+        )
+        .expect("write report");
+
+        let report = read_report(&path).expect("the report still parses");
+        assert_eq!(report.connections.items.len(), 1);
+        assert_eq!(report.connections.ignored, 1);
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
     fn a_malformed_file_event_is_ignored_instead_of_voiding_the_report() {
         let path = report_path("malformed-events");
         fs::write(
@@ -1254,7 +1332,7 @@ mod tests {
         .expect("write report");
 
         let report = read_report(&path).expect("the report still parses");
-        assert_eq!(report.file_events.events.len(), 1);
+        assert_eq!(report.file_events.items.len(), 1);
         assert_eq!(report.file_events.ignored, 1);
 
         let _ = fs::remove_file(&path);
@@ -1270,7 +1348,7 @@ mod tests {
         .expect("write report");
 
         let report = read_report(&path).expect("the report still parses");
-        assert!(report.file_events.events.is_empty());
+        assert!(report.file_events.items.is_empty());
         assert_eq!(report.file_events.ignored, 0);
 
         let _ = fs::remove_file(&path);
@@ -1286,7 +1364,7 @@ mod tests {
         .expect("write report");
 
         let report = read_report(&path).expect("the report still parses");
-        assert!(report.file_events.events.is_empty());
+        assert!(report.file_events.items.is_empty());
         assert_eq!(report.file_events.ignored, 1);
 
         let _ = fs::remove_file(&path);
@@ -1329,7 +1407,9 @@ mod tests {
             timed_out: false,
             duration_ms: 0,
             processes,
+            malformed_processes: 0,
             connections,
+            malformed_connections: 0,
             dns: Vec::new(),
             files_created: Vec::new(),
             files_modified: Vec::new(),
