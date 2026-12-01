@@ -7,9 +7,9 @@ $payload = Join-Path $desktop 'payload'
 $droppedDir = Join-Path $out 'dropped'
 New-Item -ItemType Directory -Force -Path $droppedDir | Out-Null
 
-# Known guest caches: drops inside them are not collected, hashed, copied or
-# scanned (stated as a caveat). Anchored to the real profile roots so a sample
-# path that merely contains the same words is not hidden.
+# Known guest caches: recorded in the file inventory but not copied out or
+# scanned automatically (stated as a caveat). Anchored to the real profile
+# roots so a sample path that merely contains the same words is not marked.
 $cachePrefixes = @(
     (Join-Path $env:USERPROFILE 'AppData\Local\Packages\'),
     (Join-Path $env:USERPROFILE 'AppData\Local\Microsoft\Windows\'),
@@ -71,7 +71,7 @@ function Snapshot-Files {
     $map = @{}
     foreach ($root in @($env:USERPROFILE, 'C:\Users\Public', 'C:\Windows\Temp')) {
         Get-ChildItem -LiteralPath $root -Recurse -File -Force -ErrorAction SilentlyContinue |
-            Where-Object { $_.FullName -notlike "$out*" -and $_.FullName -notlike "$payload*" -and -not (Is-CachePath $_.FullName) } |
+            Where-Object { $_.FullName -notlike "$out*" -and $_.FullName -notlike "$payload*" } |
             ForEach-Object { $map[$_.FullName] = "$($_.Length)|$($_.LastWriteTimeUtc.Ticks)" }
     }
     return $map
@@ -260,6 +260,7 @@ $paths = @($afterFiles.Keys | Sort-Object {
 foreach ($path in $paths) {
     $known = $beforeFiles.ContainsKey($path)
     if ($known -and $beforeFiles[$path] -eq $afterFiles[$path]) { continue }
+    $isCache = Is-CachePath $path
 
     $info = Get-Item -LiteralPath $path -ErrorAction SilentlyContinue
     if ($known) {
@@ -290,10 +291,11 @@ foreach ($path in $paths) {
             size        = [int64]$info.Length
             modified_ms = $modified
             sha256      = $hash
+            cache       = $isCache
         }
     }
 
-    if (-not $known -and $info -and $info.Length -le 5MB) {
+    if (-not $known -and $info -and $info.Length -le 5MB -and -not $isCache) {
         if ($copied -ge 10 -or $copyAttempts -ge 20) {
             $state.copy_skipped++
         } else {

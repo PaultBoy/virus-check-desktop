@@ -56,9 +56,9 @@ foreach ($process in Get-CimInstance Win32_Process) {
     $beforePids[[int]$process.ProcessId] = $true
 }
 
-# Known guest caches: drops inside them are not collected, hashed, copied or
-# scanned (stated as a caveat). Anchor to the box's real profile roots, not to
-# a substring a sample can reproduce elsewhere.
+# Known guest caches: recorded in the file inventory but not copied out or
+# scanned automatically (stated as a caveat). Anchor to the box's real profile
+# roots, not to a substring a sample can reproduce elsewhere.
 $cacheRoots = @((Join-Path $BoxRoot 'user\current'))
 $boxUsers = Join-Path $BoxRoot 'drive\C\Users'
 if (Test-Path $boxUsers) {
@@ -87,7 +87,6 @@ function Get-BoxFile([string]$root) {
         $directory = $stack.Pop()
         foreach ($entry in Get-ChildItem -LiteralPath $directory -Force -ErrorAction SilentlyContinue) {
             if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
-            if (Is-CachePath $entry.FullName) { continue }
             if ($entry.PSIsContainer) {
                 $stack.Push($entry.FullName)
             } else {
@@ -222,7 +221,7 @@ while ((Get-Date) -lt $launchDeadline) {
 
     foreach ($process in Get-CimInstance Win32_Process) {
         if ($beforePids.ContainsKey([int]$process.ProcessId)) { continue }
-        if ($process.ProcessId -eq $launcherPid) { continue }
+        if ($process.ProcessId -eq $launcherPid -or $process.ExecutablePath -eq $StartExe) { continue }
         if ($process.ExecutablePath -eq $Sample) {
             $samplePid = [int]$process.ProcessId
             $state.executed = $true
@@ -286,7 +285,7 @@ while ((Get-Date) -lt $deadline) {
         Add-Process $process
 
         # A sample that starts after the launch window still counts.
-        if ($process.ProcessId -eq $launcherPid) { continue }
+        if ($process.ProcessId -eq $launcherPid -or $process.ExecutablePath -eq $StartExe) { continue }
         if ($process.ExecutablePath -eq $Sample) {
             if ($null -eq $samplePid) { $samplePid = $processId }
             $state.executed = $true
@@ -346,7 +345,7 @@ foreach ($process in $state.processes) {
 }
 if ($inScope.Count -eq 0) {
     foreach ($process in $state.processes) {
-        if ($process.pid -ne $launcherPid -and $process.command -and $process.command.Contains($Sample)) {
+        if ($process.pid -ne $launcherPid -and $process.path -ne $StartExe -and $process.command -and $process.command.Contains($Sample)) {
             $inScope[[int]$process.pid] = $true
             break
         }
@@ -366,7 +365,7 @@ while ($changed) {
     }
 }
 
-$state.processes = @($state.processes | Where-Object { $inScope.ContainsKey([int]$_.pid) -and $_.pid -ne $launcherPid })
+$state.processes = @($state.processes | Where-Object { $inScope.ContainsKey([int]$_.pid) -and $_.pid -ne $launcherPid -and $_.path -ne $StartExe })
 $state.connections = @($state.connections | Where-Object { $inScope.ContainsKey([int]$_.pid) })
 
 $afterFiles = @{}
@@ -390,6 +389,7 @@ foreach ($path in $paths) {
 
     $known = $beforeFiles.ContainsKey($path)
     if ($known -and $beforeFiles[$path] -eq $afterFiles[$path]) { continue }
+    $isCache = Is-CachePath $path
 
     $info = Get-Item -LiteralPath $path -ErrorAction SilentlyContinue
     if ($known) {
@@ -420,10 +420,11 @@ foreach ($path in $paths) {
             size        = [int64]$info.Length
             modified_ms = $modified
             sha256      = $hash
+            cache       = $isCache
         }
     }
 
-    if (-not $known -and $info -and $info.Length -le 5MB) {
+    if (-not $known -and $info -and $info.Length -le 5MB -and -not $isCache) {
         if ($copied -ge 10 -or $copyAttempts -ge 20) {
             $state.copy_skipped++
         } else {

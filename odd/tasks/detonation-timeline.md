@@ -121,3 +121,7 @@ L15. Manual regression review of v0.1.21–v0.1.25 (risk, resilience, reliabilit
 
 Checks: **152 tests** (149 + 3, 2 ignored), fmt, clippy, both scripts parse, a real `Start.exe` sample and the fake/real cache pair in Sandboxie. Released as v0.1.26.
 
+
+L16. Cache inventory instead of cache exclusion (user's option 3). Known guest caches are no longer filtered out of the snapshots: every changed file is recorded in `files_created`/`files_modified`/`file_events` and appears in the timeline, with a `cache` flag and a `[cache]` marker in the CLI and GUI. Cache files are skipped only by the copy/dropped scan, so the analyst sees what the sample wrote there while the 10-file budget and automatic scan stay focused on non-cache drops. Hashing is unchanged. The caveat now says cache files are recorded in the inventory but not copied out or scanned automatically.
+
+Verification exposed another launcher case: Sandboxie's `Start.exe` re-execs itself with a new PID (`/env:...`), so the captured launcher PID alone missed it. The watcher now excludes the launcher by PID **or** by the exact Sandboxie path, never by name; a real sample named `Start.exe` (different path) is still tracked and reports exit 7. Cache sample: `%LOCALAPPDATA%\Packages\real.txt` appears as `[cache]` and is not dropped; `Desktop\AppData\Local\Packages\fake.txt` is not marked and is dropped as `00`. **153 tests** (150 + 3, 2 ignored), fmt, clippy, both scripts parse. Released as v0.1.27.

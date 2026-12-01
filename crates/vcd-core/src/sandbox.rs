@@ -55,7 +55,7 @@ pub(crate) const FILE_SNAPSHOT_CAVEAT: &str =
     "files are found by a snapshot and are not attributed to a process";
 pub(crate) const DNS_CAVEAT: &str =
     "DNS is the system cache at the end of the run, not per-process";
-pub(crate) const CACHE_EXCLUSION_CAVEAT: &str = "files under known guest caches (AppData\\Local\\Packages, AppData\\Local\\Microsoft\\Windows, AppData\\Local\\Microsoft\\Edge, CatRoot2) are not enumerated, hashed, copied or scanned; a sample that writes there is not reported";
+pub(crate) const CACHE_EXCLUSION_CAVEAT: &str = "files under known guest caches (AppData\\Local\\Packages, AppData\\Local\\Microsoft\\Windows, AppData\\Local\\Microsoft\\Edge, CatRoot2) are recorded in the file inventory but are not copied out or scanned automatically";
 pub(crate) const POLLING_CAVEAT: &str =
     "processes and connections are sampled every 250 ms; very short-lived ones can be missed";
 const WINDOWS_COLLECTION_CAVEAT: &str = "files are collected at the end of the run while the sample may still be running; a file being written can be recorded partially";
@@ -131,6 +131,9 @@ pub struct SandboxFileEvent {
     pub modified_ms: Option<i64>,
     #[serde(default)]
     pub sha256: Option<String>,
+    /// True when the path is a known guest cache: recorded, not copied/scanned.
+    #[serde(default)]
+    pub cache: bool,
 }
 
 impl SandboxFileEvent {
@@ -340,6 +343,8 @@ pub struct TimelineEvent {
     pub kind: TimelineKind,
     pub pid: Option<u32>,
     pub detail: String,
+    /// True for a file event under a known guest cache: inventory only.
+    pub cache: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -462,6 +467,7 @@ impl Detonation {
                 kind: TimelineKind::Process,
                 pid: Some(process.pid),
                 detail,
+                cache: false,
             });
         }
 
@@ -471,6 +477,7 @@ impl Detonation {
                 kind: TimelineKind::Connection,
                 pid: Some(connection.pid),
                 detail: format!("{} ({})", connection.remote, connection.state),
+                cache: false,
             });
         }
 
@@ -486,6 +493,7 @@ impl Detonation {
                 },
                 pid: None,
                 detail: format!("{} ({} bytes)", file.path, file.size),
+                cache: file.cache,
             });
         }
 
@@ -498,6 +506,7 @@ impl Detonation {
                     kind: TimelineKind::FileCreated,
                     pid: None,
                     detail: path.clone(),
+                    cache: false,
                 });
             }
         }
@@ -508,6 +517,7 @@ impl Detonation {
                     kind: TimelineKind::FileModified,
                     pid: None,
                     detail: path.clone(),
+                    cache: false,
                 });
             }
         }
@@ -521,6 +531,7 @@ impl Detonation {
                     Some(code) => format!("exit code {code}"),
                     None => "exited".to_string(),
                 },
+                cache: false,
             });
         }
 
@@ -530,6 +541,7 @@ impl Detonation {
                 kind: TimelineKind::Registry,
                 pid: None,
                 detail: change.clone(),
+                cache: false,
             });
         }
 
@@ -539,6 +551,7 @@ impl Detonation {
                 kind: TimelineKind::Dns,
                 pid: None,
                 detail: entry.clone(),
+                cache: false,
             });
         }
 
@@ -1626,6 +1639,7 @@ mod tests {
             size: 3,
             modified_ms: Some(300),
             sha256: None,
+            cache: false,
         }];
         run.registry_changed = vec![r"HKCU\...\Run\x = y".to_string()];
         run.dns = vec!["example.com".to_string()];
@@ -1672,6 +1686,7 @@ mod tests {
             size: 1,
             modified_ms: Some(5),
             sha256: None,
+            cache: false,
         }];
         run.files_created = vec!["A".to_string(), "B".to_string()];
 
@@ -1702,6 +1717,26 @@ mod tests {
     }
 
     #[test]
+    fn a_cache_file_event_is_marked_in_the_timeline() {
+        let mut run = detonation(Vec::new(), Vec::new());
+        run.file_events = vec![SandboxFileEvent {
+            path: r"C:\cache\payload.bin".to_string(),
+            created: true,
+            size: 1,
+            modified_ms: Some(5),
+            sha256: None,
+            cache: true,
+        }];
+
+        let event = run
+            .timeline()
+            .into_iter()
+            .find(|event| event.kind == TimelineKind::FileCreated)
+            .expect("file event");
+        assert!(event.cache);
+    }
+
+    #[test]
     fn a_negative_file_time_is_unknown() {
         let mut run = detonation(Vec::new(), Vec::new());
         run.file_events = vec![SandboxFileEvent {
@@ -1710,6 +1745,7 @@ mod tests {
             size: 1,
             modified_ms: Some(-5),
             sha256: None,
+            cache: false,
         }];
 
         assert_eq!(run.file_events[0].relative_ms(), None);
@@ -1829,5 +1865,7 @@ mod tests {
         assert!(RUN_SCRIPT.contains("hash_errors"));
         assert!(RUN_SCRIPT.contains("copy_skipped"));
         assert!(RUN_SCRIPT.contains("hash_skipped"));
+        assert!(RUN_SCRIPT.contains("cache       = $isCache"));
+        assert!(RUN_SCRIPT.contains("-and -not $isCache"));
     }
 }

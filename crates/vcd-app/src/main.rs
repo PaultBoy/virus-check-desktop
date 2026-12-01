@@ -1086,8 +1086,9 @@ fn render_detonation(
                 .unwrap_or_default();
             ui.label(
                 RichText::new(format!(
-                    "  {at:<9} {}{pid}  {}",
+                    "  {at:<9} {}{pid}  {}{}",
                     strings.timeline_kind(event.kind),
+                    if event.cache { "[cache] " } else { "" },
                     shorten(&event.detail, 90)
                 ))
                 .monospace()
@@ -1114,9 +1115,10 @@ fn render_detonation(
                 .unwrap_or_default();
             ui.label(
                 RichText::new(format!(
-                    "  {at:<9} {} {} B{hash}  {}",
+                    "  {at:<9} {} {} B{hash}  {}{}",
                     if file.created { "+" } else { "~" },
                     file.size,
+                    if file.cache { "[cache] " } else { "" },
                     shorten(&file.path, 80)
                 ))
                 .monospace()

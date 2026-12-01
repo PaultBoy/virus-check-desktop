@@ -253,6 +253,8 @@ mod tests {
         assert!(WATCH_SCRIPT.contains("-PassThru"));
         assert!(WATCH_SCRIPT.contains("$launcherPid"));
         assert!(WATCH_SCRIPT.contains("ProcessId -eq $launcherPid"));
+        assert!(WATCH_SCRIPT.contains("$process.ExecutablePath -eq $StartExe"));
+        assert!(WATCH_SCRIPT.contains("$_.path -ne $StartExe"));
         assert!(!WATCH_SCRIPT.contains("$process.Name -eq 'Start.exe'"));
         assert!(
             !WATCH_SCRIPT.contains("$samplePid = $interpreterPid"),
@@ -305,6 +307,8 @@ mod tests {
         assert!(WATCH_SCRIPT.contains("CreationDate"));
         assert!(WATCH_SCRIPT.contains("Is-CachePath"));
         assert!(WATCH_SCRIPT.contains(r"AppData\Local\Packages"));
+        assert!(WATCH_SCRIPT.contains("cache       = $isCache"));
+        assert!(WATCH_SCRIPT.contains("-and -not $isCache"));
     }
 
     #[test]

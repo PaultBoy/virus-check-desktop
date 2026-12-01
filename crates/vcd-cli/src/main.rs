@@ -339,8 +339,9 @@ fn print_detonation(report: &Detonation) {
                 .map(|pid| format!(" pid {pid}"))
                 .unwrap_or_default();
             println!(
-                "  {at:<9} {:<9}{pid}  {}",
+                "  {at:<9} {:<9}{pid}  {}{}",
                 timeline_kind(event.kind),
+                if event.cache { "[cache] " } else { "" },
                 event.detail
             );
         }
@@ -385,9 +386,10 @@ fn print_detonation(report: &Detonation) {
                 .map(|hash| format!("  sha256 {hash}"))
                 .unwrap_or_default();
             println!(
-                "  {at:<9} {} {:>8} B{hash}  {}",
+                "  {at:<9} {} {:>8} B{hash}  {}{}",
                 if file.created { "+" } else { "~" },
                 file.size,
+                if file.cache { "[cache] " } else { "" },
                 file.path
             );
         }
