@@ -63,6 +63,10 @@ $state = [ordered]@{
     etw_truncated    = $false
 }
 
+function Add-CollectionError([string]$text) {
+    if ($state.collection_errors -notcontains $text) { $state.collection_errors += $text }
+}
+
 function Save-State {
     $state.finished_at = (Get-Date).ToString('o')
     try {
@@ -109,7 +113,7 @@ function Snapshot-Services {
             $map[[string]$service.Name] = [string]$service.PathName
         }
     } catch {
-        $state.collection_errors += "persistence (services): $($_.Exception.Message)"
+        Add-CollectionError "persistence (services): $($_.Exception.Message)"
         return $null
     }
     return $map
@@ -123,7 +127,7 @@ function Snapshot-Tasks {
             $map["$($task.TaskPath)$($task.TaskName)"] = $action
         }
     } catch {
-        $state.collection_errors += "persistence (scheduled tasks): $($_.Exception.Message)"
+        Add-CollectionError "persistence (scheduled tasks): $($_.Exception.Message)"
         return $null
     }
     return $map
@@ -145,7 +149,7 @@ function Get-WmiPersistence {
             $entries += "wmi: binding $($binding.Filter) -> $($binding.Consumer)"
         }
     } catch {
-        $state.collection_errors += "persistence (WMI subscriptions): $($_.Exception.Message)"
+        Add-CollectionError "persistence (WMI subscriptions): $($_.Exception.Message)"
         return $null
     }
     return $entries
@@ -322,7 +326,11 @@ function Parse-EtwTrace([string]$xmlPath) {
         $entry = [ordered]@{ at_ms = $at; kind = $kind; pid = $eventPid; detail = $detail }
         # DNS has its own budget: a query flood must not displace process, file
         # and registry events from the main list.
-        if ($kind -eq 'dns-query') { $dnsEvents += $entry } else { $events += $entry }
+        if ($kind -eq 'dns-query') {
+            if ($dnsEvents.Count -lt $etwDnsCap) { $dnsEvents += $entry } else { $state.etw_truncated = $true }
+        } else {
+            if ($events.Count -lt $etwEventCap) { $events += $entry } else { $state.etw_truncated = $true }
+        }
     }
 
     $events = @($events | Sort-Object at_ms)
@@ -441,6 +449,7 @@ if ($null -ne $sampleProcess) {
 
 $knownConnections = @{}
 $knownUdp = @{}
+$tcpErrorReported = $false
 $udpErrorReported = $false
 $deadline = (Get-Date).AddSeconds($duration)
 $lastSave = Get-Date
@@ -467,8 +476,16 @@ while ((Get-Date) -lt $deadline) {
         }
     }
 
-    foreach ($connection in Get-NetTCPConnection -ErrorAction SilentlyContinue |
-        Where-Object { $_.State -in 'Established', 'SynSent' }) {
+    try {
+        $tcpConnections = Get-NetTCPConnection -ErrorAction Stop
+    } catch {
+        if (-not $tcpErrorReported) {
+            Add-CollectionError "TCP connections: $($_.Exception.Message)"
+            $tcpErrorReported = $true
+        }
+        $tcpConnections = @()
+    }
+    foreach ($connection in $tcpConnections | Where-Object { $_.State -in 'Established', 'SynSent' }) {
         $owner = $connection.OwningProcess
         # Only connections owned by a process this run started; otherwise the
         # sandbox's own telemetry is the whole list and the sample's traffic
@@ -491,7 +508,7 @@ while ((Get-Date) -lt $deadline) {
         $udpEndpoints = Get-NetUDPEndpoint -ErrorAction Stop
     } catch {
         if (-not $udpErrorReported) {
-            $state.collection_errors += "UDP endpoints: $($_.Exception.Message)"
+            Add-CollectionError "UDP endpoints: $($_.Exception.Message)"
             $udpErrorReported = $true
         }
         $udpEndpoints = @()

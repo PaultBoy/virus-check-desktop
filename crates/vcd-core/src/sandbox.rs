@@ -2108,6 +2108,8 @@ mod tests {
         assert!(RUN_SCRIPT.contains("Get-NetUDPEndpoint"));
         assert!(RUN_SCRIPT.contains("collection_errors"));
         assert!(RUN_SCRIPT.contains("Get-NetUDPEndpoint -ErrorAction Stop"));
+        assert!(RUN_SCRIPT.contains("Get-NetTCPConnection -ErrorAction Stop"));
+        assert!(RUN_SCRIPT.contains("Add-CollectionError"));
         assert!(RUN_SCRIPT.contains("$etwDnsCap = 1000"));
         assert!(RUN_SCRIPT.contains("$dnsEvents += $entry"));
         assert!(RUN_SCRIPT.contains(r"-not ([string]$path).Contains('\')"));

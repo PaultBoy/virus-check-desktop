@@ -487,8 +487,13 @@ function Parse-EtwTrace([string]$xmlPath) {
         if ($kind -like 'registry-*' -and ($detail.StartsWith('\') -or $detail.Contains('\Device\') -or $detail.Contains('\\'))) { continue }
         $entry = [ordered]@{ at_ms = $at; kind = $kind; pid = $eventPid; detail = $detail }
         # DNS has its own budget: a query flood must not displace process, file
-        # and registry events from the main list.
-        if ($kind -eq 'dns-query') { $dnsEvents += $entry } else { $events += $entry }
+        # and registry events from the main list. The bound is applied while
+        # collecting, so a flood cannot build the full list first.
+        if ($kind -eq 'dns-query') {
+            if ($dnsEvents.Count -lt $etwDnsCap) { $dnsEvents += $entry } else { $state.etw_truncated = $true }
+        } else {
+            if ($events.Count -lt $etwEventCap) { $events += $entry } else { $state.etw_truncated = $true }
+        }
     }
 
     $events = @($events | Sort-Object at_ms)
@@ -660,6 +665,7 @@ while ((Get-Date) -lt $launchDeadline) {
 
 $seenConnections = @{}
 $seenUdp = @{}
+$tcpErrorReported = $false
 $udpErrorReported = $false
 $deadline = (Get-Date).AddSeconds($Seconds)
 $lastSave = Get-Date
@@ -717,7 +723,16 @@ while ((Get-Date) -lt $deadline) {
         }
     }
 
-    foreach ($connection in Get-NetTCPConnection | Where-Object { $_.State -in 'Established', 'SynSent' }) {
+    try {
+        $tcpConnections = Get-NetTCPConnection -ErrorAction Stop
+    } catch {
+        if (-not $tcpErrorReported) {
+            $state.collection_errors += "TCP connections: $($_.Exception.Message)"
+            $tcpErrorReported = $true
+        }
+        $tcpConnections = @()
+    }
+    foreach ($connection in $tcpConnections | Where-Object { $_.State -in 'Established', 'SynSent' }) {
         $key = "$($connection.RemoteAddress):$($connection.RemotePort)-$($connection.OwningProcess)"
         if (-not $seenConnections.ContainsKey($key)) {
             $seenConnections[$key] = $true

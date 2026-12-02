@@ -406,6 +406,7 @@ mod tests {
         assert!(WATCH_SCRIPT.contains("Get-NetUDPEndpoint"));
         assert!(WATCH_SCRIPT.contains("collection_errors"));
         assert!(WATCH_SCRIPT.contains("Get-NetUDPEndpoint -ErrorAction Stop"));
+        assert!(WATCH_SCRIPT.contains("Get-NetTCPConnection -ErrorAction Stop"));
         assert!(WATCH_SCRIPT.contains("$etwDnsCap = 1000"));
         assert!(WATCH_SCRIPT.contains("$dnsEvents += $entry"));
         assert!(WATCH_SCRIPT.contains(r"-not ([string]$path).Contains('\')"));
