@@ -260,3 +260,4 @@ Exercised the rejected-UAC path and fixed the UTF-8 decoding of its message; v0.
 Completed level 1: per-process DNS over ETW, UDP endpoints, guest persistence (services, tasks, WMI) and modified-file hashes; v0.2.0. See odd/tasks/telemetry-depth.md.
 Behavior rules (level 2): direct evidence mapped to ATT&CK observations, with no verdict or score; v0.3.0. See odd/tasks/behavior-rules.md.
 Reviewed levels 1 and 2: behavior rules now use attributed evidence only (ETW file-create, sample tree), exact Run keys and no PowerShell policy-test noise; v0.3.1. See odd/tasks/behavior-rules.md L7.
+Surfaced UDP/persistence collection errors and the behavior ETW-attribution caveat; v0.3.2. See odd/tasks/telemetry-depth.md L5 and behavior-rules.md L8.

@@ -48,6 +48,7 @@ $state = [ordered]@{
     processes        = @()
     connections      = @()
     udp              = @()
+    collection_errors = @()
     dns              = @()
     files_created    = @()
     files_modified   = @()
@@ -649,6 +650,7 @@ while ((Get-Date) -lt $launchDeadline) {
 
 $seenConnections = @{}
 $seenUdp = @{}
+$udpErrorReported = $false
 $deadline = (Get-Date).AddSeconds($Seconds)
 $lastSave = Get-Date
 
@@ -718,7 +720,16 @@ while ((Get-Date) -lt $deadline) {
         }
     }
 
-    foreach ($endpoint in Get-NetUDPEndpoint -ErrorAction SilentlyContinue) {
+    try {
+        $udpEndpoints = Get-NetUDPEndpoint -ErrorAction Stop
+    } catch {
+        if (-not $udpErrorReported) {
+            $state.collection_errors += "UDP endpoints: $($_.Exception.Message)"
+            $udpErrorReported = $true
+        }
+        $udpEndpoints = @()
+    }
+    foreach ($endpoint in $udpEndpoints) {
         $owner = [int]$endpoint.OwningProcess
         if (-not ($state.processes | Where-Object { $_.pid -eq $owner } | Select-Object -First 1)) { continue }
         $key = "$($endpoint.LocalAddress):$($endpoint.LocalPort)-$owner"

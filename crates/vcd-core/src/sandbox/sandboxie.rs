@@ -152,6 +152,7 @@ pub(crate) fn detonate(
         + report.files_modified.ignored
         + report.registry_changed.ignored
         + report.persistence.ignored
+        + report.collection_errors.ignored
         + report.copy_errors.ignored
         + report.hash_errors.ignored;
     let malformed_etw_events = report.etw_events.ignored;
@@ -219,6 +220,7 @@ pub(crate) fn detonate(
         malformed_list_entries,
         registry_changed: report.registry_changed.items,
         persistence: report.persistence.items,
+        collection_errors: report.collection_errors.items,
         behaviors: Vec::new(),
         etw_events: report.etw_events.items,
         etw_error: report.etw_error,
@@ -402,6 +404,8 @@ mod tests {
         assert!(WATCH_SCRIPT.contains("dns-query"));
         assert!(WATCH_SCRIPT.contains("QueryName"));
         assert!(WATCH_SCRIPT.contains("Get-NetUDPEndpoint"));
+        assert!(WATCH_SCRIPT.contains("collection_errors"));
+        assert!(WATCH_SCRIPT.contains("Get-NetUDPEndpoint -ErrorAction Stop"));
         assert!(WATCH_SCRIPT.contains(r"-not ([string]$path).Contains('\')"));
         assert!(WATCH_SCRIPT.contains("if ($null -ne $info -and $info.Length -le 5MB)"));
         assert!(

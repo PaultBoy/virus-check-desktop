@@ -57,6 +57,7 @@ $state = [ordered]@{
     hash_skipped     = 0
     registry_changed = @()
     persistence      = @()
+    collection_errors = @()
     etw_events       = @()
     etw_error        = $null
     etw_truncated    = $false
@@ -99,36 +100,53 @@ function Snapshot-Registry {
 # scheduled task that did not exist, a changed service path or task action, and
 # permanent WMI subscriptions. The guest is disposable and runs as admin, so a
 # sample can create them here; Sandboxie reports none of this at host level.
+# A failed snapshot returns $null and records the reason: an unread surface must
+# not look like "nothing changed".
 function Snapshot-Services {
     $map = @{}
-    foreach ($service in Get-CimInstance Win32_Service -ErrorAction SilentlyContinue) {
-        $map[[string]$service.Name] = [string]$service.PathName
+    try {
+        foreach ($service in Get-CimInstance Win32_Service -ErrorAction Stop) {
+            $map[[string]$service.Name] = [string]$service.PathName
+        }
+    } catch {
+        $state.collection_errors += "persistence (services): $($_.Exception.Message)"
+        return $null
     }
     return $map
 }
 
 function Snapshot-Tasks {
     $map = @{}
-    foreach ($task in Get-ScheduledTask -ErrorAction SilentlyContinue) {
-        $action = ($task.Actions | ForEach-Object { "$($_.Execute) $($_.Arguments)".Trim() }) -join '; '
-        $map["$($task.TaskPath)$($task.TaskName)"] = $action
+    try {
+        foreach ($task in Get-ScheduledTask -ErrorAction Stop) {
+            $action = ($task.Actions | ForEach-Object { "$($_.Execute) $($_.Arguments)".Trim() }) -join '; '
+            $map["$($task.TaskPath)$($task.TaskName)"] = $action
+        }
+    } catch {
+        $state.collection_errors += "persistence (scheduled tasks): $($_.Exception.Message)"
+        return $null
     }
     return $map
 }
 
 function Get-WmiPersistence {
     $entries = @()
-    foreach ($filter in Get-CimInstance -Namespace root\subscription -ClassName __EventFilter -ErrorAction SilentlyContinue) {
-        $entries += "wmi: filter $($filter.Name) ($($filter.Query))"
-    }
-    foreach ($consumer in Get-CimInstance -Namespace root\subscription -ClassName CommandLineEventConsumer -ErrorAction SilentlyContinue) {
-        $entries += "wmi: consumer $($consumer.Name) ($($consumer.CommandLineTemplate))"
-    }
-    foreach ($consumer in Get-CimInstance -Namespace root\subscription -ClassName ActiveScriptEventConsumer -ErrorAction SilentlyContinue) {
-        $entries += "wmi: consumer $($consumer.Name) (script)"
-    }
-    foreach ($binding in Get-CimInstance -Namespace root\subscription -ClassName __FilterToConsumerBinding -ErrorAction SilentlyContinue) {
-        $entries += "wmi: binding $($binding.Filter) -> $($binding.Consumer)"
+    try {
+        foreach ($filter in Get-CimInstance -Namespace root\subscription -ClassName __EventFilter -ErrorAction Stop) {
+            $entries += "wmi: filter $($filter.Name) ($($filter.Query))"
+        }
+        foreach ($consumer in Get-CimInstance -Namespace root\subscription -ClassName CommandLineEventConsumer -ErrorAction Stop) {
+            $entries += "wmi: consumer $($consumer.Name) ($($consumer.CommandLineTemplate))"
+        }
+        foreach ($consumer in Get-CimInstance -Namespace root\subscription -ClassName ActiveScriptEventConsumer -ErrorAction Stop) {
+            $entries += "wmi: consumer $($consumer.Name) (script)"
+        }
+        foreach ($binding in Get-CimInstance -Namespace root\subscription -ClassName __FilterToConsumerBinding -ErrorAction Stop) {
+            $entries += "wmi: binding $($binding.Filter) -> $($binding.Consumer)"
+        }
+    } catch {
+        $state.collection_errors += "persistence (WMI subscriptions): $($_.Exception.Message)"
+        return $null
     }
     return $entries
 }
@@ -349,7 +367,7 @@ $beforeFiles = Snapshot-Files
 $beforeRegistry = Snapshot-Registry
 $beforeServices = Snapshot-Services
 $beforeTasks = Snapshot-Tasks
-$beforeWmi = @(Get-WmiPersistence)
+$beforeWmi = Get-WmiPersistence
 Save-State | Out-Null
 
 $sample = Get-ChildItem -LiteralPath $payload -File | Select-Object -First 1
@@ -413,6 +431,7 @@ if ($null -ne $sampleProcess) {
 
 $knownConnections = @{}
 $knownUdp = @{}
+$udpErrorReported = $false
 $deadline = (Get-Date).AddSeconds($duration)
 $lastSave = Get-Date
 
@@ -458,7 +477,16 @@ while ((Get-Date) -lt $deadline) {
         }
     }
 
-    foreach ($endpoint in Get-NetUDPEndpoint -ErrorAction SilentlyContinue) {
+    try {
+        $udpEndpoints = Get-NetUDPEndpoint -ErrorAction Stop
+    } catch {
+        if (-not $udpErrorReported) {
+            $state.collection_errors += "UDP endpoints: $($_.Exception.Message)"
+            $udpErrorReported = $true
+        }
+        $udpEndpoints = @()
+    }
+    foreach ($endpoint in $udpEndpoints) {
         $owner = [int]$endpoint.OwningProcess
         if (-not ($state.processes | Where-Object { $_.pid -eq $owner } | Select-Object -First 1)) { continue }
         $key = "$($endpoint.LocalAddress):$($endpoint.LocalPort)-$owner"
@@ -558,20 +586,27 @@ foreach ($key in $afterRegistry.Keys) {
 }
 
 $afterServices = Snapshot-Services
-foreach ($name in $afterServices.Keys) {
-    if (-not $beforeServices.ContainsKey($name) -or $beforeServices[$name] -ne $afterServices[$name]) {
-        if ($state.persistence.Count -lt 50) { $state.persistence += "service: $name -> $($afterServices[$name])" }
+if ($null -ne $beforeServices -and $null -ne $afterServices) {
+    foreach ($name in $afterServices.Keys) {
+        if (-not $beforeServices.ContainsKey($name) -or $beforeServices[$name] -ne $afterServices[$name]) {
+            if ($state.persistence.Count -lt 50) { $state.persistence += "service: $name -> $($afterServices[$name])" }
+        }
     }
 }
 $afterTasks = Snapshot-Tasks
-foreach ($name in $afterTasks.Keys) {
-    if (-not $beforeTasks.ContainsKey($name) -or $beforeTasks[$name] -ne $afterTasks[$name]) {
-        if ($state.persistence.Count -lt 50) { $state.persistence += "task: $name -> $($afterTasks[$name])" }
+if ($null -ne $beforeTasks -and $null -ne $afterTasks) {
+    foreach ($name in $afterTasks.Keys) {
+        if (-not $beforeTasks.ContainsKey($name) -or $beforeTasks[$name] -ne $afterTasks[$name]) {
+            if ($state.persistence.Count -lt 50) { $state.persistence += "task: $name -> $($afterTasks[$name])" }
+        }
     }
 }
-foreach ($entry in @(Get-WmiPersistence)) {
-    if ($beforeWmi -notcontains $entry -and $state.persistence.Count -lt 50) {
-        $state.persistence += $entry
+$afterWmi = Get-WmiPersistence
+if ($null -ne $beforeWmi -and $null -ne $afterWmi) {
+    foreach ($entry in $afterWmi) {
+        if ($beforeWmi -notcontains $entry -and $state.persistence.Count -lt 50) {
+            $state.persistence += $entry
+        }
     }
 }
 

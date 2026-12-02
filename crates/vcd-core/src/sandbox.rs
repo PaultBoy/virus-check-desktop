@@ -58,6 +58,7 @@ pub(crate) const FILE_SNAPSHOT_CAVEAT: &str =
 pub(crate) const DNS_CAVEAT: &str = "the DNS cache list is the system cache at the end of the run; dns-query ETW events, when present, are per process";
 pub(crate) const UDP_CAVEAT: &str = "UDP endpoints are bound sockets: a bound socket is not proof of traffic, and UDP has no remote peer here";
 pub(crate) const BEHAVIOR_CAVEAT: &str = "observed behavior maps evidence to ATT&CK techniques for orientation, not a malware verdict; benign software can do the same";
+pub(crate) const BEHAVIOR_ETW_CAVEAT: &str = "behavior rules that need ETW attribution (file creation) were not evaluated; the ETW failure is reported separately";
 pub(crate) const CACHE_EXCLUSION_CAVEAT: &str = "files under known guest caches (AppData\\Local\\Packages, AppData\\Local\\Microsoft\\Windows, AppData\\Local\\Microsoft\\Edge, CatRoot2) are recorded in the file inventory but are not copied out or scanned automatically";
 pub(crate) const POLLING_CAVEAT: &str =
     "processes and connections are sampled every 250 ms; very short-lived ones can be missed";
@@ -280,6 +281,10 @@ pub(crate) struct SandboxReport {
     /// guest, compared before and after the run.
     #[serde(default)]
     pub(crate) persistence: TolerantList<String>,
+    /// Surfaces the collector could not read, with the reason. Absence of data
+    /// must not look like absence of behaviour.
+    #[serde(default)]
+    pub(crate) collection_errors: TolerantList<String>,
     #[serde(default)]
     pub(crate) etw_events: TolerantList<SandboxEtwEvent>,
     #[serde(default)]
@@ -341,7 +346,7 @@ pub struct Detonation {
     /// Created files that hit the copy budget, not a failure.
     #[serde(default)]
     pub copy_skipped: usize,
-    /// Created files that hit the hash budget, not a failure.
+    /// Created or modified files that hit the hash budget, not a failure.
     #[serde(default)]
     pub hash_skipped: usize,
     /// Malformed entries ignored across the guest-written string lists.
@@ -352,6 +357,9 @@ pub struct Detonation {
     /// guest. Sandboxie does not attribute host-level persistence.
     #[serde(default)]
     pub persistence: Vec<String>,
+    /// Surfaces the collector could not read, with the reason.
+    #[serde(default)]
+    pub collection_errors: Vec<String>,
     /// Observed behavior mapped to ATT&CK; an observation list, not a verdict.
     #[serde(default)]
     pub behaviors: Vec<BehaviorFinding>,
@@ -677,9 +685,8 @@ pub fn detonate_with(
         &detonation.registry_changed,
         &detonation.persistence,
     );
-    if !detonation.behaviors.is_empty() {
-        detonation.caveats.push(BEHAVIOR_CAVEAT.to_string());
-    }
+    add_behavior_caveats(&mut detonation);
+    add_collection_caveats(&mut detonation);
     detonation.caveats.push(FILE_SNAPSHOT_CAVEAT.to_string());
     detonation.caveats.push(DNS_CAVEAT.to_string());
     if !detonation.udp.is_empty() {
@@ -737,6 +744,23 @@ pub fn detonate_with(
     Ok(detonation)
 }
 
+fn add_behavior_caveats(detonation: &mut Detonation) {
+    if !detonation.behaviors.is_empty() {
+        detonation.caveats.push(BEHAVIOR_CAVEAT.to_string());
+    }
+    if detonation.etw_error.is_some() {
+        detonation.caveats.push(BEHAVIOR_ETW_CAVEAT.to_string());
+    }
+}
+
+fn add_collection_caveats(detonation: &mut Detonation) {
+    for error in &detonation.collection_errors {
+        detonation
+            .caveats
+            .push(format!("collection warning: {error}"));
+    }
+}
+
 fn add_transfer_caveats(detonation: &mut Detonation) {
     if !detonation.copy_errors.is_empty() {
         detonation.caveats.push(format!(
@@ -760,7 +784,7 @@ fn add_transfer_caveats(detonation: &mut Detonation) {
     }
     if detonation.hash_skipped > 0 {
         detonation.caveats.push(format!(
-            "{} created file(s) were not hashed because the collection cap was reached",
+            "{} file(s) were not hashed because the hash budget was reached",
             detonation.hash_skipped
         ));
     }
@@ -913,6 +937,7 @@ fn detonate_windows(sample: &Path, options: &DetonateOptions) -> Result<Detonati
         + report.files_modified.ignored
         + report.registry_changed.ignored
         + report.persistence.ignored
+        + report.collection_errors.ignored
         + report.copy_errors.ignored
         + report.hash_errors.ignored;
     let malformed_etw_events = report.etw_events.ignored;
@@ -981,6 +1006,7 @@ fn detonate_windows(sample: &Path, options: &DetonateOptions) -> Result<Detonati
         malformed_list_entries,
         registry_changed: report.registry_changed.items,
         persistence: report.persistence.items,
+        collection_errors: report.collection_errors.items,
         behaviors: Vec::new(),
         etw_events: report.etw_events.items,
         etw_error: report.etw_error,
@@ -1657,6 +1683,7 @@ mod tests {
             hash_skipped: 0,
             registry_changed: Vec::new(),
             persistence: Vec::new(),
+            collection_errors: Vec::new(),
             behaviors: Vec::new(),
             etw_events: Vec::new(),
             etw_error: None,
@@ -1966,6 +1993,43 @@ mod tests {
     }
 
     #[test]
+    fn a_malformed_collection_error_is_skipped_not_fatal() {
+        let path = report_path("malformed-collection");
+        fs::write(
+            &path,
+            r#"{"executed":true,"finished":true,"collection_errors":["UDP endpoints: denied",7]}"#,
+        )
+        .expect("write report");
+
+        let report = read_report(&path).expect("the report still parses");
+        assert_eq!(report.collection_errors.items.len(), 1);
+        assert_eq!(report.collection_errors.ignored, 1);
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn collection_and_behavior_attribution_caveats_are_added() {
+        let mut run = detonation(Vec::new(), Vec::new());
+        run.collection_errors = vec!["UDP endpoints: denied".to_string()];
+        run.etw_error = Some("declined".to_string());
+
+        add_collection_caveats(&mut run);
+        add_behavior_caveats(&mut run);
+
+        assert!(
+            run.caveats
+                .iter()
+                .any(|caveat| caveat.contains("UDP endpoints: denied"))
+        );
+        assert!(
+            run.caveats
+                .iter()
+                .any(|caveat| caveat.contains("ETW attribution"))
+        );
+    }
+
+    #[test]
     fn the_report_states_the_snapshot_dns_and_sampling_limits() {
         assert!(FILE_SNAPSHOT_CAVEAT.contains("not attributed"));
         assert!(DNS_CAVEAT.contains("system cache"));
@@ -2042,6 +2106,8 @@ mod tests {
         assert!(RUN_SCRIPT.contains("dns-query"));
         assert!(RUN_SCRIPT.contains("QueryName"));
         assert!(RUN_SCRIPT.contains("Get-NetUDPEndpoint"));
+        assert!(RUN_SCRIPT.contains("collection_errors"));
+        assert!(RUN_SCRIPT.contains("Get-NetUDPEndpoint -ErrorAction Stop"));
         assert!(RUN_SCRIPT.contains(r"-not ([string]$path).Contains('\')"));
         assert!(RUN_SCRIPT.contains("Get-ScheduledTask"));
         assert!(RUN_SCRIPT.contains("root\\subscription"));
