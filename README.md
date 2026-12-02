@@ -133,24 +133,29 @@ with the recommended one labelled as such; it keeps the run's progress in that
 modal until the sandbox reports back.
 
 Both backends map the payload read-only (Windows Sandbox) or run it inside a
-box with network blocked by default, record processes, TCP connections, DNS
-lookups and dropped files (copied back for rescanning), and stop on a timeout.
-File and registry events come from an ETW kernel session. In Windows Sandbox
-the session runs inside the guest; in Sandboxie the watcher stays unelevated and
-a helper asks for administrator once per run to start it, so the sample keeps
-its normal token. Sandboxie stores registry writes in the box's hive, and the
-report maps that hive path back to the HKCU key the sample used. If the prompt is
-declined, the run continues with polling and the report says ETW was not captured.
+box with network blocked by default, record processes, TCP connections, UDP
+endpoints, per-process DNS queries and dropped files (copied back for
+rescanning), and stop on a timeout. File and registry events come from an ETW
+kernel session. In Windows Sandbox the session runs inside the guest; in
+Sandboxie the watcher stays unelevated and a helper asks for administrator once
+per run to start it, so the sample keeps its normal token. Sandboxie stores
+registry writes in the box's hive, and the report maps that hive path back to
+the HKCU key the sample used. If the prompt is declined, the run continues with
+polling and the report says ETW was not captured. In the guest, services,
+scheduled tasks and permanent WMI subscriptions are compared before and after
+the run; Sandboxie states that host-level persistence is not attributed.
 
 The report answers what the sample did, not only what was observed: a process
 tree with command lines, a timeline ordered by milliseconds after the sample
 started (process starts, connections, file creation/modification, exit, and the
 end-of-run registry and DNS snapshots), and the files it left with size and
-SHA-256. The dropped files are scanned automatically after the run with the same
-engines as a normal scan, and each verdict and detection is shown next to the
-file. Files are found by snapshot, so they are not attributed to a process; DNS
-is the system cache at the end of the run, not per-process; and the 250 ms
-sampling can miss events that live less than that.
+SHA-256, including modified files inside the hash budget. The dropped files are
+scanned automatically after the run with the same engines as a normal scan, and
+each verdict and detection is shown next to the file. Files are found by
+snapshot, so they are not attributed to a process; the DNS cache list is the
+system cache at the end of the run, while ETW `dns-query` events are per
+process; the 250 ms sampling can miss events that live less than that; and a
+bound UDP socket is not proof of traffic.
 
 Caveats the report states for itself: Sandboxie shares the kernel, its process
 list is polling-based so very short-lived processes can be missed, and no

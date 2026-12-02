@@ -257,3 +257,4 @@ ETW process/file/registry events in the Windows Sandbox guest; v0.1.28. See odd/
 ETW process/file/registry events in Sandboxie through an elevated helper with one UAC prompt per run; v0.1.29. See odd/tasks/etw-events.md L4-L6.
 Reviewed the ETW feature and hardened the elevated paths against user-set WINDIR/SystemRoot/ProgramFiles; v0.1.30. See odd/tasks/etw-events.md L8.
 Exercised the rejected-UAC path and fixed the UTF-8 decoding of its message; v0.1.31. See odd/tasks/etw-events.md L9.
+Completed level 1: per-process DNS over ETW, UDP endpoints, guest persistence (services, tasks, WMI) and modified-file hashes; v0.2.0. See odd/tasks/telemetry-depth.md.

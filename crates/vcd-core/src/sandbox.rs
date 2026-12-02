@@ -53,8 +53,8 @@ const MAX_DROPPED_ENTRIES: usize = 256;
 
 pub(crate) const FILE_SNAPSHOT_CAVEAT: &str =
     "files are found by a snapshot and are not attributed to a process";
-pub(crate) const DNS_CAVEAT: &str =
-    "DNS is the system cache at the end of the run, not per-process";
+pub(crate) const DNS_CAVEAT: &str = "the DNS cache list is the system cache at the end of the run; dns-query ETW events, when present, are per process";
+pub(crate) const UDP_CAVEAT: &str = "UDP endpoints are bound sockets: a bound socket is not proof of traffic, and UDP has no remote peer here";
 pub(crate) const CACHE_EXCLUSION_CAVEAT: &str = "files under known guest caches (AppData\\Local\\Packages, AppData\\Local\\Microsoft\\Windows, AppData\\Local\\Microsoft\\Edge, CatRoot2) are recorded in the file inventory but are not copied out or scanned automatically";
 pub(crate) const POLLING_CAVEAT: &str =
     "processes and connections are sampled every 250 ms; very short-lived ones can be missed";
@@ -113,6 +113,16 @@ pub struct SandboxConnection {
     #[serde(default)]
     pub state: String,
     /// Milliseconds after the sample started when this connection was first seen.
+    #[serde(default)]
+    pub first_seen_ms: Option<u64>,
+}
+
+/// A UDP socket a process in the sample tree had bound. UDP has no session or
+/// remote peer here: a bound socket is not proof that anything was sent.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SandboxUdpEndpoint {
+    pub local: String,
+    pub pid: u32,
     #[serde(default)]
     pub first_seen_ms: Option<u64>,
 }
@@ -244,6 +254,8 @@ pub(crate) struct SandboxReport {
     #[serde(default)]
     pub(crate) connections: TolerantList<SandboxConnection>,
     #[serde(default)]
+    pub(crate) udp: TolerantList<SandboxUdpEndpoint>,
+    #[serde(default)]
     pub(crate) dns: TolerantList<String>,
     #[serde(default)]
     pub(crate) files_created: TolerantList<String>,
@@ -261,6 +273,10 @@ pub(crate) struct SandboxReport {
     pub(crate) hash_skipped: usize,
     #[serde(default)]
     pub(crate) registry_changed: TolerantList<String>,
+    /// Services, scheduled tasks and WMI subscriptions added or changed in the
+    /// guest, compared before and after the run.
+    #[serde(default)]
+    pub(crate) persistence: TolerantList<String>,
     #[serde(default)]
     pub(crate) etw_events: TolerantList<SandboxEtwEvent>,
     #[serde(default)]
@@ -298,6 +314,11 @@ pub struct Detonation {
     pub connections: Vec<SandboxConnection>,
     #[serde(default)]
     pub malformed_connections: usize,
+    /// UDP sockets the sample tree had bound; bound does not mean traffic.
+    #[serde(default)]
+    pub udp: Vec<SandboxUdpEndpoint>,
+    #[serde(default)]
+    pub malformed_udp: usize,
     pub dns: Vec<String>,
     pub files_created: Vec<String>,
     pub files_modified: Vec<String>,
@@ -324,6 +345,10 @@ pub struct Detonation {
     #[serde(default)]
     pub malformed_list_entries: usize,
     pub registry_changed: Vec<String>,
+    /// Services, scheduled tasks and WMI subscriptions added or changed in the
+    /// guest. Sandboxie does not attribute host-level persistence.
+    #[serde(default)]
+    pub persistence: Vec<String>,
     /// Events captured by the guest's ETW session, filtered to the sample tree.
     #[serde(default)]
     pub etw_events: Vec<SandboxEtwEvent>,
@@ -641,7 +666,16 @@ pub fn detonate_with(
     scan_dropped(&mut detonation);
     detonation.caveats.push(FILE_SNAPSHOT_CAVEAT.to_string());
     detonation.caveats.push(DNS_CAVEAT.to_string());
+    if !detonation.udp.is_empty() {
+        detonation.caveats.push(UDP_CAVEAT.to_string());
+    }
     detonation.caveats.push(CACHE_EXCLUSION_CAVEAT.to_string());
+    if detonation.malformed_udp > 0 {
+        detonation.caveats.push(format!(
+            "malformed UDP entries ignored: {}",
+            detonation.malformed_udp
+        ));
+    }
     if detonation.malformed_file_events > 0 {
         detonation.caveats.push(format!(
             "{} malformed file event(s) were ignored",
@@ -857,10 +891,12 @@ fn detonate_windows(sample: &Path, options: &DetonateOptions) -> Result<Detonati
     let malformed_file_events = report.file_events.ignored;
     let malformed_processes = report.processes.ignored;
     let malformed_connections = report.connections.ignored;
+    let malformed_udp = report.udp.ignored;
     let malformed_list_entries = report.dns.ignored
         + report.files_created.ignored
         + report.files_modified.ignored
         + report.registry_changed.ignored
+        + report.persistence.ignored
         + report.copy_errors.ignored
         + report.hash_errors.ignored;
     let malformed_etw_events = report.etw_events.ignored;
@@ -915,6 +951,8 @@ fn detonate_windows(sample: &Path, options: &DetonateOptions) -> Result<Detonati
         malformed_processes,
         connections: report.connections.items,
         malformed_connections,
+        udp: report.udp.items,
+        malformed_udp,
         dns: report.dns.items,
         files_created: report.files_created.items,
         files_modified: report.files_modified.items,
@@ -926,6 +964,7 @@ fn detonate_windows(sample: &Path, options: &DetonateOptions) -> Result<Detonati
         hash_skipped: report.hash_skipped,
         malformed_list_entries,
         registry_changed: report.registry_changed.items,
+        persistence: report.persistence.items,
         etw_events: report.etw_events.items,
         etw_error: report.etw_error,
         etw_truncated: report.etw_truncated,
@@ -1587,6 +1626,8 @@ mod tests {
             malformed_processes: 0,
             connections,
             malformed_connections: 0,
+            udp: Vec::new(),
+            malformed_udp: 0,
             malformed_list_entries: 0,
             dns: Vec::new(),
             files_created: Vec::new(),
@@ -1598,6 +1639,7 @@ mod tests {
             copy_skipped: 0,
             hash_skipped: 0,
             registry_changed: Vec::new(),
+            persistence: Vec::new(),
             etw_events: Vec::new(),
             etw_error: None,
             etw_truncated: false,
@@ -1873,9 +1915,43 @@ mod tests {
     }
 
     #[test]
+    fn a_malformed_udp_endpoint_is_skipped_not_fatal() {
+        let path = report_path("malformed-udp");
+        fs::write(
+            &path,
+            r#"{"executed":true,"finished":true,"udp":[{"local":"0.0.0.0:5353","pid":42,"first_seen_ms":5},{"pid":7}]}"#,
+        )
+        .expect("write report");
+
+        let report = read_report(&path).expect("the report still parses");
+        assert_eq!(report.udp.items.len(), 1);
+        assert_eq!(report.udp.ignored, 1);
+        assert_eq!(report.udp.items[0].local, "0.0.0.0:5353");
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_malformed_persistence_entry_is_skipped_not_fatal() {
+        let path = report_path("malformed-persistence");
+        fs::write(
+            &path,
+            r#"{"executed":true,"finished":true,"persistence":["service: x -> y",7]}"#,
+        )
+        .expect("write report");
+
+        let report = read_report(&path).expect("the report still parses");
+        assert_eq!(report.persistence.items.len(), 1);
+        assert_eq!(report.persistence.ignored, 1);
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
     fn the_report_states_the_snapshot_dns_and_sampling_limits() {
         assert!(FILE_SNAPSHOT_CAVEAT.contains("not attributed"));
         assert!(DNS_CAVEAT.contains("system cache"));
+        assert!(UDP_CAVEAT.contains("not proof of traffic"));
         assert!(POLLING_CAVEAT.contains("250 ms"));
         assert!(CACHE_EXCLUSION_CAVEAT.contains("Packages"));
         assert!(CACHE_EXCLUSION_CAVEAT.contains("CatRoot2"));
@@ -1940,5 +2016,21 @@ mod tests {
         assert!(RUN_SCRIPT.contains("tracerpt"));
         assert!(RUN_SCRIPT.contains("etw_events"));
         assert!(RUN_SCRIPT.contains("22FB2CD6"));
+    }
+
+    #[test]
+    fn the_guest_script_reports_dns_and_hashes_modified_files() {
+        assert!(RUN_SCRIPT.contains("1C95126E-7EEA-49A9-A3FE-A378B03DDB4D"));
+        assert!(RUN_SCRIPT.contains("dns-query"));
+        assert!(RUN_SCRIPT.contains("QueryName"));
+        assert!(RUN_SCRIPT.contains("Get-NetUDPEndpoint"));
+        assert!(RUN_SCRIPT.contains("Get-ScheduledTask"));
+        assert!(RUN_SCRIPT.contains("root\\subscription"));
+        assert!(RUN_SCRIPT.contains("persistence"));
+        assert!(RUN_SCRIPT.contains("if ($null -ne $info -and $info.Length -le 5MB)"));
+        assert!(
+            !RUN_SCRIPT.contains("if (-not $known -and $null -ne $info -and $info.Length -le 5MB)"),
+            "modified files are hashed too"
+        );
     }
 }

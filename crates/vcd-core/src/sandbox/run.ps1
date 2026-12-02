@@ -46,6 +46,7 @@ $state = [ordered]@{
     defender_disabled = $false
     processes        = @()
     connections      = @()
+    udp              = @()
     dns              = @()
     files_created    = @()
     files_modified   = @()
@@ -55,6 +56,7 @@ $state = [ordered]@{
     copy_skipped     = 0
     hash_skipped     = 0
     registry_changed = @()
+    persistence      = @()
     etw_events       = @()
     etw_error        = $null
     etw_truncated    = $false
@@ -93,6 +95,44 @@ function Snapshot-Registry {
     return $map
 }
 
+# Persistence surfaces the guest can compare before and after: a service or a
+# scheduled task that did not exist, a changed service path or task action, and
+# permanent WMI subscriptions. The guest is disposable and runs as admin, so a
+# sample can create them here; Sandboxie reports none of this at host level.
+function Snapshot-Services {
+    $map = @{}
+    foreach ($service in Get-CimInstance Win32_Service -ErrorAction SilentlyContinue) {
+        $map[[string]$service.Name] = [string]$service.PathName
+    }
+    return $map
+}
+
+function Snapshot-Tasks {
+    $map = @{}
+    foreach ($task in Get-ScheduledTask -ErrorAction SilentlyContinue) {
+        $action = ($task.Actions | ForEach-Object { "$($_.Execute) $($_.Arguments)".Trim() }) -join '; '
+        $map["$($task.TaskPath)$($task.TaskName)"] = $action
+    }
+    return $map
+}
+
+function Get-WmiPersistence {
+    $entries = @()
+    foreach ($filter in Get-CimInstance -Namespace root\subscription -ClassName __EventFilter -ErrorAction SilentlyContinue) {
+        $entries += "wmi: filter $($filter.Name) ($($filter.Query))"
+    }
+    foreach ($consumer in Get-CimInstance -Namespace root\subscription -ClassName CommandLineEventConsumer -ErrorAction SilentlyContinue) {
+        $entries += "wmi: consumer $($consumer.Name) ($($consumer.CommandLineTemplate))"
+    }
+    foreach ($consumer in Get-CimInstance -Namespace root\subscription -ClassName ActiveScriptEventConsumer -ErrorAction SilentlyContinue) {
+        $entries += "wmi: consumer $($consumer.Name) (script)"
+    }
+    foreach ($binding in Get-CimInstance -Namespace root\subscription -ClassName __FilterToConsumerBinding -ErrorAction SilentlyContinue) {
+        $entries += "wmi: binding $($binding.Filter) -> $($binding.Consumer)"
+    }
+    return $entries
+}
+
 function Clip([string]$text, [int]$max) {
     if ($null -eq $text) { return $null }
     if ($text.Length -le $max) { return $text }
@@ -125,7 +165,8 @@ function Start-EtwTrace {
     @(
         '{22FB2CD6-0E7B-422B-A0C7-2FAD1FD0E716} 0x10 0x4',
         '{EDD08927-9CC4-4E65-B970-C2560FB5C289} 0x1C10 0x4',
-        '{70EB4F03-C1DE-4F73-A051-33D13D5413BD} 0x5100 0x4'
+        '{70EB4F03-C1DE-4F73-A051-33D13D5413BD} 0x5100 0x4',
+        '{1C95126E-7EEA-49A9-A3FE-A378B03DDB4D} 0x8000000000000000 0x4'
     ) | Set-Content -LiteralPath $etwProviders -Encoding ascii
 
     & "$env:WINDIR\System32\logman.exe" stop $etwSession -ets 2>$null | Out-Null
@@ -191,7 +232,7 @@ function Parse-EtwTrace([string]$xmlPath) {
     foreach ($event in $doc.Events.Event) {
         $provider = [string]$event.System.Provider.Name
         $id = [int]$event.System.EventID
-        if ($provider -notin @('Microsoft-Windows-Kernel-Process', 'Microsoft-Windows-Kernel-File', 'Microsoft-Windows-Kernel-Registry')) { continue }
+        if ($provider -notin @('Microsoft-Windows-Kernel-Process', 'Microsoft-Windows-Kernel-File', 'Microsoft-Windows-Kernel-Registry', 'Microsoft-Windows-DNS-Client')) { continue }
         $timeText = [string]$event.System.TimeCreated.SystemTime
         try {
             $dto = [DateTimeOffset]::Parse($timeText, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind)
@@ -239,6 +280,20 @@ function Parse-EtwTrace([string]$xmlPath) {
             } elseif ($id -eq 3) {
                 $key = $keyPaths[[string]$data.KeyObject]
                 if ($key) { $kind = 'registry-delete'; $detail = $key }
+            }
+        } elseif ($provider -eq 'Microsoft-Windows-DNS-Client') {
+            # Event 3008 is the completed query; its Execution.ProcessID is the
+            # client that asked, so the sample tree filter attributes it.
+            if ($id -eq 3008) {
+                $query = ([string]$data.QueryName).Trim()
+                if ([string]::IsNullOrEmpty($query)) { continue }
+                $answers = ([string]$data.QueryResults).Trim()
+                if ([string]::IsNullOrEmpty($answers)) {
+                    $detail = "$query (status $(([string]$data.QueryStatus).Trim()))"
+                } else {
+                    $detail = "$query -> $answers"
+                }
+                $kind = 'dns-query'
             }
         }
 
@@ -293,6 +348,9 @@ try {
 
 $beforeFiles = Snapshot-Files
 $beforeRegistry = Snapshot-Registry
+$beforeServices = Snapshot-Services
+$beforeTasks = Snapshot-Tasks
+$beforeWmi = @(Get-WmiPersistence)
 Save-State | Out-Null
 
 $sample = Get-ChildItem -LiteralPath $payload -File | Select-Object -First 1
@@ -355,6 +413,7 @@ if ($null -ne $sampleProcess) {
 }
 
 $knownConnections = @{}
+$knownUdp = @{}
 $deadline = (Get-Date).AddSeconds($duration)
 $lastSave = Get-Date
 
@@ -400,6 +459,21 @@ while ((Get-Date) -lt $deadline) {
         }
     }
 
+    foreach ($endpoint in Get-NetUDPEndpoint -ErrorAction SilentlyContinue) {
+        $owner = [int]$endpoint.OwningProcess
+        if (-not ($state.processes | Where-Object { $_.pid -eq $owner } | Select-Object -First 1)) { continue }
+        $key = "$($endpoint.LocalAddress):$($endpoint.LocalPort)-$owner"
+        if ($knownUdp.ContainsKey($key)) { continue }
+        $knownUdp[$key] = $true
+        if ($state.udp.Count -lt 50) {
+            $state.udp += [ordered]@{
+                local         = "$($endpoint.LocalAddress):$($endpoint.LocalPort)"
+                pid           = $owner
+                first_seen_ms = [int]((Get-Date) - $sampleStarted).TotalMilliseconds
+            }
+        }
+    }
+
     if (((Get-Date) - $lastSave).TotalSeconds -ge 2) {
         Save-State | Out-Null
         $lastSave = Get-Date
@@ -407,7 +481,6 @@ while ((Get-Date) -lt $deadline) {
 
     Start-Sleep -Milliseconds 250
 }
-
 Stop-EtwTrace
 
 $state.dns = @(Get-DnsClientCache -ErrorAction SilentlyContinue |
@@ -436,7 +509,7 @@ foreach ($path in $paths) {
     }
 
     $hash = $null
-    if (-not $known -and $null -ne $info -and $info.Length -le 5MB) {
+    if ($null -ne $info -and $info.Length -le 5MB) {
         if ($hashed -ge 20) {
             $state.hash_skipped++
         } else {
@@ -482,6 +555,24 @@ $afterRegistry = Snapshot-Registry
 foreach ($key in $afterRegistry.Keys) {
     if (-not $beforeRegistry.ContainsKey($key) -or $beforeRegistry[$key] -ne $afterRegistry[$key]) {
         $state.registry_changed += "$key = $($afterRegistry[$key])"
+    }
+}
+
+$afterServices = Snapshot-Services
+foreach ($name in $afterServices.Keys) {
+    if (-not $beforeServices.ContainsKey($name) -or $beforeServices[$name] -ne $afterServices[$name]) {
+        if ($state.persistence.Count -lt 50) { $state.persistence += "service: $name -> $($afterServices[$name])" }
+    }
+}
+$afterTasks = Snapshot-Tasks
+foreach ($name in $afterTasks.Keys) {
+    if (-not $beforeTasks.ContainsKey($name) -or $beforeTasks[$name] -ne $afterTasks[$name]) {
+        if ($state.persistence.Count -lt 50) { $state.persistence += "task: $name -> $($afterTasks[$name])" }
+    }
+}
+foreach ($entry in @(Get-WmiPersistence)) {
+    if ($beforeWmi -notcontains $entry -and $state.persistence.Count -lt 50) {
+        $state.persistence += $entry
     }
 }
 

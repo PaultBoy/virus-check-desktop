@@ -374,6 +374,13 @@ fn print_detonation(report: &Detonation) {
         }
     }
 
+    if !report.udp.is_empty() {
+        println!("UDP        {} endpoint(s)", report.udp.len());
+        for endpoint in report.udp.iter().take(20) {
+            println!("  {} from pid {}", endpoint.local, endpoint.pid);
+        }
+    }
+
     if report.dns.is_empty() {
         println!("DNS        no lookups observed");
     } else {
@@ -417,6 +424,13 @@ fn print_detonation(report: &Detonation) {
         println!("Registry   {} change(s)", report.registry_changed.len());
         for change in &report.registry_changed {
             println!("  {change}");
+        }
+    }
+
+    if !report.persistence.is_empty() {
+        println!("Persistence {} change(s)", report.persistence.len());
+        for entry in report.persistence.iter().take(20) {
+            println!("  {entry}");
         }
     }
 

@@ -280,6 +280,13 @@ impl Strings {
         }
     }
 
+    pub fn udp(&self, count: usize) -> String {
+        match self.lang {
+            Lang::En => format!("UDP endpoints ({count})"),
+            Lang::Es => format!("endpoints UDP ({count})"),
+        }
+    }
+
     pub fn file_events(&self, count: usize) -> String {
         match self.lang {
             Lang::En => format!("file events ({count})"),
@@ -298,6 +305,13 @@ impl Strings {
         match self.lang {
             Lang::En => format!("registry changes ({count})"),
             Lang::Es => format!("cambios en el registro ({count})"),
+        }
+    }
+
+    pub fn persistence(&self, count: usize) -> String {
+        match self.lang {
+            Lang::En => format!("persistence ({count})"),
+            Lang::Es => format!("persistencia ({count})"),
         }
     }
 

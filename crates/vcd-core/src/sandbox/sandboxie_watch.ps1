@@ -47,6 +47,7 @@ $state = [ordered]@{
     sample_exit_code = $null
     processes        = @()
     connections      = @()
+    udp              = @()
     dns              = @()
     files_created    = @()
     files_modified   = @()
@@ -205,7 +206,8 @@ New-Item -ItemType Directory -Force -Path $dir | Out-Null
 @(
     '{22FB2CD6-0E7B-422B-A0C7-2FAD1FD0E716} 0x10 0x4',
     '{EDD08927-9CC4-4E65-B970-C2560FB5C289} 0x1C10 0x4',
-    '{70EB4F03-C1DE-4F73-A051-33D13D5413BD} 0x5100 0x4'
+    '{70EB4F03-C1DE-4F73-A051-33D13D5413BD} 0x5100 0x4',
+    '{1C95126E-7EEA-49A9-A3FE-A378B03DDB4D} 0x8000000000000000 0x4'
 ) | Set-Content -LiteralPath $providers -Encoding ascii
 & $logman create trace $session -pf $providers -o $etl -f bincirc -max 128 -ets 2>$null | Out-Null
 if ($LASTEXITCODE -ne 0) {
@@ -267,8 +269,9 @@ try {
     }
 
     # The prompt blocks the desktop until it is answered. Wait for the session,
-    # then dismiss an unanswered prompt instead of leaving it up all run.
-    $waitUntil = (Get-Date).AddSeconds(15)
+    # then dismiss an unanswered prompt instead of leaving it up all run. 30 s
+    # covers a person reading the prompt without holding the desktop forever.
+    $waitUntil = (Get-Date).AddSeconds(30)
     while ((Get-Date) -lt $waitUntil) {
         $ready = Read-Text $script:etwReadyFile
         if ($ready) {
@@ -405,7 +408,7 @@ function Parse-EtwTrace([string]$xmlPath) {
     foreach ($event in $doc.Events.Event) {
         $provider = [string]$event.System.Provider.Name
         $id = [int]$event.System.EventID
-        if ($provider -notin @('Microsoft-Windows-Kernel-Process', 'Microsoft-Windows-Kernel-File', 'Microsoft-Windows-Kernel-Registry')) { continue }
+        if ($provider -notin @('Microsoft-Windows-Kernel-Process', 'Microsoft-Windows-Kernel-File', 'Microsoft-Windows-Kernel-Registry', 'Microsoft-Windows-DNS-Client')) { continue }
         $timeText = [string]$event.System.TimeCreated.SystemTime
         try {
             $dto = [DateTimeOffset]::Parse($timeText, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind)
@@ -459,6 +462,20 @@ function Parse-EtwTrace([string]$xmlPath) {
             } elseif ($id -eq 3) {
                 $key = $keyPaths[[string]$data.KeyObject]
                 if ($key) { $kind = 'registry-delete'; $detail = $key }
+            }
+        } elseif ($provider -eq 'Microsoft-Windows-DNS-Client') {
+            # Event 3008 is the completed query; its Execution.ProcessID is the
+            # client that asked, so the sample tree filter attributes it.
+            if ($id -eq 3008) {
+                $query = ([string]$data.QueryName).Trim()
+                if ([string]::IsNullOrEmpty($query)) { continue }
+                $answers = ([string]$data.QueryResults).Trim()
+                if ([string]::IsNullOrEmpty($answers)) {
+                    $detail = "$query (status $(([string]$data.QueryStatus).Trim()))"
+                } else {
+                    $detail = "$query -> $answers"
+                }
+                $kind = 'dns-query'
             }
         }
 
@@ -631,6 +648,7 @@ while ((Get-Date) -lt $launchDeadline) {
 }
 
 $seenConnections = @{}
+$seenUdp = @{}
 $deadline = (Get-Date).AddSeconds($Seconds)
 $lastSave = Get-Date
 
@@ -700,6 +718,21 @@ while ((Get-Date) -lt $deadline) {
         }
     }
 
+    foreach ($endpoint in Get-NetUDPEndpoint -ErrorAction SilentlyContinue) {
+        $owner = [int]$endpoint.OwningProcess
+        if (-not ($state.processes | Where-Object { $_.pid -eq $owner } | Select-Object -First 1)) { continue }
+        $key = "$($endpoint.LocalAddress):$($endpoint.LocalPort)-$owner"
+        if ($seenUdp.ContainsKey($key)) { continue }
+        $seenUdp[$key] = $true
+        if ($state.udp.Count -lt 50) {
+            $state.udp += [ordered]@{
+                local         = "$($endpoint.LocalAddress):$($endpoint.LocalPort)"
+                pid           = $owner
+                first_seen_ms = [int]((Get-Date) - $sampleStarted).TotalMilliseconds
+            }
+        }
+    }
+
     if (((Get-Date) - $lastSave).TotalSeconds -ge 2) {
         Save-State $false
         $lastSave = Get-Date
@@ -762,6 +795,7 @@ while ($changed) {
 
 $state.processes = @($state.processes | Where-Object { $inScope.ContainsKey([int]$_.pid) -and $_.pid -ne $launcherPid -and $_.path -ne $StartExe -and -not ($_.command -and $_.command.Contains($StartExe)) })
 $state.connections = @($state.connections | Where-Object { $inScope.ContainsKey([int]$_.pid) })
+$state.udp = @($state.udp | Where-Object { $inScope.ContainsKey([int]$_.pid) })
 
 $afterFiles = @{}
 if (Test-Path $BoxRoot) {
@@ -794,7 +828,7 @@ foreach ($path in $paths) {
     }
 
     $hash = $null
-    if (-not $known -and $null -ne $info -and $info.Length -le 5MB) {
+    if ($null -ne $info -and $info.Length -le 5MB) {
         if ($hashed -ge 20) {
             $state.hash_skipped++
         } else {

@@ -1075,6 +1075,17 @@ fn render_detonation(
         }
     }
 
+    if !detonation.udp.is_empty() {
+        ui.label(strings.udp(detonation.udp.len()));
+        for endpoint in detonation.udp.iter().take(8) {
+            ui.label(
+                RichText::new(format!("  {} from pid {}", endpoint.local, endpoint.pid))
+                    .monospace()
+                    .weak(),
+            );
+        }
+    }
+
     let timeline = view.map(|view| view.timeline.as_slice()).unwrap_or(&[]);
     if !timeline.is_empty() {
         ui.label(strings.timeline(timeline.len()));
@@ -1156,6 +1167,13 @@ fn render_detonation(
         ui.label(strings.registry_changes(detonation.registry_changed.len()));
         for change in detonation.registry_changed.iter().take(8) {
             ui.label(RichText::new(format!("  {change}")).monospace().weak());
+        }
+    }
+
+    if !detonation.persistence.is_empty() {
+        ui.label(strings.persistence(detonation.persistence.len()));
+        for entry in detonation.persistence.iter().take(8) {
+            ui.label(RichText::new(format!("  {entry}")).monospace().weak());
         }
     }
 

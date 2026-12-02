@@ -146,10 +146,12 @@ pub(crate) fn detonate(
     let malformed_file_events = report.file_events.ignored;
     let malformed_processes = report.processes.ignored;
     let malformed_connections = report.connections.ignored;
+    let malformed_udp = report.udp.ignored;
     let malformed_list_entries = report.dns.ignored
         + report.files_created.ignored
         + report.files_modified.ignored
         + report.registry_changed.ignored
+        + report.persistence.ignored
         + report.copy_errors.ignored
         + report.hash_errors.ignored;
     let malformed_etw_events = report.etw_events.ignored;
@@ -165,6 +167,7 @@ pub(crate) fn detonate(
             }
         ),
         "registry writes are virtualized into the box's RegHive; the report names the HKCU keys and values the trace saw".to_string(),
+        "services, scheduled tasks and WMI subscriptions are host-level and are not attributed by this backend".to_string(),
         "reparse points inside the box are not enumerated; a file behind one is not reported or copied".to_string(),
         super::POLLING_CAVEAT.to_string(),
         format!(
@@ -202,6 +205,8 @@ pub(crate) fn detonate(
         malformed_processes,
         connections: report.connections.items,
         malformed_connections,
+        udp: report.udp.items,
+        malformed_udp,
         dns: report.dns.items,
         files_created: report.files_created.items,
         files_modified: report.files_modified.items,
@@ -213,6 +218,7 @@ pub(crate) fn detonate(
         hash_skipped: report.hash_skipped,
         malformed_list_entries,
         registry_changed: report.registry_changed.items,
+        persistence: report.persistence.items,
         etw_events: report.etw_events.items,
         etw_error: report.etw_error,
         etw_truncated: report.etw_truncated,
@@ -387,6 +393,20 @@ mod tests {
         assert!(WATCH_SCRIPT.contains("Get-Content -LiteralPath $path -Raw -Encoding UTF8"));
         assert!(WATCH_SCRIPT.contains("the administrator prompt was declined"));
         assert!(WATCH_SCRIPT.contains("this run used polling only"));
+    }
+
+    #[test]
+    fn the_watcher_reports_dns_and_hashes_modified_files() {
+        assert!(WATCH_SCRIPT.contains("1C95126E-7EEA-49A9-A3FE-A378B03DDB4D"));
+        assert!(WATCH_SCRIPT.contains("dns-query"));
+        assert!(WATCH_SCRIPT.contains("QueryName"));
+        assert!(WATCH_SCRIPT.contains("Get-NetUDPEndpoint"));
+        assert!(WATCH_SCRIPT.contains("if ($null -ne $info -and $info.Length -le 5MB)"));
+        assert!(
+            !WATCH_SCRIPT
+                .contains("if (-not $known -and $null -ne $info -and $info.Length -le 5MB)"),
+            "modified files are hashed too"
+        );
     }
 
     #[test]
