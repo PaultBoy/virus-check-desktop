@@ -43,18 +43,19 @@ fn installer_url() -> String {
 /// inherited across a UAC elevation, so passing them through `$env:` would leave
 /// the script with empty values.
 const ELEVATED_SCRIPT: &str = r#"$ErrorActionPreference = 'Stop'
-$dir = Join-Path $env:ProgramFiles 'VirusCheckDesktop\installers'
+$programFiles = [Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFiles)
+$dir = Join-Path $programFiles 'VirusCheckDesktop\installers'
 try { New-Item -ItemType Directory -Force -Path $dir | Out-Null } catch { exit 4 }
 Get-ChildItem -LiteralPath $dir -Filter '*.exe' -ErrorAction SilentlyContinue |
     Remove-Item -Force -ErrorAction SilentlyContinue
 $path = Join-Path $dir ((New-Guid).Guid + '.exe')
-$curl = Join-Path $env:SystemRoot 'System32\curl.exe'
+$curl = Join-Path ([Environment]::SystemDirectory) 'curl.exe'
 if (-not (Test-Path -LiteralPath $curl)) { exit 3 }
 & $curl -L --fail --ssl-no-revoke --connect-timeout 30 --max-time 1800 -o $path '__URL__'
 if ($LASTEXITCODE -ne 0) { Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue; exit 3 }
 $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($hash -ne '__DIGEST__') { Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue; exit 2 }
-$exe = Join-Path $env:ProgramFiles 'Sandboxie-Plus\Start.exe'
+$exe = Join-Path $programFiles 'Sandboxie-Plus\Start.exe'
 $installed = $false
 $reboot = $false
 # The driver registration can fail on the first run on a machine that never had
@@ -200,6 +201,16 @@ mod tests {
             "the installer file does not stay behind"
         );
         assert!(script.contains(SANDBOXIE_INSTALLER_SHA256));
+        assert!(
+            script.contains("[Environment]::SystemDirectory"),
+            "system programs come from the API, not %SystemRoot%"
+        );
+        assert!(
+            script.contains("[Environment+SpecialFolder]::ProgramFiles"),
+            "the install directory comes from the API, not %ProgramFiles%"
+        );
+        assert!(!script.contains("$env:SystemRoot"));
+        assert!(!script.contains("$env:ProgramFiles"));
         assert!(
             !script.contains("$env:VCD_SANDBOXIE"),
             "constants travel in the script: the elevated process does not inherit the environment"

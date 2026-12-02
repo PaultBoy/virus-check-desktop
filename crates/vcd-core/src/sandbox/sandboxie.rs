@@ -359,8 +359,11 @@ mod tests {
     fn the_watcher_asks_for_elevation_once_and_never_elevates_the_sample() {
         assert_eq!(WATCH_SCRIPT.matches("-Verb RunAs").count(), 1);
         assert!(WATCH_SCRIPT.contains("-EncodedCommand"));
+        // Elevated targets and output come from the Windows API, not %WINDIR%.
+        assert!(!WATCH_SCRIPT.contains("$env:WINDIR"));
+        assert!(WATCH_SCRIPT.contains("[Environment]::SystemDirectory"));
         // The elevated helper writes only under an admin-only folder.
-        assert!(WATCH_SCRIPT.contains(r"System32\LogFiles"));
+        assert!(WATCH_SCRIPT.contains("LogFiles\\VCD-"));
         // ETW is optional: the sample launch is not guarded by it.
         assert!(WATCH_SCRIPT.contains("$etwActive = Start-EtwTrace"));
         assert!(!WATCH_SCRIPT.contains("if ($etwActive)"));

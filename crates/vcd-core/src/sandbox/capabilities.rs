@@ -146,12 +146,7 @@ fn edition() -> Edition {
 }
 
 fn windows_sandbox_present() -> bool {
-    std::env::var_os("WINDIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
-        .join("System32")
-        .join("WindowsSandbox.exe")
-        .is_file()
+    crate::download::system32("WindowsSandbox.exe").is_file()
 }
 
 const ENABLE_SCRIPT: &str = r#"$ErrorActionPreference = 'Stop'

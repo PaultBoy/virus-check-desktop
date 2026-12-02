@@ -11,6 +11,13 @@ param(
 $ErrorActionPreference = 'SilentlyContinue'
 $ProgressPreference = 'SilentlyContinue'
 
+# System programs by the Windows API, never through %WINDIR% or %SystemRoot%:
+# the user can set those variables in their own environment, and these paths
+# are handed to the elevated helper. GetSystemDirectory does not read the
+# environment.
+$system32 = [Environment]::SystemDirectory
+$powershell = Join-Path $system32 'WindowsPowerShell\v1.0\powershell.exe'
+
 # Process.ExitCode stays empty for a process obtained with GetProcessById in
 # Windows PowerShell 5.1. GetExitCodeProcess over the handle captured while the
 # process is alive is the reliable way to read the code after it ends.
@@ -168,7 +175,7 @@ function Quote-Literal([string]$text) { return $text.Replace("'", "''") }
 
 function Start-EtwTrace {
     $script:etwToken = [Guid]::NewGuid().ToString('N').Substring(0, 12)
-    $dir = Join-Path $env:WINDIR "System32\LogFiles\VCD-$($script:etwToken)"
+    $dir = Join-Path $system32 "LogFiles\VCD-$($script:etwToken)"
     $script:etwReadyFile = Join-Path $dir 'ready.txt'
     $script:etwDoneFile = Join-Path $dir 'done.txt'
     $script:etwXmlFile = Join-Path $dir 'etw.xml'
@@ -188,8 +195,8 @@ $done = '__DONE__'
 $stop = '__STOP__'
 $clean = '__CLEAN__'
 $deadline = (Get-Date).AddSeconds(__TIMEOUT__)
-$logman = "$env:WINDIR\System32\logman.exe"
-$tracerpt = "$env:WINDIR\System32\tracerpt.exe"
+$logman = '__LOGMA__'
+$tracerpt = '__TRACERPT__'
 
 # A run whose watcher died leaves its own directory behind; it is ours, and the
 # new run owns this folder.
@@ -232,13 +239,15 @@ exit 0
     $helper = $helper.Replace('__DONE__', (Quote-Literal $script:etwDoneFile))
     $helper = $helper.Replace('__STOP__', (Quote-Literal $script:etwStopFile))
     $helper = $helper.Replace('__CLEAN__', (Quote-Literal $script:etwCleanFile))
+    $helper = $helper.Replace('__LOGMA__', (Quote-Literal (Join-Path $system32 'logman.exe')))
+    $helper = $helper.Replace('__TRACERPT__', (Quote-Literal (Join-Path $system32 'tracerpt.exe')))
     $helper = $helper.Replace('__TIMEOUT__', [string]($Seconds + 120))
     $encodedHelper = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($helper))
 
     $bootstrap = @'
 $ErrorActionPreference = 'Stop'
 try {
-    Start-Process -FilePath "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-EncodedCommand','__HELPER__') -Verb RunAs -WindowStyle Hidden | Out-Null
+    Start-Process -FilePath '__POWERSHELL__' -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-EncodedCommand','__HELPER__') -Verb RunAs -WindowStyle Hidden | Out-Null
     exit 0
 } catch {
     try { [IO.File]::WriteAllText('__DECLINE__', $_.Exception.Message, (New-Object System.Text.UTF8Encoding $false)) } catch { }
@@ -246,11 +255,12 @@ try {
 }
 '@
     $bootstrap = $bootstrap.Replace('__HELPER__', $encodedHelper)
+    $bootstrap = $bootstrap.Replace('__POWERSHELL__', (Quote-Literal $powershell))
     $bootstrap = $bootstrap.Replace('__DECLINE__', (Quote-Literal $script:etwDeclineFile))
     $encodedBootstrap = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($bootstrap))
 
     try {
-        $script:etwBootstrap = Start-Process -FilePath "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-EncodedCommand',$encodedBootstrap) -WindowStyle Hidden -PassThru
+        $script:etwBootstrap = Start-Process -FilePath $powershell -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-EncodedCommand',$encodedBootstrap) -WindowStyle Hidden -PassThru
     } catch {
         $state.etw_error = "could not ask for administrator approval: $($_.Exception.Message)"
         return $false
@@ -549,19 +559,19 @@ $launcher = $null
 $launcherArgs = @()
 switch -Regex ($extension) {
     '^\.(exe|com|scr|pif|cpl|bat|cmd)$' {
-        $launcher = "$env:WINDIR\System32\cmd.exe"
+        $launcher = Join-Path $system32 'cmd.exe'
         $launcherArgs = @('/c', "`"`"$Sample`"`"")
     }
     '^\.ps1$' {
-        $launcher = "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe"
+        $launcher = $powershell
         $launcherArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$Sample`"")
     }
     '^\.(vbs|vbe|js|jse|wsf|hta)$' {
-        $launcher = "$env:WINDIR\System32\wscript.exe"
+        $launcher = Join-Path $system32 'wscript.exe'
         $launcherArgs = @("`"$Sample`"")
     }
     '^\.msi$' {
-        $launcher = "$env:WINDIR\System32\msiexec.exe"
+        $launcher = Join-Path $system32 'msiexec.exe'
         $launcherArgs = @('/i', "`"$Sample`"")
     }
     default { $state.unsupported = $extension }

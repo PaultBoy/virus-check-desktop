@@ -39,12 +39,29 @@ pub(crate) fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
 
 /// System programs by absolute path: the executable's own directory and the
 /// working directory come before System32 in the Windows search order.
+///
+/// The path comes from `GetSystemDirectoryW`, never from `%SystemRoot%`: a user
+/// can set that variable in their own environment, and these programs are
+/// handed to an elevated script.
 pub(crate) fn system32(name: &str) -> PathBuf {
-    std::env::var_os("SystemRoot")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
-        .join("System32")
-        .join(name)
+    system_directory().join(name)
+}
+
+fn system_directory() -> PathBuf {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+
+    unsafe extern "system" {
+        fn GetSystemDirectoryW(buffer: *mut u16, size: u32) -> u32;
+    }
+
+    // 1024 is far above MAX_PATH and below the stack budget of a script host.
+    let mut buffer = [0u16; 1024];
+    let length = unsafe { GetSystemDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) };
+    if length == 0 || length as usize >= buffer.len() {
+        return PathBuf::from(r"C:\Windows\System32");
+    }
+    PathBuf::from(OsString::from_wide(&buffer[..length as usize]))
 }
 
 pub(crate) fn powershell() -> PathBuf {
@@ -266,6 +283,23 @@ mod tests {
     fn the_powershell_fallback_is_bounded() {
         assert!(POWERSHELL_DOWNLOAD.contains("TimeoutSec = 1800"));
         assert!(POWERSHELL_DOWNLOAD.contains("$ProgressPreference"));
+    }
+
+    #[test]
+    fn system_programs_resolve_through_the_windows_api() {
+        // GetSystemDirectoryW ignores %SystemRoot%, which the user can override.
+        let directory = system_directory();
+        assert!(directory.is_absolute(), "{}", directory.display());
+        assert!(
+            directory
+                .to_string_lossy()
+                .to_lowercase()
+                .ends_with(r"\system32"),
+            "{}",
+            directory.display()
+        );
+        assert!(system32("cmd.exe").is_file());
+        assert!(powershell().is_file());
     }
 
     #[test]
