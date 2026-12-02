@@ -276,3 +276,4 @@ Review residuals fixed: 10-finding per-technique cap with caveat, and registry s
 COM persistence verified live in Sandboxie with host Defender temporarily off; duplicate key-create/default-set normalized; v0.5.3. See persistence-depth.md L5.
 Closed HKCU RunOnce and IFEO WOW6432Node snapshot gaps, added curl/wget detection, and deduped reflected IFEO keys; v0.5.4. See persistence-depth.md L6 and command-line-behavior.md L7.
 Network behavior added: DGA-like NXDOMAIN bursts (T1568.002) and direct-IP connections without observed DNS (T1071), scoped to the sample tree and live-verified. v0.6.0. See network-behavior.md.
+Quoted regsvr32 /i:"http..." matcher closed (T5); v0.6.1. See command-line-behavior.md L8.
