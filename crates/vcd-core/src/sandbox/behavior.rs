@@ -251,16 +251,18 @@ fn command_lines(
         let downloads = certutil_download
             || (name == "bitsadmin.exe" && has_switch(&lower, "transfer"))
             || (is_powershell(&name)
-                && [
-                    "downloadstring",
-                    "downloadfile",
-                    "invoke-webrequest",
-                    "invoke-restmethod",
-                    "net.webclient",
-                    "start-bitstransfer",
-                ]
-                .iter()
-                .any(|needle| lower.contains(needle)));
+                && (has_powershell_alias(&lower, "iwr")
+                    || has_powershell_alias(&lower, "irm")
+                    || [
+                        "downloadstring",
+                        "downloadfile",
+                        "invoke-webrequest",
+                        "invoke-restmethod",
+                        "net.webclient",
+                        "start-bitstransfer",
+                    ]
+                    .iter()
+                    .any(|needle| lower.contains(needle))));
         if downloads {
             push(
                 findings,
@@ -397,6 +399,33 @@ fn has_url(command: &str) -> bool {
     ["http://", "https://", "ftp://"]
         .iter()
         .any(|scheme| command.contains(scheme))
+}
+
+/// A PowerShell alias only counts when it starts a command segment, so a word
+/// like `firmware` or a quoted string is not a download. The inline script after
+/// `-Command`/`-c` is what runs, so the search starts there.
+fn has_powershell_alias(command: &str, alias: &str) -> bool {
+    let script = command
+        .find("-command ")
+        .map(|index| &command[index + "-command ".len()..])
+        .or_else(|| {
+            command
+                .find("-c ")
+                .map(|index| &command[index + "-c ".len()..])
+        })
+        .unwrap_or(command)
+        .trim_start()
+        .trim_start_matches(['"', '\'']);
+
+    script
+        .split([';', '|', '\n', '{', '(', '&'])
+        .any(|segment| {
+            let segment = segment.trim_start();
+            segment == alias
+                || segment
+                    .strip_prefix(alias)
+                    .is_some_and(|rest| rest.starts_with(char::is_whitespace))
+        })
 }
 
 /// `reg save` writes a hive; the subcommand must come before the hive, so
@@ -885,13 +914,27 @@ mod tests {
                 "wmic.exe",
                 Some("wmic.exe process call create \"cmd.exe /c calc\""),
             ),
+            process(
+                107,
+                100,
+                "powershell.exe",
+                Some("powershell -c \"iwr http://example.test/a\""),
+            ),
+            process(
+                108,
+                100,
+                "powershell.exe",
+                Some("powershell -c \"irm http://example.test/api\""),
+            ),
         ];
 
         let findings = analyze(&processes, Some(100), &[], &[], &[], &[]);
 
         assert_eq!(
             techniques(&findings),
-            vec!["T1105", "T1105", "T1105", "T1140", "T1197", "T1047"]
+            vec![
+                "T1105", "T1105", "T1105", "T1140", "T1197", "T1047", "T1105", "T1105"
+            ]
         );
     }
 
@@ -1035,6 +1078,18 @@ mod tests {
                 100,
                 "certutil.exe",
                 Some("certutil.exe -urlcache * delete"),
+            ),
+            process(
+                110,
+                100,
+                "powershell.exe",
+                Some("powershell -c \"Write-Output firmware\""),
+            ),
+            process(
+                111,
+                100,
+                "powershell.exe",
+                Some("powershell -c \"Write-Output 'iwr'\""),
             ),
             process(
                 200,
