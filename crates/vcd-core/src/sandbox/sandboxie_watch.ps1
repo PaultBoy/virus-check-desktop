@@ -65,8 +65,42 @@ $state = [ordered]@{
 
 $beforePids = @{}
 foreach ($process in Get-CimInstance Win32_Process) {
-    $beforePids[[int]$process.ProcessId] = $true
+    $beforePids[[int]$process.ProcessId] = $process.CreationDate
 }
+
+# A PID can be recycled while the watcher runs. Compare creation times, never
+# the bare PID, so a new process is not mistaken for the one that had its PID.
+function Test-BeforeProcess($process) {
+    $processId = [int]$process.ProcessId
+    if (-not $beforePids.ContainsKey($processId)) { return $false }
+    $before = $beforePids[$processId]
+    if ($null -eq $before -or $null -eq $process.CreationDate) { return $true }
+    return [Math]::Abs(($process.CreationDate - $before).TotalSeconds) -lt 2
+}
+
+# The re-executed Start.exe has an unreadable path (null). That is the only
+# case where the image name identifies it: a real sample named Start.exe has a
+# path and must still be tracked. A command line that carries the Start.exe
+# path is not enough: the boxed cmd can inherit it.
+function Test-StartExe($process) {
+    $path = [string]$process.ExecutablePath
+    if ($path -eq $StartExe) { return $true }
+    return ([string]::IsNullOrEmpty($path) -and [string]$process.Name -eq 'Start.exe')
+}
+
+$harnessPids = @{}
+# The watcher, the CLI and the shell are one command line: they all carry the
+# sample path as an argument and existed before the run. They are never the
+# sample, regardless of what their command lines contain.
+$walk = [int]$PID
+for ($depth = 0; $depth -lt 6; $depth++) {
+    if ($walk -le 0 -or $harnessPids.ContainsKey($walk)) { break }
+    $harnessPids[$walk] = $true
+    $row = Get-CimInstance Win32_Process -Filter "ProcessId=$walk" -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -eq $row) { break }
+    $walk = [int]$row.ParentProcessId
+}
+
 
 # Known guest caches: recorded in the file inventory but not copied out or
 # scanned automatically (stated as a caveat). Anchor to the box's real profile
@@ -116,12 +150,21 @@ if (Test-Path $BoxRoot) {
 }
 
 # One place that records a process, used by both the launch window and the
-# observation loop, so a process seen only during launch is not lost.
-function Add-Process($process) {
+# observation loop, so a process seen only during launch is not lost. -Force
+# records the sample's root even when its PID was recycled from a host process
+# that the watcher has already seen; the stale record is replaced.
+function Add-Process($process, [switch]$Force) {
     $processId = [int]$process.ProcessId
-    if ($beforePids.ContainsKey($processId)) { return }
-    if ($seen.ContainsKey($processId)) { return }
-    $seen[$processId] = $true
+    if ($Force) {
+        $state.processes = @($state.processes | Where-Object { [int]$_.pid -ne $processId })
+        $seen[$processId] = $true
+    } elseif (Test-BeforeProcess $process) {
+        return
+    } elseif ($seen.ContainsKey($processId)) {
+        return
+    } else {
+        $seen[$processId] = $true
+    }
     $state.processes += [ordered]@{
         pid           = $processId
         parent        = [int]$process.ParentProcessId
@@ -622,7 +665,7 @@ $seen = @{}
 $launcherPid = $null
 if ($null -ne $launcher) {
     try {
-        $startArgs = @("/box:$Box", '/silent', $launcher) + $launcherArgs
+        $startArgs = @("/box:$Box", '/silent', '/hide_window', $launcher) + $launcherArgs
         $launcherProcess = Start-Process -FilePath $StartExe -ArgumentList $startArgs -PassThru
         if ($null -ne $launcherProcess) { $launcherPid = [int]$launcherProcess.Id }
     } catch {
@@ -643,17 +686,17 @@ while ((Get-Date) -lt $launchDeadline) {
     }
 
     foreach ($process in Get-CimInstance Win32_Process) {
-        if ($beforePids.ContainsKey([int]$process.ProcessId)) { continue }
-        if ($process.ProcessId -eq $launcherPid -or $process.ExecutablePath -eq $StartExe -or ($process.CommandLine -and $process.CommandLine.Contains($StartExe))) { continue }
+        if ($harnessPids.ContainsKey([int]$process.ProcessId)) { continue }
+        if ($process.ProcessId -eq $launcherPid -or (Test-StartExe $process)) { continue }
         if ($process.ExecutablePath -eq $Sample) {
             $samplePid = [int]$process.ProcessId
             $state.executed = $true
-            Add-Process $process
+            Add-Process $process -Force
             Track-Process $processId $process.CreationDate
         } elseif ($process.CommandLine -and $process.CommandLine.Contains($Sample)) {
             if ($null -eq $interpreterPid) { $interpreterPid = [int]$process.ProcessId }
             $state.executed = $true
-            Add-Process $process
+            Add-Process $process -Force
             Track-Process $processId $process.CreationDate
         }
     }
@@ -708,17 +751,23 @@ while ((Get-Date) -lt $deadline) {
 
     foreach ($process in Get-CimInstance Win32_Process) {
         $processId = [int]$process.ProcessId
-        Add-Process $process
+        $force = $seen.ContainsKey([int]$process.ParentProcessId)
+        Add-Process $process -Force:$force
+        # The watcher's own ancestors (the CLI and the shell) carry the sample
+        # path in their command lines; the harness set excludes them.
+        if ($harnessPids.ContainsKey([int]$process.ProcessId)) { continue }
 
         # A sample that starts after the launch window still counts.
-        if ($process.ProcessId -eq $launcherPid -or $process.ExecutablePath -eq $StartExe -or ($process.CommandLine -and $process.CommandLine.Contains($StartExe))) { continue }
+        if ($process.ProcessId -eq $launcherPid -or (Test-StartExe $process)) { continue }
         if ($process.ExecutablePath -eq $Sample) {
             if ($null -eq $samplePid) { $samplePid = $processId }
             $state.executed = $true
+            Add-Process $process -Force
             Track-Process $processId $process.CreationDate
         } elseif ($process.CommandLine -and $process.CommandLine.Contains($Sample)) {
             if ($null -eq $interpreterPid) { $interpreterPid = $processId }
             $state.executed = $true
+            Add-Process $process -Force
             Track-Process $processId $process.CreationDate
         }
     }
@@ -779,6 +828,8 @@ while ((Get-Date) -lt $deadline) {
 
 $etwRunEnded = Get-Date
 
+
+
 if ($null -ne $trackedProcess) {
     $trackedProcess.Dispose()
     $trackedProcess = $null
@@ -809,7 +860,7 @@ foreach ($process in $state.processes) {
 }
 if ($inScope.Count -eq 0) {
     foreach ($process in $state.processes) {
-        if ($process.pid -ne $launcherPid -and $process.path -ne $StartExe -and -not ($process.command -and $process.command.Contains($StartExe)) -and $process.command -and $process.command.Contains($Sample)) {
+        if ($process.pid -ne $launcherPid -and -not ($process.path -eq $StartExe -or ([string]::IsNullOrEmpty($process.path) -and $process.name -eq 'Start.exe')) -and $process.command -and $process.command.Contains($Sample)) {
             $inScope[[int]$process.pid] = $true
             break
         }
@@ -829,7 +880,7 @@ while ($changed) {
     }
 }
 
-$state.processes = @($state.processes | Where-Object { $inScope.ContainsKey([int]$_.pid) -and $_.pid -ne $launcherPid -and $_.path -ne $StartExe -and -not ($_.command -and $_.command.Contains($StartExe)) })
+$state.processes = @($state.processes | Where-Object { $inScope.ContainsKey([int]$_.pid) -and $_.pid -ne $launcherPid -and $_.path -ne $StartExe -and -not ([string]::IsNullOrEmpty($_.path) -and $_.name -eq 'Start.exe') })
 $state.connections = @($state.connections | Where-Object { $inScope.ContainsKey([int]$_.pid) })
 $state.udp = @($state.udp | Where-Object { $inScope.ContainsKey([int]$_.pid) })
 

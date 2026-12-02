@@ -269,10 +269,17 @@ mod tests {
         assert!(WATCH_SCRIPT.contains("-PassThru"));
         assert!(WATCH_SCRIPT.contains("$launcherPid"));
         assert!(WATCH_SCRIPT.contains("ProcessId -eq $launcherPid"));
-        assert!(WATCH_SCRIPT.contains("$process.ExecutablePath -eq $StartExe"));
+        assert!(WATCH_SCRIPT.contains("$path -eq $StartExe"));
         assert!(WATCH_SCRIPT.contains("$_.path -ne $StartExe"));
-        assert!(WATCH_SCRIPT.contains("$_.command.Contains($StartExe)"));
-        assert!(!WATCH_SCRIPT.contains("$process.Name -eq 'Start.exe'"));
+        assert!(WATCH_SCRIPT.contains("Test-StartExe"));
+        assert!(
+            WATCH_SCRIPT.contains(
+                "[string]::IsNullOrEmpty($path) -and [string]$process.Name -eq 'Start.exe'"
+            ),
+            "the name alone never excludes a sample called Start.exe"
+        );
+        assert!(!WATCH_SCRIPT.contains("$process.CommandLine.Contains($StartExe)"));
+        assert!(!WATCH_SCRIPT.contains("$_.command.Contains($StartExe)"));
         assert!(
             !WATCH_SCRIPT.contains("$samplePid = $interpreterPid"),
             "the launcher must never become the lifetime proxy"
@@ -296,6 +303,15 @@ mod tests {
         assert!(
             launch < observation,
             "the launch window must record before the observation loop"
+        );
+    }
+
+    #[test]
+    fn the_sandboxie_launch_hides_the_program_window() {
+        assert!(WATCH_SCRIPT.contains("/hide_window"));
+        assert!(
+            !WATCH_SCRIPT.contains("/nosbiectrl"),
+            "/nosbiectrl makes Start.exe 5.74.1 fail the launch"
         );
     }
 
@@ -327,6 +343,7 @@ mod tests {
         assert!(WATCH_SCRIPT.contains("Get-PriorityPid"));
         assert!(WATCH_SCRIPT.contains("$trackedForPid -eq $trackedPid"));
         assert!(WATCH_SCRIPT.contains("CreationDate"));
+        assert!(WATCH_SCRIPT.contains("Test-BeforeProcess"));
         assert!(WATCH_SCRIPT.contains("Is-CachePath"));
         assert!(WATCH_SCRIPT.contains(r"AppData\Local\Packages"));
         assert!(WATCH_SCRIPT.contains("cache       = $isCache"));

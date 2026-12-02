@@ -363,7 +363,17 @@ function Stop-EtwTrace {
 # Everything alive before the payload starts is background noise.
 $initialPids = @{}
 foreach ($process in Get-CimInstance Win32_Process -ErrorAction SilentlyContinue) {
-    $initialPids[$process.ProcessId] = $true
+    $initialPids[$process.ProcessId] = $process.CreationDate
+}
+
+# A PID can be recycled while the sample runs. Compare creation times, never
+# the bare PID, so a new process is not mistaken for the one that had its PID.
+function Test-InitialProcess($process) {
+    $id = [int]$process.ProcessId
+    if (-not $initialPids.ContainsKey($id)) { return $false }
+    $before = $initialPids[$id]
+    if ($null -eq $before -or $null -eq $process.CreationDate) { return $true }
+    return [Math]::Abs(($process.CreationDate - $before).TotalSeconds) -lt 2
 }
 
 # The initial state is written before anything that can block, so a Defender
@@ -462,7 +472,7 @@ while ((Get-Date) -lt $deadline) {
 
     if ($state.processes.Count -lt 250) {
         foreach ($process in Get-CimInstance Win32_Process -ErrorAction SilentlyContinue) {
-            if ($initialPids.ContainsKey($process.ProcessId)) { continue }
+            if (Test-InitialProcess $process) { continue }
             if ($null -ne ($state.processes | Where-Object { $_.pid -eq $process.ProcessId } | Select-Object -First 1)) { continue }
 
             $state.processes += [ordered]@{

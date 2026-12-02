@@ -263,3 +263,4 @@ Reviewed levels 1 and 2: behavior rules now use attributed evidence only (ETW fi
 Surfaced UDP/persistence collection errors and the behavior ETW-attribution caveat; v0.3.2. See odd/tasks/telemetry-depth.md L5 and behavior-rules.md L8.
 ETW per-type caps: DNS 1,000 and process/file/registry 2,000, so a DNS flood cannot hide the main evidence; v0.3.3. See odd/tasks/etw-events.md L11.
 Reviewed the collection and ETW-cap patches: bounded collection while appending, TCP failures surfaced and duplicate warnings removed; v0.3.4. See etw-events.md L12 and telemetry-depth.md L6.
+Sandboxie program window hidden with /hide_window; fixed the harness/process identity that could leave a detonation empty; v0.3.5. See telemetry-depth.md L7.
