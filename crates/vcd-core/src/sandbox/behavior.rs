@@ -189,14 +189,14 @@ fn classify_persistence_key(detail: &str) -> Option<(&'static str, &'static str)
     }
     let defender = lower.contains("\\windows defender")
         && [
-            "disableantispyware",
-            "disablerealtimemonitoring",
-            "disablebehaviormonitoring",
-            "disableioavprotection",
-            "disablescriptscanning",
+            "\\disableantispyware",
+            "\\disablerealtimemonitoring",
+            "\\disablebehaviormonitoring",
+            "\\disableioavprotection",
+            "\\disablescriptscanning",
         ]
         .iter()
-        .any(|value| lower.contains(value));
+        .any(|value| has_key_path(&lower, value));
     if defender {
         return Some(("T1562.001", "Defender disable key"));
     }
@@ -953,6 +953,7 @@ mod tests {
         )];
         let files = vec![
             file("C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\evil.lnk"),
+            file("C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\evil.url"),
             file("C:\\Users\\a\\Desktop\\evil.exe"),
             file(
                 "C:\\Users\\a\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\notes.txt",
@@ -963,10 +964,11 @@ mod tests {
 
         assert_eq!(
             techniques(&findings),
-            vec!["T1547.001", "T1547.001", "T1105"]
+            vec!["T1547.001", "T1547.001", "T1547.001", "T1105"]
         );
         assert!(findings[0].detail.contains("pid 7"));
         assert!(findings[1].detail.contains("(snapshot)"));
+        assert!(findings[2].detail.contains("evil.url"));
     }
 
     #[test]
@@ -983,7 +985,7 @@ mod tests {
                 "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\notepad.exe\\Debugger",
             ),
             etw(
-                "registry-set",
+                "registry-create",
                 7,
                 "HKCU\\Software\\Classes\\CLSID\\{ABC}\\InprocServer32",
             ),
@@ -1039,6 +1041,11 @@ mod tests {
                 "registry-set",
                 1,
                 "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows Defender\\Exclusions\\Paths\\C:\\Tools",
+            ),
+            etw(
+                "registry-set",
+                1,
+                "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows Defender\\DisableAntiSpywareBackup",
             ),
             etw(
                 "registry-set",

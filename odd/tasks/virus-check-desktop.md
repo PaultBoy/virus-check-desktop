@@ -271,3 +271,4 @@ Command-line behavior layer added: proxy execution, download cradles, decoding, 
 Manual review of the command-line span fixed the finding cap order, certutil cache-clear false positive, / and - switch variants, and reg save matching; v0.4.1. See command-line-behavior.md L5.
 MSHTA HTTP proxy execution verified live (T1218.005) and PowerShell iwr/irm aliases added; v0.4.2. See command-line-behavior.md L6.
 Persistence depth added: Startup folder, Winlogon, IFEO, COM InprocServer32 and Defender keys; live Windows Sandbox run produced 9 observations, COM blocked by Defender. v0.5.0. See persistence-depth.md.
+Manual review of the persistence span fixed the Defender disable-value boundary and expanded .url/registry-create coverage; v0.5.1. See persistence-depth.md L3.
