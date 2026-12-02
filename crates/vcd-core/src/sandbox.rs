@@ -672,10 +672,10 @@ pub fn detonate_with(
     scan_dropped(&mut detonation);
     detonation.behaviors = behavior::analyze(
         &detonation.processes,
+        detonation.sample_pid,
         &detonation.etw_events,
         &detonation.registry_changed,
         &detonation.persistence,
-        &detonation.file_events,
     );
     if !detonation.behaviors.is_empty() {
         detonation.caveats.push(BEHAVIOR_CAVEAT.to_string());

@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::{SandboxEtwEvent, SandboxFileEvent, SandboxProcess};
+use super::{SandboxEtwEvent, SandboxProcess};
 
 /// One observed behavior. `technique` is the ATT&CK ID it maps to; `detail` is
 /// the evidence that made the rule fire.
@@ -27,21 +27,43 @@ const MAX_FINDINGS: usize = 50;
 /// Compute the observed behavior from the report's evidence.
 pub(super) fn analyze(
     processes: &[SandboxProcess],
+    sample_pid: Option<u32>,
     etw_events: &[SandboxEtwEvent],
     registry_changed: &[String],
     persistence: &[String],
-    file_events: &[SandboxFileEvent],
 ) -> Vec<BehaviorFinding> {
     let mut findings = Vec::new();
     let mut seen = HashSet::new();
+    let scope = process_scope(processes, sample_pid);
 
     run_keys(&mut findings, &mut seen, etw_events, registry_changed);
     persistence_entries(&mut findings, &mut seen, persistence);
-    office_children(&mut findings, &mut seen, processes);
-    encoded_powershell(&mut findings, &mut seen, processes);
-    dropped_executables(&mut findings, &mut seen, file_events);
+    office_children(&mut findings, &mut seen, processes, &scope);
+    encoded_powershell(&mut findings, &mut seen, processes, &scope);
+    dropped_executables(&mut findings, &mut seen, etw_events);
 
     findings
+}
+
+/// The sample tree, used for the process-based rules: a process started during
+/// the run but outside the sample's lineage is not the sample's behavior.
+fn process_scope(processes: &[SandboxProcess], sample_pid: Option<u32>) -> HashSet<u32> {
+    let Some(root) = sample_pid else {
+        return processes.iter().map(|process| process.pid).collect();
+    };
+
+    let mut scope = HashSet::from([root]);
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for process in processes {
+            if !scope.contains(&process.pid) && scope.contains(&process.parent) {
+                scope.insert(process.pid);
+                changed = true;
+            }
+        }
+    }
+    scope
 }
 
 fn run_keys(
@@ -107,9 +129,13 @@ fn office_children(
     findings: &mut Vec<BehaviorFinding>,
     seen: &mut HashSet<String>,
     processes: &[SandboxProcess],
+    scope: &HashSet<u32>,
 ) {
     let by_pid: HashMap<u32, &SandboxProcess> = processes.iter().map(|p| (p.pid, p)).collect();
     for child in processes {
+        if !scope.contains(&child.pid) {
+            continue;
+        }
         let child_name = child.name.as_deref().unwrap_or("").to_ascii_lowercase();
         if !is_shell(&child_name) {
             continue;
@@ -117,6 +143,9 @@ fn office_children(
         let Some(parent) = by_pid.get(&child.parent) else {
             continue;
         };
+        if !scope.contains(&parent.pid) {
+            continue;
+        }
         let parent_name = parent.name.as_deref().unwrap_or("").to_ascii_lowercase();
         if !is_office(&parent_name) {
             continue;
@@ -135,8 +164,12 @@ fn encoded_powershell(
     findings: &mut Vec<BehaviorFinding>,
     seen: &mut HashSet<String>,
     processes: &[SandboxProcess],
+    scope: &HashSet<u32>,
 ) {
     for process in processes {
+        if !scope.contains(&process.pid) {
+            continue;
+        }
         let name = process.name.as_deref().unwrap_or("").to_ascii_lowercase();
         if name != "powershell.exe" && name != "pwsh.exe" {
             continue;
@@ -158,20 +191,36 @@ fn encoded_powershell(
 fn dropped_executables(
     findings: &mut Vec<BehaviorFinding>,
     seen: &mut HashSet<String>,
-    file_events: &[SandboxFileEvent],
+    etw_events: &[SandboxEtwEvent],
 ) {
-    for file in file_events {
-        if !file.created || file.cache || !has_executable_extension(&file.path) {
+    for event in etw_events {
+        if event.kind != "file-create" || !has_executable_extension(&event.detail) {
             continue;
         }
+        if is_powershell_policy_test(&event.detail) {
+            continue;
+        }
+        let pid = event
+            .pid
+            .map(|pid| format!(" (pid {pid})"))
+            .unwrap_or_default();
         push(
             findings,
             seen,
             "T1105",
             "Dropped executable or script",
-            file.path.clone(),
+            format!("{}{pid}", event.detail),
         );
     }
+}
+
+/// PowerShell writes a temporary script to check the execution policy before it
+/// runs anything; it is interpreter noise, not a dropped script.
+fn is_powershell_policy_test(path: &str) -> bool {
+    std::path::Path::new(path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.starts_with("__PSScriptPolicyTest_") && name.ends_with(".ps1"))
 }
 
 fn push(
@@ -196,7 +245,10 @@ fn push(
 }
 
 fn is_run_key(path: &str) -> bool {
-    path.to_ascii_lowercase().contains("\\currentversion\\run")
+    let lower = path.to_ascii_lowercase();
+    ["\\currentversion\\run", "\\currentversion\\runonce"]
+        .iter()
+        .any(|key| lower.ends_with(key) || lower.contains(&format!("{key}\\")))
 }
 
 fn is_office(name: &str) -> bool {
@@ -289,23 +341,6 @@ mod tests {
         }
     }
 
-    fn file(path: &str, created: bool) -> SandboxFileEvent {
-        SandboxFileEvent {
-            path: path.to_string(),
-            created,
-            ..SandboxFileEvent::default()
-        }
-    }
-
-    fn cached_file(path: &str) -> SandboxFileEvent {
-        SandboxFileEvent {
-            path: path.to_string(),
-            created: true,
-            cache: true,
-            ..SandboxFileEvent::default()
-        }
-    }
-
     fn techniques(findings: &[BehaviorFinding]) -> Vec<&str> {
         findings
             .iter()
@@ -322,7 +357,7 @@ mod tests {
             "not a persistence entry".to_string(),
         ];
 
-        let findings = analyze(&[], &[], &[], &persistence, &[]);
+        let findings = analyze(&[], None, &[], &[], &persistence);
 
         assert_eq!(
             techniques(&findings),
@@ -346,7 +381,7 @@ mod tests {
             etw("registry-set", 42, "HKCU\\Software\\VCD\\Other"),
         ];
 
-        let findings = analyze(&[], &events, &[], &[], &[]);
+        let findings = analyze(&[], None, &events, &[], &[]);
 
         assert_eq!(techniques(&findings), vec!["T1547.001"]);
         assert!(findings[0].detail.contains("pid 42"));
@@ -364,34 +399,87 @@ mod tests {
             ),
         ];
 
-        let findings = analyze(&processes, &[], &[], &[], &[]);
+        let findings = analyze(&processes, Some(10), &[], &[], &[]);
 
         assert_eq!(techniques(&findings), vec!["T1204.002", "T1059.001"]);
         assert!(findings[1].detail.contains("EncodedCommand"));
     }
 
     #[test]
-    fn a_dropped_executable_is_observed_and_a_text_file_is_not() {
-        let files = vec![
-            file("C:\\Sandbox\\evil.exe", true),
-            file("C:\\Sandbox\\notes.txt", true),
-            file("C:\\Sandbox\\old.ps1", false),
-            cached_file("C:\\Sandbox\\cache\\setup.msi"),
+    fn a_dropped_executable_is_observed_from_the_attributed_trace() {
+        let events = vec![
+            etw("file-create", 5, "C:\\Sandbox\\evil.exe"),
+            etw("file-create", 5, "C:\\Sandbox\\notes.txt"),
+            etw("file-open", 5, "C:\\Sandbox\\other.exe"),
+            etw("file-create", 5, "C:\\Temp\\__PSScriptPolicyTest_abc.ps1"),
         ];
 
-        let findings = analyze(&[], &[], &[], &[], &files);
+        let findings = analyze(&[], None, &events, &[], &[]);
 
         assert_eq!(techniques(&findings), vec!["T1105"]);
-        assert!(findings[0].detail.ends_with("evil.exe"));
+        assert!(findings[0].detail.contains("evil.exe"));
+    }
+
+    #[test]
+    fn run_mru_and_run_services_are_not_run_keys() {
+        let events = vec![
+            etw(
+                "registry-set",
+                1,
+                "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\RunMRU\\a",
+            ),
+            etw(
+                "registry-set",
+                1,
+                "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\RunServices\\b",
+            ),
+        ];
+
+        let findings = analyze(&[], None, &events, &[], &[]);
+
+        assert!(
+            findings.is_empty(),
+            "RunMRU and RunServices are not T1547.001"
+        );
+    }
+
+    #[test]
+    fn a_run_once_value_is_still_a_run_key() {
+        let events = vec![etw(
+            "registry-set",
+            7,
+            "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce\\VCD",
+        )];
+
+        let findings = analyze(&[], None, &events, &[], &[]);
+
+        assert_eq!(techniques(&findings), vec!["T1547.001"]);
+    }
+
+    #[test]
+    fn a_process_outside_the_sample_tree_is_not_observed() {
+        let processes = vec![
+            process(10, 0, "cmd.exe", None),
+            process(
+                20,
+                0,
+                "powershell.exe",
+                Some("powershell -EncodedCommand ZQBjAGgAbwA="),
+            ),
+        ];
+
+        let findings = analyze(&processes, Some(10), &[], &[], &[]);
+
+        assert!(findings.is_empty(), "only the sample tree is attributed");
     }
 
     #[test]
     fn the_finding_list_is_capped() {
-        let files: Vec<SandboxFileEvent> = (0..60)
-            .map(|index| file(&format!("C:\\Sandbox\\drop{index}.exe"), true))
+        let events: Vec<SandboxEtwEvent> = (0..60)
+            .map(|index| etw("file-create", 5, &format!("C:\\Sandbox\\drop{index}.exe")))
             .collect();
 
-        let findings = analyze(&[], &[], &[], &[], &files);
+        let findings = analyze(&[], None, &events, &[], &[]);
 
         assert_eq!(findings.len(), MAX_FINDINGS);
     }
