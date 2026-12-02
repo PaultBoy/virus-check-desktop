@@ -17,10 +17,10 @@ S5. Tests cover the positive and negative cases for both rules; a live Windows S
 - T1 DGA and direct-IP rules with unit tests. S1-S4. Done.
 - T2 caveats and README. S4. Done.
 - T3 live verification. S5. Done.
-- T4 docs, version, release. S1-S5. Pending.
+- T4 docs, version, release. S1-S5. Done.
 
 ## Log
 
 L1. User approved the network layer: direct-IP connections without DNS and DGA-like NXDOMAIN bursts, after the persistence and command-line work.
 
-L2. Rules implemented. A live Windows Sandbox run with networking enabled made 20 `.invalid` lookups and a `TcpClient` connection to `1.1.1.1:443`. The first run flagged `204.79.197.203` from `MpDefenderCoreService` because connections were not scoped; direct-IP now filters by the sample tree. The repeat run produced `T1568.002` (10 unique NXDOMAIN names in 10 s) and `T1071` for `1.1.1.1` only. The DNS cache was empty; the caveat states that cached lookups are not mapped to an IP. 200 core tests passed (2 ignored), fmt, clippy. Released as v0.6.0.
+L2. Rules implemented. A live Windows Sandbox run with networking enabled made 20 `.invalid` lookups and a `TcpClient` connection to `1.1.1.1:443`. The first run flagged `204.79.197.203` from `MpDefenderCoreService` because connections were not scoped; direct-IP now filters by the sample tree. The repeat run produced `T1568.002` (10 unique NXDOMAIN names in 10 s) and `T1071` for `1.1.1.1` only. The DNS cache was empty; the caveat states that cached lookups are not mapped to an IP. 200 core tests passed (2 ignored), fmt, clippy. Released as v0.6.0 (commit 23682ed); assets `vcd 0.6.0` SHA-256 `c554fa148017b1e420d06c5b4af11b82a24f9e219ff9df2cccc6c40cc5423ffa` and GUI `a4e591daed5052d801038de4c10085f97f27f007597ef95ecfc9eda6047bc72f`.
