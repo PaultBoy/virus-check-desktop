@@ -261,3 +261,4 @@ Completed level 1: per-process DNS over ETW, UDP endpoints, guest persistence (s
 Behavior rules (level 2): direct evidence mapped to ATT&CK observations, with no verdict or score; v0.3.0. See odd/tasks/behavior-rules.md.
 Reviewed levels 1 and 2: behavior rules now use attributed evidence only (ETW file-create, sample tree), exact Run keys and no PowerShell policy-test noise; v0.3.1. See odd/tasks/behavior-rules.md L7.
 Surfaced UDP/persistence collection errors and the behavior ETW-attribution caveat; v0.3.2. See odd/tasks/telemetry-depth.md L5 and behavior-rules.md L8.
+ETW per-type caps: DNS 1,000 and process/file/registry 2,000, so a DNS flood cannot hide the main evidence; v0.3.3. See odd/tasks/etw-events.md L11.

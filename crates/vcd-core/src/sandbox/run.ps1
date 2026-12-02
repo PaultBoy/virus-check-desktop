@@ -178,6 +178,7 @@ $etwXml = Join-Path $out 'etw.xml'
 $etwProviders = Join-Path $out 'etw-providers.txt'
 $etwStarted = $false
 $etwEventCap = 2000
+$etwDnsCap = 1000
 
 function Start-EtwTrace {
     @(
@@ -213,6 +214,7 @@ function Parse-EtwTrace([string]$xmlPath) {
     $processParent = @{}
     $keyPaths = @{}
     $events = @()
+    $dnsEvents = @()
     $etwSampleTime = $null
 
     foreach ($event in $doc.Events.Event) {
@@ -317,15 +319,23 @@ function Parse-EtwTrace([string]$xmlPath) {
         if ($null -eq $kind -or $null -eq $eventPid -or -not $tree.ContainsKey($eventPid)) { continue }
         if ($null -eq $detail -or [string]::IsNullOrEmpty($detail)) { continue }
         if ($kind -like 'registry-*' -and ($detail.StartsWith('\') -or $detail.Contains('\Device\') -or $detail.Contains('\\'))) { continue }
-        $events += [ordered]@{ at_ms = $at; kind = $kind; pid = $eventPid; detail = $detail }
+        $entry = [ordered]@{ at_ms = $at; kind = $kind; pid = $eventPid; detail = $detail }
+        # DNS has its own budget: a query flood must not displace process, file
+        # and registry events from the main list.
+        if ($kind -eq 'dns-query') { $dnsEvents += $entry } else { $events += $entry }
     }
 
     $events = @($events | Sort-Object at_ms)
+    $dnsEvents = @($dnsEvents | Sort-Object at_ms)
+    if ($dnsEvents.Count -gt $etwDnsCap) {
+        $state.etw_truncated = $true
+        $dnsEvents = @($dnsEvents | Select-Object -First $etwDnsCap)
+    }
     if ($events.Count -gt $etwEventCap) {
         $state.etw_truncated = $true
         $events = @($events | Select-Object -First $etwEventCap)
     }
-    $state.etw_events = @($events)
+    $state.etw_events = @(@($events + $dnsEvents) | Sort-Object at_ms)
 }
 
 function Stop-EtwTrace {
