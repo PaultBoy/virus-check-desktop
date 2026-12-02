@@ -15,6 +15,7 @@ S6. Every finding keeps the existing observation caveat, dedupes by technique + 
 S7. Tests cover each source and a benign counterpart (desktop file, Winlogon value that is not Userinit/Shell/Taskman, a non-Debugger IFEO value, LocalServer32, a Defender exclusion).
 S8. The ETW caveat names registry rules, not only file creation/deletion.
 S9. A missing registry key is skipped; an unreadable key records a collection warning. A single technique is capped at 10 findings (the global cap stays 50), and the report says when a technique reached its cap.
+S10. The guest snapshot includes HKCU RunOnce and both IFEO views (including WOW6432Node). Reflected IFEO entries are deduped by a normalized key; the evidence keeps the original path.
 
 ## Tasks
 
@@ -23,6 +24,7 @@ S9. A missing registry key is skipped; an unreadable key records a collection wa
 - T3 live verification: Startup folder and registry changes in Windows Sandbox; ETW registry event in Sandboxie if the UAC is approved. S1-S5, S7. Done for S1-S5; COM verified in Sandboxie with host real-time protection temporarily off and the ETW UAC approved.
 - T4 docs, version, release. S1-S8. Done.
 - T5 review residuals: per-technique cap and snapshot error reporting. S9. Done.
+- T6 snapshot coverage: HKCU RunOnce and IFEO WOW6432Node, with reflection dedupe. S10. Done.
 
 ## Log
 
@@ -35,3 +37,5 @@ L3. Manual review of `3e3a5d9..HEAD`. One false positive fixed: the Defender rul
 L4. Review residuals fixed. Findings are capped at 10 per technique (the global cap stays 50) and the report adds `a single technique reached the 10-finding cap; additional findings of that technique may be omitted` when one reaches it. A live Windows Sandbox run with 15 dropped `.exe` files produced exactly 10 `T1105` findings and the cap caveat. Registry snapshot reads now distinguish a missing key (skipped) from an unreadable one (`Add-CollectionError`); a live guest run completed with no collection warnings. The COM ETW-only limitation remains accepted: a full CLSID snapshot is too expensive and would not cover Sandboxie. 190 core tests (188 + 2 ignored), fmt, clippy. Released as v0.5.2 (commit d6982e8); assets `vcd 0.5.2` SHA-256 `ff8c00478fca719bf635ba192dbe090770239230b1db77c78493b71f1b1b6e49` and GUI `7c9eddeda566320e79ce00c28486b8df55de41e90898562388b286a385164dfc`. GitHub Actions was delayed registering the tag runs, so the release was built with `cargo build --release --locked` from the tagged commit and published manually; the release digests match the local binaries.
 
 L5. COM live verification. With host Defender real-time temporarily off, a Sandboxie run with ETW approved produced `T1546.015` for `HKCU\_classes\CLSID\{...}\InprocServer32`. The key-create and default-value events initially produced two findings for the same key (the second with a trailing backslash); `persistence_keys` now trims trailing backslashes before dedupe, and the repeat run produced exactly one finding. 190 core tests (188 + 2 ignored), fmt, clippy. Released as v0.5.3 (commit 4ce6238); assets `vcd 0.5.3` SHA-256 `511cacbd8c604eba13deed58abf3d5119c4ef073cc8ce5dcba0a683df8f97b37` and GUI `41c7649e3844ace6991ac808f9976fe4a1643f1bd5fbe0440ad697d6399dfc64`. GitHub Actions was still delayed registering tag runs, so the release was built with `cargo build --release --locked` from the tagged commit and published manually; the release digests match the local binaries.
+
+L6. Closed the snapshot gaps. A live Windows Sandbox run wrote HKCU RunOnce and WOW6432Node IFEO; the snapshot captured both. IFEO is reflected into both registry views, so the same key appeared twice; persistence dedupe now normalizes WOW6432Node for `T1546.012`, keeping the original evidence path, and the repeat run produced 4 observations with one `T1546.012`. 193 core tests passed (2 ignored), fmt, clippy. Released as v0.5.4.

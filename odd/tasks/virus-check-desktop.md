@@ -274,3 +274,4 @@ Persistence depth added: Startup folder, Winlogon, IFEO, COM InprocServer32 and 
 Manual review of the persistence span fixed the Defender disable-value boundary and expanded .url/registry-create coverage; v0.5.1. See persistence-depth.md L3.
 Review residuals fixed: 10-finding per-technique cap with caveat, and registry snapshot read errors reported; v0.5.2. See persistence-depth.md L4.
 COM persistence verified live in Sandboxie with host Defender temporarily off; duplicate key-create/default-set normalized; v0.5.3. See persistence-depth.md L5.
+Closed HKCU RunOnce and IFEO WOW6432Node snapshot gaps, added curl/wget detection, and deduped reflected IFEO keys; v0.5.4. See persistence-depth.md L6 and command-line-behavior.md L7.

@@ -91,6 +91,7 @@ function Snapshot-Registry {
     $map = @{}
     $keys = @(
         'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run',
+        'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce',
         'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run',
         'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce',
         'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon',
@@ -116,25 +117,28 @@ function Snapshot-Registry {
         }
         foreach ($name in $names) { $map["$key\$name"] = "$($item.GetValue($name))" }
     }
-    $ifeo = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options'
-    try {
-        $children = @(Get-ChildItem -LiteralPath $ifeo -ErrorAction Stop)
-    } catch [System.Management.Automation.ItemNotFoundException] {
-        $children = @()
-    } catch {
-        Add-CollectionError "persistence (registry $ifeo): $($_.Exception.Message)"
-        $children = @()
-    }
-    foreach ($child in $children) {
+    foreach ($ifeo in @(
+            'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options',
+            'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows NT\CurrentVersion\Image File Execution Options')) {
         try {
-            $debugger = (Get-ItemProperty -LiteralPath $child.PSPath -ErrorAction Stop).PSObject.Properties['Debugger'].Value
+            $children = @(Get-ChildItem -LiteralPath $ifeo -ErrorAction Stop)
         } catch [System.Management.Automation.ItemNotFoundException] {
-            continue
+            $children = @()
         } catch {
-            Add-CollectionError "persistence (registry IFEO): $($_.Exception.Message)"
-            continue
+            Add-CollectionError "persistence (registry $ifeo): $($_.Exception.Message)"
+            $children = @()
         }
-        if ($null -ne $debugger) { $map["$ifeo\$($child.PSChildName)\Debugger"] = "$debugger" }
+        foreach ($child in $children) {
+            try {
+                $debugger = (Get-ItemProperty -LiteralPath $child.PSPath -ErrorAction Stop).PSObject.Properties['Debugger'].Value
+            } catch [System.Management.Automation.ItemNotFoundException] {
+                continue
+            } catch {
+                Add-CollectionError "persistence (registry IFEO): $($_.Exception.Message)"
+                continue
+            }
+            if ($null -ne $debugger) { $map["$ifeo\$($child.PSChildName)\Debugger"] = "$debugger" }
+        }
     }
     return $map
 }

@@ -2166,6 +2166,8 @@ mod tests {
         assert!(RUN_SCRIPT.contains("Debugger"));
         assert!(RUN_SCRIPT.contains("Windows Defender"));
         assert!(RUN_SCRIPT.contains("Disable*"));
+        assert!(RUN_SCRIPT.contains(r"HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce"));
+        assert!(RUN_SCRIPT.contains("WOW6432Node"));
         assert!(RUN_SCRIPT.contains("ItemNotFoundException"));
         assert!(RUN_SCRIPT.contains("persistence (registry"));
     }
