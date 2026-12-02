@@ -2208,6 +2208,9 @@ mod tests {
         assert!(RUN_SCRIPT.contains("collection_errors"));
         assert!(RUN_SCRIPT.contains("Get-NetUDPEndpoint -ErrorAction Stop"));
         assert!(RUN_SCRIPT.contains("Get-NetTCPConnection -ErrorAction Stop"));
+        assert!(RUN_SCRIPT.contains("$sampleTree"));
+        assert!(RUN_SCRIPT.contains("$state.connections = @("));
+        assert!(RUN_SCRIPT.contains("$state.udp = @("));
         assert!(RUN_SCRIPT.contains("Test-InitialProcess"));
         assert!(RUN_SCRIPT.contains("Add-CollectionError"));
         assert!(RUN_SCRIPT.contains("$etwDnsCap = 1000"));

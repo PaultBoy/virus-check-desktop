@@ -690,6 +690,30 @@ if ($null -ne $beforeWmi -and $null -ne $afterWmi) {
     }
 }
 
+# The guest lists every process for context, but a connection or UDP endpoint
+# owned by a system service is not the sample's traffic. Reduce both lists to
+# the sample tree before the final report.
+$sampleTree = @{}
+if ($null -ne $state.sample_pid) {
+    $sampleTree[[int]$state.sample_pid] = $true
+    $parentByPid = @{}
+    foreach ($process in $state.processes) {
+        $parentByPid[[int]$process.pid] = [int]$process.parent
+    }
+    $changed = $true
+    while ($changed) {
+        $changed = $false
+        foreach ($entry in $parentByPid.GetEnumerator()) {
+            if ($sampleTree.ContainsKey([int]$entry.Value) -and -not $sampleTree.ContainsKey([int]$entry.Key)) {
+                $sampleTree[[int]$entry.Key] = $true
+                $changed = $true
+            }
+        }
+    }
+}
+$state.connections = @($state.connections | Where-Object { $sampleTree.ContainsKey([int]$_.pid) })
+$state.udp = @($state.udp | Where-Object { $sampleTree.ContainsKey([int]$_.pid) })
+
 $state.finished = $true
 Save-State | Out-Null
 Start-Sleep -Seconds 2
