@@ -21,7 +21,7 @@ S4. Unit tests per group, including a benign counterpart and a process outside t
 
 - T1 rules and unit tests. S1-S3. Done.
 - T2 live guest verification. S4. Done with the MSHTA limitation above.
-- T3 docs, version, release. S1-S4. Pending.
+- T3 docs, version, release. S1-S4. Done.
 - T4 name the guest Defender state in the caveats. S3. Done.
 
 ## Log
@@ -31,3 +31,5 @@ L1. User asked for the command-line layer after the mass-file behavior: LOLBins,
 L2. Rules implemented in `behavior.rs` and scoped through the existing sample-tree set. Live verification: a Sandboxie run with a hidden PowerShell cradle produced `T1105 Ingress tool transfer` with the real command and PID. MSHTA was blocked before it could be sampled: Defender reported `Trojan:Win32/MshtaLolBin.B` on the host, and the Windows Sandbox guest kept real-time protection enabled (`defender_disabled=false`), so the guest also blocked it. Proxy-execution rules remain unit-tested only; the environment's protection is not weakened for a test. 183 tests (181 + 2 ignored), fmt, clippy.
 
 L3. The guest Defender state exposed a missing caveat. When `defender_disabled` is false, the report now states that real-time protection could not be disabled and that the guest's Defender can block or remove the sample before it acts; when true, the existing caveat remains. A unit test pins both strings. README corrected: the guest attempts the change, and the report says whether it succeeded.
+
+L4. Ransomware and mass changes are evaluated before drops and command lines, and a test proves 60 dropped executables plus 30 deletions still leave `T1486` and `T1485` in the capped list. The Defender caveat was verified live with a trivial Windows Sandbox run: `real-time protection inside the sandbox could not be disabled, so the guest's Defender can block or remove the sample before it acts`. Released as v0.4.0 (commit e84f5a0); assets `vcd 0.4.0` SHA-256 `20fff78c771c1a3786f06040992c33f957520ab749d99e63ad10016f97887646` and GUI `0b8cf3aefde7ba95acfa1a1f1a7a8e3ce7a3897061ce3aab0d72ff8835232457`. 184 core tests (182 + 2 ignored), fmt, clippy.
