@@ -335,17 +335,21 @@ mod tests {
         let start = WATCH_SCRIPT
             .find("$etwActive = Start-EtwTrace")
             .expect("the watcher starts the ETW session");
+        let sample = WATCH_SCRIPT
+            .find("$sampleStarted = Get-Date")
+            .expect("the sample window");
         let launch = WATCH_SCRIPT
             .find("$launcherProcess = Start-Process")
             .expect("the sample launch");
         let terminate = WATCH_SCRIPT
             .find("\"/box:$Box\" /terminate")
             .expect("box teardown");
+        // The function definition comes first; the call is the last occurrence.
         let stop = WATCH_SCRIPT
-            .find("\nStop-EtwTrace\n")
+            .rfind("Stop-EtwTrace")
             .expect("the watcher stops the session");
         assert!(
-            start < launch,
+            start < sample && sample < launch,
             "the session must exist before the sample runs"
         );
         assert!(terminate < stop, "the box is closed before the conversion");
@@ -357,8 +361,9 @@ mod tests {
         assert!(WATCH_SCRIPT.contains("-EncodedCommand"));
         // The elevated helper writes only under an admin-only folder.
         assert!(WATCH_SCRIPT.contains(r"System32\LogFiles"));
-        // ETW is optional: the sample starts whether or not the session came up.
-        assert!(WATCH_SCRIPT.contains("$etwActive = Start-EtwTrace\n\n$sampleStarted = Get-Date"));
+        // ETW is optional: the sample launch is not guarded by it.
+        assert!(WATCH_SCRIPT.contains("$etwActive = Start-EtwTrace"));
+        assert!(!WATCH_SCRIPT.contains("if ($etwActive)"));
         assert!(WATCH_SCRIPT.contains("this run used polling only"));
     }
 
