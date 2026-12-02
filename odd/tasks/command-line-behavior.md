@@ -23,6 +23,7 @@ S4. Unit tests per group, including a benign counterpart and a process outside t
 - T2 live guest verification. S4. Done with the MSHTA limitation above.
 - T3 docs, version, release. S1-S4. Done.
 - T4 name the guest Defender state in the caveats. S3. Done.
+- T5 quoted `regsvr32 /i:"http://..."` matcher and test: pending, to ship with the next patch.
 
 ## Log
 
