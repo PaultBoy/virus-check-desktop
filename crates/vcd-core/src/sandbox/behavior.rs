@@ -200,7 +200,7 @@ fn dropped_executables(
         if event.kind != "file-create" || !has_executable_extension(&event.detail) {
             continue;
         }
-        if is_powershell_policy_test(&event.detail) {
+        if is_powershell_policy_test(&event.detail) || is_cache_path(&event.detail) {
             continue;
         }
         let pid = event
@@ -215,6 +215,20 @@ fn dropped_executables(
             format!("{}{pid}", event.detail),
         );
     }
+}
+
+/// Paths under the known guest caches, which the report already marks as cache,
+/// are not attributed as dropped files or data destruction.
+fn is_cache_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    [
+        r"\appdata\local\packages\",
+        r"\appdata\local\microsoft\windows\",
+        r"\appdata\local\microsoft\edge\",
+        r"\windows\system32\catroot2\",
+    ]
+    .iter()
+    .any(|fragment| lower.contains(fragment))
 }
 
 /// PowerShell writes a temporary script to check the execution policy before it
@@ -369,7 +383,10 @@ fn mass_file_changes(
     let mut deletions = 0usize;
     let mut example: Option<String> = None;
     for event in etw_events {
-        if event.kind != "file-delete" || is_powershell_policy_test(&event.detail) {
+        if event.kind != "file-delete"
+            || is_powershell_policy_test(&event.detail)
+            || is_cache_path(&event.detail)
+        {
             continue;
         }
         deletions += 1;
@@ -730,6 +747,27 @@ mod tests {
         assert_eq!(techniques(&findings), vec!["T1485"]);
         assert!(findings[0].detail.contains("30 file deletion(s)"));
         assert!(!findings[0].detail.contains("PSScriptPolicyTest"));
+    }
+
+    #[test]
+    fn cached_creations_and_deletions_are_not_behavior() {
+        let creates = vec![etw(
+            "file-create",
+            5,
+            "C:\\Users\\a\\AppData\\Local\\Packages\\X\\evil.dll",
+        )];
+        assert!(analyze(&[], None, &creates, &[], &[], &[]).is_empty());
+
+        let deletes: Vec<SandboxEtwEvent> = (0..30)
+            .map(|index| {
+                etw(
+                    "file-delete",
+                    5,
+                    &format!("C:\\Users\\a\\AppData\\Local\\Microsoft\\Edge\\Cache\\f{index}.dat"),
+                )
+            })
+            .collect();
+        assert!(analyze(&[], None, &deletes, &[], &[], &[]).is_empty());
     }
 
     #[test]

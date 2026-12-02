@@ -860,7 +860,7 @@ foreach ($process in $state.processes) {
 }
 if ($inScope.Count -eq 0) {
     foreach ($process in $state.processes) {
-        if ($process.pid -ne $launcherPid -and -not ($process.path -eq $StartExe -or ([string]::IsNullOrEmpty($process.path) -and $process.name -eq 'Start.exe')) -and $process.command -and $process.command.Contains($Sample)) {
+        if ($process.pid -ne $launcherPid -and -not $harnessPids.ContainsKey([int]$process.pid) -and -not ($process.path -eq $StartExe -or ([string]::IsNullOrEmpty($process.path) -and $process.name -eq 'Start.exe')) -and $process.command -and $process.command.Contains($Sample)) {
             $inScope[[int]$process.pid] = $true
             break
         }
@@ -880,7 +880,7 @@ while ($changed) {
     }
 }
 
-$state.processes = @($state.processes | Where-Object { $inScope.ContainsKey([int]$_.pid) -and $_.pid -ne $launcherPid -and $_.path -ne $StartExe -and -not ([string]::IsNullOrEmpty($_.path) -and $_.name -eq 'Start.exe') })
+$state.processes = @($state.processes | Where-Object { $inScope.ContainsKey([int]$_.pid) -and $_.pid -ne $launcherPid -and -not $harnessPids.ContainsKey([int]$_.pid) -and $_.path -ne $StartExe -and -not ([string]::IsNullOrEmpty($_.path) -and $_.name -eq 'Start.exe') })
 $state.connections = @($state.connections | Where-Object { $inScope.ContainsKey([int]$_.pid) })
 $state.udp = @($state.udp | Where-Object { $inScope.ContainsKey([int]$_.pid) })
 

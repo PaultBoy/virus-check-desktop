@@ -307,6 +307,13 @@ mod tests {
     }
 
     #[test]
+    fn the_sample_scope_excludes_the_harness() {
+        assert!(WATCH_SCRIPT.contains("$harnessPids.ContainsKey([int]$process.ProcessId)"));
+        assert!(WATCH_SCRIPT.contains("$harnessPids.ContainsKey([int]$process.pid)"));
+        assert!(WATCH_SCRIPT.contains("$harnessPids.ContainsKey([int]$_.pid)"));
+    }
+
+    #[test]
     fn the_watch_script_reads_the_sample_exit_code() {
         assert!(WATCH_SCRIPT.contains("GetExitCodeProcess"));
         assert!(WATCH_SCRIPT.contains("sample_exit_code"));
