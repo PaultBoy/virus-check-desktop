@@ -266,9 +266,8 @@ function Parse-EtwTrace([string]$xmlPath) {
                     $path = [string]$data.RelativeName
                     if (-not [string]::IsNullOrEmpty($data.BaseName)) {
                         $path = [string]$data.BaseName
-                    } elseif ($data.BaseObject -and $keyPaths.ContainsKey([string]$data.BaseObject)) {
-                        $path = $keyPaths[[string]$data.BaseObject]
-                        if (-not [string]::IsNullOrEmpty($data.RelativeName)) { $path = "$path\$($data.RelativeName)" }
+                    } elseif (-not ([string]$path).Contains('\') -and $data.BaseObject -and $keyPaths.ContainsKey([string]$data.BaseObject)) {
+                        $path = "$($keyPaths[[string]$data.BaseObject])\$($data.RelativeName)"
                     }
                     $keyPaths[[string]$data.KeyObject] = $path
                     $kind = 'registry-create'

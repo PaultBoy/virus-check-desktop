@@ -25,10 +25,12 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::report::DirectoryReport;
 
+mod behavior;
 mod capabilities;
 mod sandboxie;
 mod sandboxie_install;
 
+pub use behavior::BehaviorFinding;
 pub use capabilities::{Backend, Edition, SandboxSupport, detect_support, enable_windows_sandbox};
 pub use sandboxie_install::install as install_sandboxie;
 
@@ -55,6 +57,7 @@ pub(crate) const FILE_SNAPSHOT_CAVEAT: &str =
     "files are found by a snapshot and are not attributed to a process";
 pub(crate) const DNS_CAVEAT: &str = "the DNS cache list is the system cache at the end of the run; dns-query ETW events, when present, are per process";
 pub(crate) const UDP_CAVEAT: &str = "UDP endpoints are bound sockets: a bound socket is not proof of traffic, and UDP has no remote peer here";
+pub(crate) const BEHAVIOR_CAVEAT: &str = "observed behavior maps evidence to ATT&CK techniques for orientation, not a malware verdict; benign software can do the same";
 pub(crate) const CACHE_EXCLUSION_CAVEAT: &str = "files under known guest caches (AppData\\Local\\Packages, AppData\\Local\\Microsoft\\Windows, AppData\\Local\\Microsoft\\Edge, CatRoot2) are recorded in the file inventory but are not copied out or scanned automatically";
 pub(crate) const POLLING_CAVEAT: &str =
     "processes and connections are sampled every 250 ms; very short-lived ones can be missed";
@@ -349,6 +352,9 @@ pub struct Detonation {
     /// guest. Sandboxie does not attribute host-level persistence.
     #[serde(default)]
     pub persistence: Vec<String>,
+    /// Observed behavior mapped to ATT&CK; an observation list, not a verdict.
+    #[serde(default)]
+    pub behaviors: Vec<BehaviorFinding>,
     /// Events captured by the guest's ETW session, filtered to the sample tree.
     #[serde(default)]
     pub etw_events: Vec<SandboxEtwEvent>,
@@ -664,6 +670,16 @@ pub fn detonate_with(
     };
 
     scan_dropped(&mut detonation);
+    detonation.behaviors = behavior::analyze(
+        &detonation.processes,
+        &detonation.etw_events,
+        &detonation.registry_changed,
+        &detonation.persistence,
+        &detonation.file_events,
+    );
+    if !detonation.behaviors.is_empty() {
+        detonation.caveats.push(BEHAVIOR_CAVEAT.to_string());
+    }
     detonation.caveats.push(FILE_SNAPSHOT_CAVEAT.to_string());
     detonation.caveats.push(DNS_CAVEAT.to_string());
     if !detonation.udp.is_empty() {
@@ -965,6 +981,7 @@ fn detonate_windows(sample: &Path, options: &DetonateOptions) -> Result<Detonati
         malformed_list_entries,
         registry_changed: report.registry_changed.items,
         persistence: report.persistence.items,
+        behaviors: Vec::new(),
         etw_events: report.etw_events.items,
         etw_error: report.etw_error,
         etw_truncated: report.etw_truncated,
@@ -1640,6 +1657,7 @@ mod tests {
             hash_skipped: 0,
             registry_changed: Vec::new(),
             persistence: Vec::new(),
+            behaviors: Vec::new(),
             etw_events: Vec::new(),
             etw_error: None,
             etw_truncated: false,
@@ -2024,6 +2042,7 @@ mod tests {
         assert!(RUN_SCRIPT.contains("dns-query"));
         assert!(RUN_SCRIPT.contains("QueryName"));
         assert!(RUN_SCRIPT.contains("Get-NetUDPEndpoint"));
+        assert!(RUN_SCRIPT.contains(r"-not ([string]$path).Contains('\')"));
         assert!(RUN_SCRIPT.contains("Get-ScheduledTask"));
         assert!(RUN_SCRIPT.contains("root\\subscription"));
         assert!(RUN_SCRIPT.contains("persistence"));

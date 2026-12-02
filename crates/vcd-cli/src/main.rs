@@ -362,6 +362,18 @@ fn print_detonation(report: &Detonation) {
         }
     }
 
+    if !report.behaviors.is_empty() {
+        println!();
+        println!("Behavior   {} observation(s)", report.behaviors.len());
+        for finding in report.behaviors.iter().take(40) {
+            println!(
+                "  {}  {}: {}",
+                finding.technique, finding.title, finding.detail
+            );
+        }
+        println!("  (observations, not a verdict; benign software can do the same)");
+    }
+
     if report.connections.is_empty() {
         println!("Network    no connections observed");
     } else {

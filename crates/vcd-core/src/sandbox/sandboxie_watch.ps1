@@ -445,10 +445,10 @@ function Parse-EtwTrace([string]$xmlPath) {
                     $path = [string]$data.RelativeName
                     if (-not [string]::IsNullOrEmpty($data.BaseName)) {
                         $path = [string]$data.BaseName
-                        if (-not [string]::IsNullOrEmpty($data.RelativeName) -and -not ([string]$data.RelativeName).StartsWith('\')) {
+                        if (-not [string]::IsNullOrEmpty($data.RelativeName) -and -not ([string]$data.RelativeName).StartsWith('\') -and -not ([string]$data.RelativeName).Contains('\')) {
                             $path = "$path\$($data.RelativeName)"
                         }
-                    } elseif (-not ([string]$path).StartsWith('\') -and $data.BaseObject -and $keyPaths.ContainsKey([string]$data.BaseObject)) {
+                    } elseif (-not ([string]$path).Contains('\') -and $data.BaseObject -and $keyPaths.ContainsKey([string]$data.BaseObject)) {
                         $path = "$($keyPaths[[string]$data.BaseObject])\$($data.RelativeName)"
                     }
                     $path = Convert-RegistryPath $path

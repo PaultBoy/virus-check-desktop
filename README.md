@@ -157,6 +157,13 @@ system cache at the end of the run, while ETW `dns-query` events are per
 process; the 250 ms sampling can miss events that live less than that; and a
 bound UDP socket is not proof of traffic.
 
+Observed behavior maps the direct evidence (Run keys, services, scheduled tasks,
+WMI subscriptions, an Office application spawning a shell, encoded PowerShell,
+dropped executables or scripts) to ATT&CK techniques. It is an observation list
+with a technique for orientation, not a verdict and not a score: benign software
+can trigger the same rules, and a generic connection or DNS lookup is left as
+evidence instead of being dressed as a technique.
+
 Caveats the report states for itself: Sandboxie shares the kernel, its process
 list is polling-based so very short-lived processes can be missed, and no
 observed behaviour is not proof of benign behaviour. The Sandboxie ETW session

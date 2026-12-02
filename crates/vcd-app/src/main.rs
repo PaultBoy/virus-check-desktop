@@ -1128,6 +1128,22 @@ fn render_detonation(
         }
     }
 
+    if !detonation.behaviors.is_empty() {
+        ui.label(strings.behavior(detonation.behaviors.len()));
+        for finding in detonation.behaviors.iter().take(10) {
+            ui.label(
+                RichText::new(format!(
+                    "  {}  {}: {}",
+                    finding.technique,
+                    finding.title,
+                    shorten(&finding.detail, 90)
+                ))
+                .weak(),
+            );
+        }
+        ui.label(RichText::new(strings.behavior_note()).weak());
+    }
+
     if !detonation.dns.is_empty() {
         ui.label(format!("dns: {}", detonation.dns.join(", ")));
     }

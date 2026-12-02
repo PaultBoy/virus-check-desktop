@@ -219,6 +219,7 @@ pub(crate) fn detonate(
         malformed_list_entries,
         registry_changed: report.registry_changed.items,
         persistence: report.persistence.items,
+        behaviors: Vec::new(),
         etw_events: report.etw_events.items,
         etw_error: report.etw_error,
         etw_truncated: report.etw_truncated,
@@ -401,6 +402,7 @@ mod tests {
         assert!(WATCH_SCRIPT.contains("dns-query"));
         assert!(WATCH_SCRIPT.contains("QueryName"));
         assert!(WATCH_SCRIPT.contains("Get-NetUDPEndpoint"));
+        assert!(WATCH_SCRIPT.contains(r"-not ([string]$path).Contains('\')"));
         assert!(WATCH_SCRIPT.contains("if ($null -ne $info -and $info.Length -le 5MB)"));
         assert!(
             !WATCH_SCRIPT

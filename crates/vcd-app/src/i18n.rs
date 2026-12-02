@@ -247,6 +247,20 @@ impl Strings {
         }
     }
 
+    pub fn behavior(&self, count: usize) -> String {
+        match self.lang {
+            Lang::En => format!("observed behavior ({count})"),
+            Lang::Es => format!("comportamiento observado ({count})"),
+        }
+    }
+
+    pub fn behavior_note(&self) -> &'static str {
+        self.pick(
+            "observations, not a verdict; benign software can do the same",
+            "observaciones, no un veredicto; software legítimo puede hacer lo mismo",
+        )
+    }
+
     pub fn timeline_kind(&self, kind: TimelineKind) -> &'static str {
         match (self.lang, kind) {
             (Lang::En, TimelineKind::Process) => "process",
@@ -481,6 +495,16 @@ mod tests {
         assert_ne!(en.installing_sandboxie(), es.installing_sandboxie());
         assert!(en.sandboxie_install_hint().contains("administrator"));
         assert!(es.sandboxie_install_hint().contains("administrador"));
+    }
+
+    #[test]
+    fn the_behavior_labels_are_translated() {
+        let en = Strings { lang: Lang::En };
+        let es = Strings { lang: Lang::Es };
+
+        assert!(en.behavior(3).contains("observed behavior"));
+        assert!(es.behavior(3).contains("comportamiento observado"));
+        assert_ne!(en.behavior_note(), es.behavior_note());
     }
 
     #[test]

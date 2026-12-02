@@ -1,0 +1,47 @@
+# Behavior rules: level 2
+
+Turn the captured evidence into observed behavior mapped to ATT&CK techniques, labeled as observations. No opaque score, no automatic malware verdict, no technique invented from a weak signal: if a signal is only context (a TCP connection, a DNS lookup), it stays evidence and is not dressed as a technique.
+
+Branch: `main`. Delivery: work-unit commits on main, tag release. Runner: `cargo test --workspace`.
+
+## Specs
+
+S1. Additive model: `BehaviorFinding { technique, title, detail }` and `Detonation.behaviors` with a serde default, so old reports parse as an empty list and the JSON keeps its existing shapes.
+
+S2. High-confidence rules, computed from the report after the dropped scan:
+   - `T1547.001` Run/RunOnce registry key: `registry-set`/`registry-create` ETW events and `registry_changed` entries whose path contains `\CurrentVersion\Run`.
+   - `T1543.003` Windows service: a `service:` persistence entry.
+   - `T1053.005` Scheduled task: a `task:` persistence entry.
+   - `T1546.003` WMI event subscription: a `wmi:` persistence entry.
+   - `T1204.002` Office application spawned a shell: a process whose parent is an Office image and whose image is a shell/script host.
+   - `T1059.001` PowerShell with an encoded command: a `powershell.exe`/`pwsh.exe` process whose command line contains `-enc` or `-encodedcommand`.
+   - `T1105` Dropped executable or script: a created file event whose extension is executable or script.
+   A generic TCP connection or DNS query is not a technique by itself; those stay in their evidence sections.
+
+S3. Deterministic order, deduplication by technique + detail, and a 50-finding cap. Every rule reads only data the report already carries; no new system call and no new privilege.
+
+S4. Honesty: the report states that these are observations for orientation, that benign software can trigger them, and that they are not a verdict. No numeric score.
+
+S5. CLI and GUI show an "observed behavior" section with technique, title and detail, in Spain Spanish for the UI labels. JSON exposes the same list.
+
+S6. Verified with unit tests over synthetic evidence and a real guest sample that writes a Run key, creates a service, a task and a WMI subscription, drops an executable and starts an encoded PowerShell; fmt, clippy, docs and release.
+
+## Tasks
+
+- T1 core: `BehaviorFinding`, `analyze`, rules, dedupe, cap, tests. S1-S4.
+- T2 integration: compute after the dropped scan, central caveat, old-report parsing. S1, S4.
+- T3 CLI/GUI/i18n: section and note. S5.
+- T4 verification: synthetic tests plus the real guest sample. S6.
+- T5 docs, version, release. S1-S6.
+
+## Log
+
+L1. User asked to proceed with level 2 after level 1 was completed: behavior interpreted as ATT&CK observations, not a verdict and without an opaque score.
+
+L2. Scope decision: only rules with a direct evidence line are mapped. A generic outbound connection or a DNS lookup is not mapped to a technique by itself; the evidence sections already show them, and mapping them would overclaim. An Office-parent rule, encoded PowerShell, persistence surfaces and dropped executables are concrete observations.
+
+L3. Implemented. The core module computes seven rules from the report after the dropped scan: Run/RunOnce keys from ETW and the snapshot, service/task/WMI persistence, Office parent spawning a shell, encoded PowerShell, and created executable/script files. Findings are deduplicated by technique + detail and capped at 50; the central caveat says they are observations for orientation, not a verdict. CLI and GUI show the section in English and Spain Spanish.
+
+L4. Verified with a guest sample that set a Run key, created a service, a task, a WMI subscription, dropped cmd.exe as cd-drop.exe and started an encoded PowerShell. The report showed 10 observations: Run key (ETW and snapshot), service, task, three WMI pieces, encoded PowerShell and the dropped executable, with the caveat. The run exposed a real path bug: the registry parser joined a multi-segment RelativeName with a reused BaseObject, growing a 1,300-character path for WMI keys. The join now applies only to a single-segment name; the multi-segment name is already the path. Both scripts carry the guard and tests pin it. 171 tests (169 + 2 ignored), fmt, clippy.
+
+L5. Released as v0.3.0.
