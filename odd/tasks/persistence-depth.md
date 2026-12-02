@@ -20,10 +20,10 @@ S8. The ETW caveat names registry rules, not only file creation/deletion.
 - T1 rules and unit tests. S1-S6, S8. Done.
 - T2 extend the Windows guest registry snapshot for Winlogon, IFEO and Defender. S2, S3, S5. Done.
 - T3 live verification: Startup folder and registry changes in Windows Sandbox; ETW registry event in Sandboxie if the UAC is approved. S1-S5, S7. Done for S1, S2, S3, S5; COM blocked by Defender.
-- T4 docs, version, release. S1-S8. Pending.
+- T4 docs, version, release. S1-S8. Done.
 
 ## Log
 
 L1. User approved the next persistence gaps: Startup folder, Winlogon Userinit/Shell, IFEO, COM InprocServer32 and Defender keys.
 
-L2. Rules and snapshot implemented. A live Windows Sandbox run with a synthetic `.cmd` produced 9 observations: Startup folder (ETW + snapshot), Winlogon Userinit (ETW + snapshot), IFEO Debugger (ETW + snapshot), Defender `DisableAntiSpyware` (ETW + snapshot), plus `T1105` for the dropped startup file. Defender terminated the sample at 1.3 s after the first four actions. COM `InprocServer32` could not be written live: three attempts (literal CLSID, PowerShell path construction, environment-variable expansion) were killed at 0.9–3.1 s before the write. `T1546.015` stays unit-tested; the ETW registry path is otherwise proven by the live Winlogon/IFEO/Defender events. 188 core tests (186 + 2 ignored), fmt, clippy. Released as v0.5.0.
+L2. Rules and snapshot implemented. A live Windows Sandbox run with a synthetic `.cmd` produced 9 observations: Startup folder (ETW + snapshot), Winlogon Userinit (ETW + snapshot), IFEO Debugger (ETW + snapshot), Defender `DisableAntiSpyware` (ETW + snapshot), plus `T1105` for the dropped startup file. Defender terminated the sample at 1.3 s after the first four actions. COM `InprocServer32` could not be written live: three attempts (literal CLSID, PowerShell path construction, environment-variable expansion) were killed at 0.9–3.1 s before the write. `T1546.015` stays unit-tested; the ETW registry path is otherwise proven by the live Winlogon/IFEO/Defender events. 188 core tests (186 + 2 ignored), fmt, clippy. Released as v0.5.0 (commit 204c0c9); assets `vcd 0.5.0` SHA-256 `c7ad33076e8f8919d191f6d22c8846f3a3a22f5ad6feb5188b71dcc7186ae9a7` and GUI `2f516ff39bedc3cd47ff4b723ef6adc76ffe4b264c6795d478c4871ff77e34e6`.
