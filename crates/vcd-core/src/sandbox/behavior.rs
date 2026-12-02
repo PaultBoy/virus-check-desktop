@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::{SandboxEtwEvent, SandboxProcess};
+use super::{SandboxEtwEvent, SandboxFileEvent, SandboxProcess};
 
 /// One observed behavior. `technique` is the ATT&CK ID it maps to; `detail` is
 /// the evidence that made the rule fire.
@@ -31,6 +31,7 @@ pub(super) fn analyze(
     etw_events: &[SandboxEtwEvent],
     registry_changed: &[String],
     persistence: &[String],
+    file_events: &[SandboxFileEvent],
 ) -> Vec<BehaviorFinding> {
     let mut findings = Vec::new();
     let mut seen = HashSet::new();
@@ -41,6 +42,7 @@ pub(super) fn analyze(
     office_children(&mut findings, &mut seen, processes, &scope);
     encoded_powershell(&mut findings, &mut seen, processes, &scope);
     dropped_executables(&mut findings, &mut seen, etw_events);
+    ransomware(&mut findings, &mut seen, file_events);
 
     findings
 }
@@ -223,6 +225,102 @@ fn is_powershell_policy_test(path: &str) -> bool {
         .is_some_and(|name| name.starts_with("__PSScriptPolicyTest_") && name.ends_with(".ps1"))
 }
 
+/// Ransomware leaves encrypted files with a family extension or a ransom note
+/// in the file snapshot. Three extension hits or one note are enough to label
+/// it as an observed technique; a single `.locked` file is not.
+fn ransomware(
+    findings: &mut Vec<BehaviorFinding>,
+    seen: &mut HashSet<String>,
+    file_events: &[SandboxFileEvent],
+) {
+    const EXTENSIONS: &[&str] = &[
+        "wncry",
+        "wcry",
+        "encrypted",
+        "locked",
+        "crypt",
+        "enc",
+        "zepto",
+        "cerber",
+        "locky",
+        "vault",
+        "dharma",
+        "phobos",
+        "mallox",
+        "conti",
+        "revil",
+        "sodinokibi",
+        "hive",
+        "blackcat",
+        "royal",
+        "akira",
+        "clop",
+        "babuk",
+        "ryk",
+        "eight",
+    ];
+    const NOTES: &[&str] = &[
+        "@please_read_me@",
+        "@wanadecryptor@",
+        "how_to_decrypt",
+        "decrypt_instructions",
+        "recover_files",
+        "readme_for_decrypt",
+        "restore_files",
+        "help_decrypt",
+    ];
+
+    let mut extensions = 0usize;
+    let mut example: Option<String> = None;
+    let mut note: Option<String> = None;
+    for file in file_events {
+        if file.cache {
+            continue;
+        }
+        let path = std::path::Path::new(&file.path);
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if NOTES.iter().any(|needle| name.contains(needle)) {
+            note = Some(file.path.clone());
+            break;
+        }
+        let Some(extension) = path.extension().and_then(|extension| extension.to_str()) else {
+            continue;
+        };
+        if EXTENSIONS
+            .iter()
+            .any(|known| extension.eq_ignore_ascii_case(known))
+        {
+            extensions += 1;
+            if example.is_none() {
+                example = Some(file.path.clone());
+            }
+        }
+    }
+
+    if let Some(note) = note {
+        push(
+            findings,
+            seen,
+            "T1486",
+            "Data encrypted for impact",
+            format!("ransom note {note} (snapshot)"),
+        );
+    } else if extensions >= 3 {
+        let example = example.unwrap_or_default();
+        push(
+            findings,
+            seen,
+            "T1486",
+            "Data encrypted for impact",
+            format!("{extensions} file(s) with a ransomware extension, e.g. {example} (snapshot)"),
+        );
+    }
+}
+
 fn push(
     findings: &mut Vec<BehaviorFinding>,
     seen: &mut HashSet<String>,
@@ -357,7 +455,7 @@ mod tests {
             "not a persistence entry".to_string(),
         ];
 
-        let findings = analyze(&[], None, &[], &[], &persistence);
+        let findings = analyze(&[], None, &[], &[], &persistence, &[]);
 
         assert_eq!(
             techniques(&findings),
@@ -381,7 +479,7 @@ mod tests {
             etw("registry-set", 42, "HKCU\\Software\\VCD\\Other"),
         ];
 
-        let findings = analyze(&[], None, &events, &[], &[]);
+        let findings = analyze(&[], None, &events, &[], &[], &[]);
 
         assert_eq!(techniques(&findings), vec!["T1547.001"]);
         assert!(findings[0].detail.contains("pid 42"));
@@ -399,7 +497,7 @@ mod tests {
             ),
         ];
 
-        let findings = analyze(&processes, Some(10), &[], &[], &[]);
+        let findings = analyze(&processes, Some(10), &[], &[], &[], &[]);
 
         assert_eq!(techniques(&findings), vec!["T1204.002", "T1059.001"]);
         assert!(findings[1].detail.contains("EncodedCommand"));
@@ -414,7 +512,7 @@ mod tests {
             etw("file-create", 5, "C:\\Temp\\__PSScriptPolicyTest_abc.ps1"),
         ];
 
-        let findings = analyze(&[], None, &events, &[], &[]);
+        let findings = analyze(&[], None, &events, &[], &[], &[]);
 
         assert_eq!(techniques(&findings), vec!["T1105"]);
         assert!(findings[0].detail.contains("evil.exe"));
@@ -435,7 +533,7 @@ mod tests {
             ),
         ];
 
-        let findings = analyze(&[], None, &events, &[], &[]);
+        let findings = analyze(&[], None, &events, &[], &[], &[]);
 
         assert!(
             findings.is_empty(),
@@ -451,7 +549,7 @@ mod tests {
             "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce\\VCD",
         )];
 
-        let findings = analyze(&[], None, &events, &[], &[]);
+        let findings = analyze(&[], None, &events, &[], &[], &[]);
 
         assert_eq!(techniques(&findings), vec!["T1547.001"]);
     }
@@ -468,9 +566,45 @@ mod tests {
             ),
         ];
 
-        let findings = analyze(&processes, Some(10), &[], &[], &[]);
+        let findings = analyze(&processes, Some(10), &[], &[], &[], &[]);
 
         assert!(findings.is_empty(), "only the sample tree is attributed");
+    }
+
+    fn file(path: &str) -> SandboxFileEvent {
+        SandboxFileEvent {
+            path: path.to_string(),
+            created: true,
+            ..SandboxFileEvent::default()
+        }
+    }
+
+    #[test]
+    fn ransomware_extensions_and_notes_are_observed() {
+        let files = vec![
+            file("C:\\Users\\a\\x.wncry"),
+            file("C:\\Users\\a\\y.wncry"),
+            file("C:\\Users\\a\\z.wncry"),
+        ];
+
+        let findings = analyze(&[], None, &[], &[], &[], &files);
+
+        assert_eq!(techniques(&findings), vec!["T1486"]);
+        assert!(findings[0].detail.contains("3 file"));
+
+        let note = vec![file("C:\\Users\\a\\@Please_Read_Me@.txt")];
+        let findings = analyze(&[], None, &[], &[], &[], &note);
+        assert_eq!(techniques(&findings), vec!["T1486"]);
+        assert!(findings[0].detail.contains("ransom note"));
+    }
+
+    #[test]
+    fn a_single_locked_file_is_not_enough() {
+        let files = vec![file("C:\\Users\\a\\x.locked")];
+
+        let findings = analyze(&[], None, &[], &[], &[], &files);
+
+        assert!(findings.is_empty());
     }
 
     #[test]
@@ -479,7 +613,7 @@ mod tests {
             .map(|index| etw("file-create", 5, &format!("C:\\Sandbox\\drop{index}.exe")))
             .collect();
 
-        let findings = analyze(&[], None, &events, &[], &[]);
+        let findings = analyze(&[], None, &events, &[], &[], &[]);
 
         assert_eq!(findings.len(), MAX_FINDINGS);
     }

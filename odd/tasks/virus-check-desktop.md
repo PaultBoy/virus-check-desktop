@@ -264,3 +264,4 @@ Surfaced UDP/persistence collection errors and the behavior ETW-attribution cave
 ETW per-type caps: DNS 1,000 and process/file/registry 2,000, so a DNS flood cannot hide the main evidence; v0.3.3. See odd/tasks/etw-events.md L11.
 Reviewed the collection and ETW-cap patches: bounded collection while appending, TCP failures surfaced and duplicate warnings removed; v0.3.4. See etw-events.md L12 and telemetry-depth.md L6.
 Sandboxie program window hidden with /hide_window; fixed the harness/process identity that could leave a detonation empty; v0.3.5. See telemetry-depth.md L7.
+Sandboxie /hide_window rejected (SBIE2205) and removed; detonation adds the T1486 ransomware observation; v0.3.6. See behavior-rules.md L10 and telemetry-depth.md L7.

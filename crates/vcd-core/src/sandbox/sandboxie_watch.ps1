@@ -665,7 +665,7 @@ $seen = @{}
 $launcherPid = $null
 if ($null -ne $launcher) {
     try {
-        $startArgs = @("/box:$Box", '/silent', '/hide_window', $launcher) + $launcherArgs
+        $startArgs = @("/box:$Box", '/silent', $launcher) + $launcherArgs
         $launcherProcess = Start-Process -FilePath $StartExe -ArgumentList $startArgs -PassThru
         if ($null -ne $launcherProcess) { $launcherPid = [int]$launcherProcess.Id }
     } catch {

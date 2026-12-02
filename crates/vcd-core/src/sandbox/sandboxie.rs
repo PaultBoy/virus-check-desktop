@@ -307,15 +307,6 @@ mod tests {
     }
 
     #[test]
-    fn the_sandboxie_launch_hides_the_program_window() {
-        assert!(WATCH_SCRIPT.contains("/hide_window"));
-        assert!(
-            !WATCH_SCRIPT.contains("/nosbiectrl"),
-            "/nosbiectrl makes Start.exe 5.74.1 fail the launch"
-        );
-    }
-
-    #[test]
     fn the_watch_script_reads_the_sample_exit_code() {
         assert!(WATCH_SCRIPT.contains("GetExitCodeProcess"));
         assert!(WATCH_SCRIPT.contains("sample_exit_code"));

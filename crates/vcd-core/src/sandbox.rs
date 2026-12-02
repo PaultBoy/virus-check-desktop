@@ -684,6 +684,7 @@ pub fn detonate_with(
         &detonation.etw_events,
         &detonation.registry_changed,
         &detonation.persistence,
+        &detonation.file_events,
     );
     add_behavior_caveats(&mut detonation);
     add_collection_caveats(&mut detonation);
