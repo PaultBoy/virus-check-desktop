@@ -58,7 +58,7 @@ pub(crate) const FILE_SNAPSHOT_CAVEAT: &str =
 pub(crate) const DNS_CAVEAT: &str = "the DNS cache list is the system cache at the end of the run; dns-query ETW events, when present, are per process";
 pub(crate) const UDP_CAVEAT: &str = "UDP endpoints are bound sockets: a bound socket is not proof of traffic, and UDP has no remote peer here";
 pub(crate) const BEHAVIOR_CAVEAT: &str = "observed behavior maps evidence to ATT&CK techniques for orientation, not a malware verdict; benign software can do the same";
-pub(crate) const BEHAVIOR_ETW_CAVEAT: &str = "behavior rules that need ETW attribution (file creation and deletion) were not evaluated; the ETW failure is reported separately";
+pub(crate) const BEHAVIOR_ETW_CAVEAT: &str = "behavior rules that need ETW attribution (file creation/deletion and some registry keys) were not evaluated; the ETW failure is reported separately";
 pub(crate) const CACHE_EXCLUSION_CAVEAT: &str = "files under known guest caches (AppData\\Local\\Packages, AppData\\Local\\Microsoft\\Windows, AppData\\Local\\Microsoft\\Edge, CatRoot2) are recorded in the file inventory but are not copied out or scanned automatically";
 pub(crate) const POLLING_CAVEAT: &str =
     "processes and connections are sampled every 250 ms; very short-lived ones can be missed";
@@ -2123,6 +2123,16 @@ mod tests {
         assert!(RUN_SCRIPT.contains("tracerpt"));
         assert!(RUN_SCRIPT.contains("etw_events"));
         assert!(RUN_SCRIPT.contains("22FB2CD6"));
+    }
+
+    #[test]
+    fn the_guest_registry_snapshot_covers_persistence_keys() {
+        assert!(RUN_SCRIPT.contains("Winlogon"));
+        assert!(RUN_SCRIPT.contains("Userinit"));
+        assert!(RUN_SCRIPT.contains("Image File Execution Options"));
+        assert!(RUN_SCRIPT.contains("Debugger"));
+        assert!(RUN_SCRIPT.contains("Windows Defender"));
+        assert!(RUN_SCRIPT.contains("Disable*"));
     }
 
     #[test]

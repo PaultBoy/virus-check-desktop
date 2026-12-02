@@ -89,13 +89,31 @@ function Snapshot-Files {
 
 function Snapshot-Registry {
     $map = @{}
-    foreach ($key in @(
-            'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run',
-            'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run',
-            'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce')) {
+    $keys = @(
+        'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run',
+        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run',
+        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce',
+        'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon',
+        'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender',
+        'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection',
+        'HKLM:\SOFTWARE\Microsoft\Windows Defender',
+        'HKLM:\SOFTWARE\Microsoft\Windows Defender\Real-Time Protection')
+    foreach ($key in $keys) {
         $item = Get-Item -LiteralPath $key -ErrorAction SilentlyContinue
         if ($null -eq $item) { continue }
-        foreach ($name in $item.GetValueNames()) { $map["$key\$name"] = "$($item.GetValue($name))" }
+        if ($key -like '*Winlogon') {
+            $names = @('Userinit', 'Shell', 'Taskman')
+        } elseif ($key -like '*Windows Defender*') {
+            $names = @($item.GetValueNames() | Where-Object { $_ -like 'Disable*' })
+        } else {
+            $names = @($item.GetValueNames())
+        }
+        foreach ($name in $names) { $map["$key\$name"] = "$($item.GetValue($name))" }
+    }
+    $ifeo = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options'
+    foreach ($child in Get-ChildItem -LiteralPath $ifeo -ErrorAction SilentlyContinue) {
+        $debugger = (Get-ItemProperty -LiteralPath $child.PSPath -Name Debugger -ErrorAction SilentlyContinue).Debugger
+        if ($null -ne $debugger) { $map["$ifeo\$($child.PSChildName)\Debugger"] = "$debugger" }
     }
     return $map
 }

@@ -41,6 +41,8 @@ pub(super) fn analyze(
     mass_file_changes(&mut findings, &mut seen, etw_events, file_events);
     run_keys(&mut findings, &mut seen, etw_events, registry_changed);
     persistence_entries(&mut findings, &mut seen, persistence);
+    persistence_keys(&mut findings, &mut seen, etw_events, registry_changed);
+    startup_folder(&mut findings, &mut seen, etw_events, file_events);
     office_children(&mut findings, &mut seen, processes, &scope);
     encoded_powershell(&mut findings, &mut seen, processes, &scope);
     command_lines(&mut findings, &mut seen, processes, &scope);
@@ -127,6 +129,145 @@ fn persistence_entries(
             push(findings, seen, technique, title, entry.clone());
         }
     }
+}
+
+fn persistence_keys(
+    findings: &mut Vec<BehaviorFinding>,
+    seen: &mut HashSet<String>,
+    etw_events: &[SandboxEtwEvent],
+    registry_changed: &[String],
+) {
+    for event in etw_events {
+        if !matches!(event.kind.as_str(), "registry-set" | "registry-create") {
+            continue;
+        }
+        let Some((technique, title)) = classify_persistence_key(&event.detail) else {
+            continue;
+        };
+        let pid = event
+            .pid
+            .map(|pid| format!(" (pid {pid})"))
+            .unwrap_or_default();
+        push(
+            findings,
+            seen,
+            technique,
+            title,
+            format!("{}{pid}", event.detail),
+        );
+    }
+    for change in registry_changed {
+        if let Some((technique, title)) = classify_persistence_key(change) {
+            push(
+                findings,
+                seen,
+                technique,
+                title,
+                format!("{change} (snapshot)"),
+            );
+        }
+    }
+}
+
+fn classify_persistence_key(detail: &str) -> Option<(&'static str, &'static str)> {
+    let lower = detail.to_ascii_lowercase();
+    let winlogon = [
+        "\\winlogon\\userinit",
+        "\\winlogon\\shell",
+        "\\winlogon\\taskman",
+    ]
+    .iter()
+    .any(|key| has_key_path(&lower, key));
+    if winlogon {
+        return Some(("T1547.004", "Winlogon Userinit/Shell"));
+    }
+    if lower.contains("\\image file execution options\\") && has_key_path(&lower, "\\debugger") {
+        return Some(("T1546.012", "Image File Execution Options debugger"));
+    }
+    if lower.contains("\\clsid\\") && has_key_path(&lower, "\\inprocserver32") {
+        return Some(("T1546.015", "COM InprocServer32 hijack"));
+    }
+    let defender = lower.contains("\\windows defender")
+        && [
+            "disableantispyware",
+            "disablerealtimemonitoring",
+            "disablebehaviormonitoring",
+            "disableioavprotection",
+            "disablescriptscanning",
+        ]
+        .iter()
+        .any(|value| lower.contains(value));
+    if defender {
+        return Some(("T1562.001", "Defender disable key"));
+    }
+    None
+}
+
+fn startup_folder(
+    findings: &mut Vec<BehaviorFinding>,
+    seen: &mut HashSet<String>,
+    etw_events: &[SandboxEtwEvent],
+    file_events: &[SandboxFileEvent],
+) {
+    for event in etw_events {
+        if event.kind != "file-create"
+            || !is_startup_path(&event.detail)
+            || !has_startup_extension(&event.detail)
+        {
+            continue;
+        }
+        let pid = event
+            .pid
+            .map(|pid| format!(" (pid {pid})"))
+            .unwrap_or_default();
+        push(
+            findings,
+            seen,
+            "T1547.001",
+            "Startup folder persistence",
+            format!("{}{pid}", event.detail),
+        );
+    }
+    for file in file_events {
+        if !file.created
+            || file.cache
+            || !is_startup_path(&file.path)
+            || !has_startup_extension(&file.path)
+        {
+            continue;
+        }
+        push(
+            findings,
+            seen,
+            "T1547.001",
+            "Startup folder persistence",
+            format!("{} (snapshot)", file.path),
+        );
+    }
+}
+
+fn is_startup_path(path: &str) -> bool {
+    path.to_ascii_lowercase()
+        .contains("\\start menu\\programs\\startup\\")
+}
+
+fn has_startup_extension(path: &str) -> bool {
+    if has_executable_extension(path) {
+        return true;
+    }
+    std::path::Path::new(path)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("url"))
+}
+
+/// A registry key path matches only at a path boundary, so `Winlogon\Shell`
+/// does not match `Winlogon\ShellExtension`.
+fn has_key_path(detail: &str, key: &str) -> bool {
+    detail.match_indices(key).any(|(index, _)| {
+        let rest = &detail[index + key.len()..];
+        rest.is_empty() || rest.starts_with('\\') || rest.starts_with(' ') || rest.starts_with('=')
+    })
 }
 
 fn office_children(
@@ -801,6 +942,114 @@ mod tests {
             techniques(&findings),
             vec!["T1543.003", "T1053.005", "T1546.003"]
         );
+    }
+
+    #[test]
+    fn startup_folder_files_are_observed_from_both_sources() {
+        let events = vec![etw(
+            "file-create",
+            7,
+            "C:\\Users\\a\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\evil.exe",
+        )];
+        let files = vec![
+            file("C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\evil.lnk"),
+            file("C:\\Users\\a\\Desktop\\evil.exe"),
+            file(
+                "C:\\Users\\a\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\notes.txt",
+            ),
+        ];
+
+        let findings = analyze(&[], None, &events, &[], &[], &files);
+
+        assert_eq!(
+            techniques(&findings),
+            vec!["T1547.001", "T1547.001", "T1105"]
+        );
+        assert!(findings[0].detail.contains("pid 7"));
+        assert!(findings[1].detail.contains("(snapshot)"));
+    }
+
+    #[test]
+    fn winlogon_ifeo_com_and_defender_keys_are_observed() {
+        let events = vec![
+            etw(
+                "registry-set",
+                5,
+                "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\\Userinit",
+            ),
+            etw(
+                "registry-set",
+                6,
+                "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\notepad.exe\\Debugger",
+            ),
+            etw(
+                "registry-set",
+                7,
+                "HKCU\\Software\\Classes\\CLSID\\{ABC}\\InprocServer32",
+            ),
+            etw(
+                "registry-set",
+                8,
+                "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows Defender\\DisableAntiSpyware",
+            ),
+        ];
+        let changed = vec![
+            "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\\Shell = C:\\evil.exe"
+                .to_string(),
+            "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows Defender\\Real-Time Protection\\DisableRealtimeMonitoring = 1"
+                .to_string(),
+        ];
+
+        let findings = analyze(&[], None, &events, &changed, &[], &[]);
+
+        assert_eq!(
+            techniques(&findings),
+            vec![
+                "T1547.004",
+                "T1546.012",
+                "T1546.015",
+                "T1562.001",
+                "T1547.004",
+                "T1562.001"
+            ]
+        );
+        assert!(findings[0].detail.contains("pid 5"));
+        assert!(findings[4].detail.contains("(snapshot)"));
+    }
+
+    #[test]
+    fn benign_registry_values_are_not_persistence() {
+        let events = vec![
+            etw(
+                "registry-set",
+                1,
+                "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\\ShellExtension",
+            ),
+            etw(
+                "registry-set",
+                1,
+                "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\notepad.exe\\GlobalFlag",
+            ),
+            etw(
+                "registry-set",
+                1,
+                "HKCU\\Software\\Classes\\CLSID\\{ABC}\\LocalServer32",
+            ),
+            etw(
+                "registry-set",
+                1,
+                "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows Defender\\Exclusions\\Paths\\C:\\Tools",
+            ),
+            etw(
+                "registry-set",
+                1,
+                "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\\UserinitBackup",
+            ),
+        ];
+
+        let findings = analyze(&[], None, &events, &[], &[], &[]);
+
+        assert!(findings.is_empty(), "{findings:?}");
     }
 
     #[test]

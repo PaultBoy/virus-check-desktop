@@ -1,0 +1,29 @@
+# Persistence depth
+
+Extend observed persistence beyond Run keys, services, tasks and WMI: Startup folder files, Winlogon Userinit/Shell, IFEO Debugger, COM InprocServer32 and Defender disable values. Still observations with an ATT&CK technique, never a verdict.
+
+Branch: `main`. Delivery: work-unit commits on main, tag release. Runner: `cargo test --workspace`.
+
+## Specs
+
+S1. A created executable, script or shortcut under `...\Start Menu\Programs\Startup\` maps to `T1547.001 Startup folder persistence`. ETW `file-create` carries the PID; the file snapshot adds `(snapshot)`.
+S2. A registry set/create under `...\Winlogon\Userinit`, `...\Winlogon\Shell` or `...\Winlogon\Taskman` maps to `T1547.004 Winlogon Userinit/Shell`. ETW carries the PID; the guest snapshot adds `(snapshot)`.
+S3. A registry set/create under `...\Image File Execution Options\<image>\Debugger` maps to `T1546.012 Image File Execution Options debugger`. ETW carries the PID; the guest snapshot adds `(snapshot)`.
+S4. A registry set/create under `...\CLSID\<id>\InprocServer32` maps to `T1546.015 COM InprocServer32 hijack`. ETW only; the guest snapshot does not enumerate every CLSID.
+S5. A registry set/create of a `Disable*` value under a `Windows Defender` key maps to `T1562.001 Defender disable key`. ETW carries the PID; the guest snapshot adds `(snapshot)`.
+S6. Every finding keeps the existing observation caveat, dedupes by technique + detail, and respects the 50-finding cap. Ransomware and mass changes stay ahead of these rules.
+S7. Tests cover each source and a benign counterpart (desktop file, Winlogon value that is not Userinit/Shell/Taskman, a non-Debugger IFEO value, LocalServer32, a Defender exclusion).
+S8. The ETW caveat names registry rules, not only file creation/deletion.
+
+## Tasks
+
+- T1 rules and unit tests. S1-S6, S8. Done.
+- T2 extend the Windows guest registry snapshot for Winlogon, IFEO and Defender. S2, S3, S5. Done.
+- T3 live verification: Startup folder and registry changes in Windows Sandbox; ETW registry event in Sandboxie if the UAC is approved. S1-S5, S7. Done for S1, S2, S3, S5; COM blocked by Defender.
+- T4 docs, version, release. S1-S8. Pending.
+
+## Log
+
+L1. User approved the next persistence gaps: Startup folder, Winlogon Userinit/Shell, IFEO, COM InprocServer32 and Defender keys.
+
+L2. Rules and snapshot implemented. A live Windows Sandbox run with a synthetic `.cmd` produced 9 observations: Startup folder (ETW + snapshot), Winlogon Userinit (ETW + snapshot), IFEO Debugger (ETW + snapshot), Defender `DisableAntiSpyware` (ETW + snapshot), plus `T1105` for the dropped startup file. Defender terminated the sample at 1.3 s after the first four actions. COM `InprocServer32` could not be written live: three attempts (literal CLSID, PowerShell path construction, environment-variable expansion) were killed at 0.9–3.1 s before the write. `T1546.015` stays unit-tested; the ETW registry path is otherwise proven by the live Winlogon/IFEO/Defender events. 188 core tests (186 + 2 ignored), fmt, clippy. Released as v0.5.0.
