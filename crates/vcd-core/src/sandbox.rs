@@ -761,6 +761,19 @@ fn add_behavior_caveats(detonation: &mut Detonation) {
     if !detonation.behaviors.is_empty() {
         detonation.caveats.push(BEHAVIOR_CAVEAT.to_string());
     }
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for finding in &detonation.behaviors {
+        *counts.entry(finding.technique.as_str()).or_default() += 1;
+    }
+    if counts
+        .values()
+        .any(|count| *count >= behavior::MAX_PER_TECHNIQUE)
+    {
+        detonation.caveats.push(format!(
+            "a single technique reached the {}-finding cap; additional findings of that technique may be omitted",
+            behavior::MAX_PER_TECHNIQUE
+        ));
+    }
     if detonation.etw_error.is_some() {
         detonation.caveats.push(BEHAVIOR_ETW_CAVEAT.to_string());
     }
@@ -2055,6 +2068,26 @@ mod tests {
     }
 
     #[test]
+    fn a_capped_technique_is_named_in_the_caveats() {
+        let mut run = detonation(Vec::new(), Vec::new());
+        run.behaviors = (0..behavior::MAX_PER_TECHNIQUE)
+            .map(|index| BehaviorFinding {
+                technique: "T1105".to_string(),
+                title: "Ingress tool transfer".to_string(),
+                detail: format!("drop{index}.exe"),
+            })
+            .collect();
+
+        add_behavior_caveats(&mut run);
+
+        assert!(
+            run.caveats
+                .iter()
+                .any(|caveat| caveat.contains("finding cap"))
+        );
+    }
+
+    #[test]
     fn the_report_states_the_snapshot_dns_and_sampling_limits() {
         assert!(FILE_SNAPSHOT_CAVEAT.contains("not attributed"));
         assert!(DNS_CAVEAT.contains("system cache"));
@@ -2133,6 +2166,8 @@ mod tests {
         assert!(RUN_SCRIPT.contains("Debugger"));
         assert!(RUN_SCRIPT.contains("Windows Defender"));
         assert!(RUN_SCRIPT.contains("Disable*"));
+        assert!(RUN_SCRIPT.contains("ItemNotFoundException"));
+        assert!(RUN_SCRIPT.contains("persistence (registry"));
     }
 
     #[test]

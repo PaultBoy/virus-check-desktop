@@ -272,3 +272,4 @@ Manual review of the command-line span fixed the finding cap order, certutil cac
 MSHTA HTTP proxy execution verified live (T1218.005) and PowerShell iwr/irm aliases added; v0.4.2. See command-line-behavior.md L6.
 Persistence depth added: Startup folder, Winlogon, IFEO, COM InprocServer32 and Defender keys; live Windows Sandbox run produced 9 observations, COM blocked by Defender. v0.5.0. See persistence-depth.md.
 Manual review of the persistence span fixed the Defender disable-value boundary and expanded .url/registry-create coverage; v0.5.1. See persistence-depth.md L3.
+Review residuals fixed: 10-finding per-technique cap with caveat, and registry snapshot read errors reported; v0.5.2. See persistence-depth.md L4.

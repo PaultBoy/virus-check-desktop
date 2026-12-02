@@ -23,6 +23,7 @@ pub struct BehaviorFinding {
 }
 
 const MAX_FINDINGS: usize = 50;
+pub(super) const MAX_PER_TECHNIQUE: usize = 10;
 
 /// Compute the observed behavior from the report's evidence.
 pub(super) fn analyze(
@@ -816,6 +817,13 @@ fn push(
     if !seen.insert(key) {
         return;
     }
+    let technique_count = findings
+        .iter()
+        .filter(|finding| finding.technique == technique)
+        .count();
+    if technique_count >= MAX_PER_TECHNIQUE {
+        return;
+    }
     findings.push(BehaviorFinding {
         technique: technique.to_string(),
         title: title.to_string(),
@@ -1563,14 +1571,63 @@ mod tests {
     }
 
     #[test]
-    fn the_finding_list_is_capped() {
+    fn a_single_technique_is_capped() {
         let events: Vec<SandboxEtwEvent> = (0..60)
             .map(|index| etw("file-create", 5, &format!("C:\\Sandbox\\drop{index}.exe")))
             .collect();
 
         let findings = analyze(&[], None, &events, &[], &[], &[]);
 
+        assert_eq!(findings.len(), MAX_PER_TECHNIQUE);
+    }
+
+    #[test]
+    fn the_global_cap_still_applies_across_techniques() {
+        let mut events: Vec<SandboxEtwEvent> = Vec::new();
+        events.extend(
+            (0..60).map(|index| etw("file-create", 5, &format!("C:\\Sandbox\\drop{index}.exe"))),
+        );
+        events.extend((0..60).map(|index| {
+            etw(
+                "registry-set",
+                5,
+                &format!("HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\VCD{index}"),
+            )
+        }));
+        events.extend((0..60).map(|index| {
+            etw(
+                "registry-set",
+                5,
+                &format!("HKCU\\Software\\Classes\\CLSID\\{{{index}}}\\InprocServer32"),
+            )
+        }));
+        events.extend((0..60).map(|index| {
+            etw(
+                "registry-set",
+                5,
+                &format!(
+                    "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\vcd{index}.exe\\Debugger"
+                ),
+            )
+        }));
+        events.extend((0..60).map(|index| {
+            etw(
+                "registry-set",
+                5,
+                &format!(
+                    "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows Defender\\VCD{index}\\DisableAntiSpyware"
+                ),
+            )
+        }));
+
+        let findings = analyze(&[], None, &events, &[], &[], &[]);
+
         assert_eq!(findings.len(), MAX_FINDINGS);
+        let mut counts: HashMap<&str, usize> = HashMap::new();
+        for technique in techniques(&findings) {
+            *counts.entry(technique).or_default() += 1;
+        }
+        assert!(counts.values().all(|count| *count <= MAX_PER_TECHNIQUE));
     }
 
     #[test]
@@ -1592,7 +1649,7 @@ mod tests {
 
         let findings = analyze(&[], None, &events, &[], &[], &files);
 
-        assert_eq!(findings.len(), MAX_FINDINGS);
+        assert!(findings.len() <= MAX_FINDINGS);
         assert!(techniques(&findings).contains(&"T1486"));
         assert!(techniques(&findings).contains(&"T1485"));
     }
