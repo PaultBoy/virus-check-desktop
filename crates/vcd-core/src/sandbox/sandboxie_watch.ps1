@@ -162,7 +162,7 @@ $etwRunEnded = $null
 
 function Read-Text([string]$path) {
     try {
-        if (Test-Path -LiteralPath $path) { return (Get-Content -LiteralPath $path -Raw) }
+        if (Test-Path -LiteralPath $path) { return (Get-Content -LiteralPath $path -Raw -Encoding UTF8) }
     } catch { }
     return $null
 }

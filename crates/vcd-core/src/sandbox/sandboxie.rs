@@ -381,6 +381,15 @@ mod tests {
     }
 
     #[test]
+    fn a_declined_prompt_keeps_the_polling_report() {
+        // The decline message is UTF-8 from the bootstrap; ANSI decoding
+        // turned "operación" into "operaciÃ³n" in the report.
+        assert!(WATCH_SCRIPT.contains("Get-Content -LiteralPath $path -Raw -Encoding UTF8"));
+        assert!(WATCH_SCRIPT.contains("the administrator prompt was declined"));
+        assert!(WATCH_SCRIPT.contains("this run used polling only"));
+    }
+
+    #[test]
     fn an_unsupported_type_is_not_an_error() {
         assert!(WATCH_SCRIPT.contains("-not $state.unsupported"));
     }
