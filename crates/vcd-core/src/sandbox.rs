@@ -58,7 +58,8 @@ pub(crate) const FILE_SNAPSHOT_CAVEAT: &str =
 pub(crate) const DNS_CAVEAT: &str = "the DNS cache list is the system cache at the end of the run; dns-query ETW events, when present, are per process";
 pub(crate) const UDP_CAVEAT: &str = "UDP endpoints are bound sockets: a bound socket is not proof of traffic, and UDP has no remote peer here";
 pub(crate) const BEHAVIOR_CAVEAT: &str = "observed behavior maps evidence to ATT&CK techniques for orientation, not a malware verdict; benign software can do the same";
-pub(crate) const BEHAVIOR_ETW_CAVEAT: &str = "behavior rules that need ETW attribution (file creation/deletion and registry keys not covered by the snapshot) were not evaluated; the ETW failure is reported separately";
+pub(crate) const BEHAVIOR_ETW_CAVEAT: &str = "behavior rules that need ETW attribution (file creation/deletion, registry keys not covered by the snapshot and DNS queries) were not evaluated; the ETW failure is reported separately";
+pub(crate) const NETWORK_BEHAVIOR_CAVEAT: &str = "direct-IP and DGA observations use the ETW DNS answers from this run; cached lookups are not mapped to an IP and can make a resolved connection look direct";
 pub(crate) const CACHE_EXCLUSION_CAVEAT: &str = "files under known guest caches (AppData\\Local\\Packages, AppData\\Local\\Microsoft\\Windows, AppData\\Local\\Microsoft\\Edge, CatRoot2) are recorded in the file inventory but are not copied out or scanned automatically";
 pub(crate) const POLLING_CAVEAT: &str =
     "processes and connections are sampled every 250 ms; very short-lived ones can be missed";
@@ -678,13 +679,14 @@ pub fn detonate_with(
     };
 
     scan_dropped(&mut detonation);
-    detonation.behaviors = behavior::analyze(
+    detonation.behaviors = behavior::analyze_with_connections(
         &detonation.processes,
         detonation.sample_pid,
         &detonation.etw_events,
         &detonation.registry_changed,
         &detonation.persistence,
         &detonation.file_events,
+        behavior::NetworkEvidence::new(&detonation.connections, detonation.etw_error.is_none()),
     );
     add_behavior_caveats(&mut detonation);
     add_collection_caveats(&mut detonation);
@@ -773,6 +775,13 @@ fn add_behavior_caveats(detonation: &mut Detonation) {
             "a single technique reached the {}-finding cap; additional findings of that technique may be omitted",
             behavior::MAX_PER_TECHNIQUE
         ));
+    }
+    if detonation
+        .behaviors
+        .iter()
+        .any(|finding| matches!(finding.technique.as_str(), "T1071" | "T1568.002"))
+    {
+        detonation.caveats.push(NETWORK_BEHAVIOR_CAVEAT.to_string());
     }
     if detonation.etw_error.is_some() {
         detonation.caveats.push(BEHAVIOR_ETW_CAVEAT.to_string());
@@ -2084,6 +2093,24 @@ mod tests {
             run.caveats
                 .iter()
                 .any(|caveat| caveat.contains("finding cap"))
+        );
+    }
+
+    #[test]
+    fn network_findings_add_the_dns_cache_caveat() {
+        let mut run = detonation(Vec::new(), Vec::new());
+        run.behaviors = vec![BehaviorFinding {
+            technique: "T1071".to_string(),
+            title: "Direct-IP connection without observed DNS".to_string(),
+            detail: "8.8.8.8 (pid 1)".to_string(),
+        }];
+
+        add_behavior_caveats(&mut run);
+
+        assert!(
+            run.caveats
+                .iter()
+                .any(|caveat| caveat.contains("cached lookups"))
         );
     }
 

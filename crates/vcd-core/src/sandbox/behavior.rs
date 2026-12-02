@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::{SandboxEtwEvent, SandboxFileEvent, SandboxProcess};
+use super::{SandboxConnection, SandboxEtwEvent, SandboxFileEvent, SandboxProcess};
 
 /// One observed behavior. `technique` is the ATT&CK ID it maps to; `detail` is
 /// the evidence that made the rule fire.
@@ -25,7 +25,26 @@ pub struct BehaviorFinding {
 const MAX_FINDINGS: usize = 50;
 pub(super) const MAX_PER_TECHNIQUE: usize = 10;
 
-/// Compute the observed behavior from the report's evidence.
+/// Network evidence needed by the two network rules. A separate value keeps the
+/// analysis entry point within the argument limit and makes the optional DNS
+/// telemetry explicit.
+pub(super) struct NetworkEvidence<'a> {
+    connections: &'a [SandboxConnection],
+    dns_telemetry: bool,
+}
+
+impl<'a> NetworkEvidence<'a> {
+    pub(super) fn new(connections: &'a [SandboxConnection], dns_telemetry: bool) -> Self {
+        Self {
+            connections,
+            dns_telemetry,
+        }
+    }
+}
+
+/// Compute the observed behavior from the report's evidence, without network
+/// telemetry. Tests use this entry point; production calls the full one.
+#[cfg(test)]
 pub(super) fn analyze(
     processes: &[SandboxProcess],
     sample_pid: Option<u32>,
@@ -33,6 +52,28 @@ pub(super) fn analyze(
     registry_changed: &[String],
     persistence: &[String],
     file_events: &[SandboxFileEvent],
+) -> Vec<BehaviorFinding> {
+    analyze_with_connections(
+        processes,
+        sample_pid,
+        etw_events,
+        registry_changed,
+        persistence,
+        file_events,
+        NetworkEvidence::new(&[], false),
+    )
+}
+
+/// Compute the observed behavior from the report's evidence, including the
+/// network rules when DNS telemetry was active.
+pub(super) fn analyze_with_connections(
+    processes: &[SandboxProcess],
+    sample_pid: Option<u32>,
+    etw_events: &[SandboxEtwEvent],
+    registry_changed: &[String],
+    persistence: &[String],
+    file_events: &[SandboxFileEvent],
+    network: NetworkEvidence<'_>,
 ) -> Vec<BehaviorFinding> {
     let mut findings = Vec::new();
     let mut seen = HashSet::new();
@@ -47,6 +88,14 @@ pub(super) fn analyze(
     office_children(&mut findings, &mut seen, processes, &scope);
     encoded_powershell(&mut findings, &mut seen, processes, &scope);
     command_lines(&mut findings, &mut seen, processes, &scope);
+    network_behavior(
+        &mut findings,
+        &mut seen,
+        network.connections,
+        etw_events,
+        &scope,
+        network.dns_telemetry,
+    );
     dropped_executables(&mut findings, &mut seen, etw_events);
 
     findings
@@ -584,6 +633,164 @@ fn reg_save_hive(command: &str) -> bool {
     .any(|hive| command.find(hive).is_some_and(|hive| save < hive))
 }
 
+fn network_behavior(
+    findings: &mut Vec<BehaviorFinding>,
+    seen: &mut HashSet<String>,
+    connections: &[SandboxConnection],
+    etw_events: &[SandboxEtwEvent],
+    scope: &HashSet<u32>,
+    dns_telemetry: bool,
+) {
+    if !dns_telemetry {
+        return;
+    }
+    dga_queries(findings, seen, etw_events);
+    direct_ip_connections(findings, seen, connections, etw_events, scope);
+}
+
+fn dga_queries(
+    findings: &mut Vec<BehaviorFinding>,
+    seen: &mut HashSet<String>,
+    etw_events: &[SandboxEtwEvent],
+) {
+    const THRESHOLD: usize = 10;
+    const WINDOW_MS: i64 = 10_000;
+    let mut nxdomain: Vec<(i64, String)> = Vec::new();
+    for event in etw_events {
+        if event.kind != "dns-query" {
+            continue;
+        }
+        let Some((name, status)) = event.detail.rsplit_once(" (status ") else {
+            continue;
+        };
+        let status = status.trim_end_matches(')').trim();
+        if status != "9003" && status != "3" {
+            continue;
+        }
+        let name = name.trim().trim_end_matches('.').to_ascii_lowercase();
+        if name.is_empty() {
+            continue;
+        }
+        nxdomain.push((event.at_ms, name));
+    }
+    if nxdomain.len() < THRESHOLD {
+        return;
+    }
+    nxdomain.sort_by_key(|(at, _)| *at);
+    for (index, (start, _)) in nxdomain.iter().enumerate() {
+        let mut unique: HashSet<&str> = HashSet::new();
+        for (at, name) in &nxdomain[index..] {
+            if *at - *start > WINDOW_MS {
+                break;
+            }
+            unique.insert(name.as_str());
+            if unique.len() >= THRESHOLD {
+                let mut examples: Vec<&str> = unique.iter().copied().take(3).collect();
+                examples.sort_unstable();
+                push(
+                    findings,
+                    seen,
+                    "T1568.002",
+                    "DGA-like NXDOMAIN burst",
+                    format!(
+                        "{} unique NXDOMAIN name(s) within {} s, e.g. {}",
+                        unique.len(),
+                        WINDOW_MS / 1000,
+                        examples.join(", ")
+                    ),
+                );
+                return;
+            }
+        }
+    }
+}
+
+fn direct_ip_connections(
+    findings: &mut Vec<BehaviorFinding>,
+    seen: &mut HashSet<String>,
+    connections: &[SandboxConnection],
+    etw_events: &[SandboxEtwEvent],
+    scope: &HashSet<u32>,
+) {
+    let mut resolved: HashSet<String> = HashSet::new();
+    for event in etw_events {
+        if event.kind != "dns-query" {
+            continue;
+        }
+        let Some((_, answers)) = event.detail.split_once(" -> ") else {
+            continue;
+        };
+        for token in answers.split(|character: char| {
+            character == ',' || character == ';' || character.is_whitespace()
+        }) {
+            let token =
+                token.trim_matches(|character: char| matches!(character, '[' | ']' | '(' | ')'));
+            if !token.is_empty() {
+                resolved.insert(token.to_ascii_lowercase());
+            }
+        }
+    }
+    let mut seen_ips: HashSet<String> = HashSet::new();
+    for connection in connections {
+        if !scope.contains(&connection.pid) {
+            continue;
+        }
+        let Some(ip) = remote_ip(&connection.remote) else {
+            continue;
+        };
+        if !is_public_ip(&ip) {
+            continue;
+        }
+        let key = ip.to_ascii_lowercase();
+        if resolved.contains(&key) || !seen_ips.insert(key) {
+            continue;
+        }
+        push(
+            findings,
+            seen,
+            "T1071",
+            "Direct-IP connection without observed DNS",
+            format!("{ip} (pid {})", connection.pid),
+        );
+    }
+}
+
+fn remote_ip(remote: &str) -> Option<String> {
+    let (address, _port) = remote.rsplit_once(':')?;
+    let address = address.trim_matches(|character: char| matches!(character, '[' | ']'));
+    if address.is_empty() {
+        return None;
+    }
+    Some(address.to_string())
+}
+
+fn is_public_ip(ip: &str) -> bool {
+    if ip.contains(':') {
+        let lower = ip.to_ascii_lowercase();
+        return !(lower == "::"
+            || lower == "::1"
+            || lower.starts_with("fe80:")
+            || lower.starts_with("fc")
+            || lower.starts_with("fd")
+            || lower.starts_with("ff")
+            || lower.starts_with("2001:db8:")
+            || lower.starts_with("::ffff:"));
+    }
+    let octets: Vec<u8> = ip.split('.').filter_map(|part| part.parse().ok()).collect();
+    if octets.len() != 4 {
+        return false;
+    }
+    let first = octets[0];
+    let second = octets[1];
+    !(first == 0
+        || first == 10
+        || first == 127
+        || (first == 169 && second == 254)
+        || (first == 172 && (16..=31).contains(&second))
+        || (first == 192 && second == 168)
+        || first >= 224)
+}
+
 fn dropped_executables(
     findings: &mut Vec<BehaviorFinding>,
     seen: &mut HashSet<String>,
@@ -939,12 +1146,42 @@ mod tests {
     }
 
     fn etw(kind: &str, pid: u32, detail: &str) -> SandboxEtwEvent {
+        etw_at(kind, pid, detail, 0)
+    }
+
+    fn etw_at(kind: &str, pid: u32, detail: &str, at_ms: i64) -> SandboxEtwEvent {
         SandboxEtwEvent {
-            at_ms: 0,
+            at_ms,
             kind: kind.to_string(),
             pid: Some(pid),
             detail: detail.to_string(),
         }
+    }
+
+    fn connection(remote: &str, pid: u32) -> SandboxConnection {
+        SandboxConnection {
+            remote: remote.to_string(),
+            pid,
+            state: "Established".to_string(),
+            first_seen_ms: Some(0),
+        }
+    }
+
+    fn analyze_network(
+        events: &[SandboxEtwEvent],
+        connections: &[SandboxConnection],
+        dns_telemetry: bool,
+    ) -> Vec<BehaviorFinding> {
+        let processes = vec![process(100, 0, "sample.exe", None)];
+        analyze_with_connections(
+            &processes,
+            Some(100),
+            events,
+            &[],
+            &[],
+            &[],
+            NetworkEvidence::new(connections, dns_telemetry),
+        )
     }
 
     fn techniques(findings: &[BehaviorFinding]) -> Vec<&str> {
@@ -1291,6 +1528,121 @@ mod tests {
             techniques(&findings),
             vec!["T1105", "T1105", "T1105", "T1105"]
         );
+    }
+
+    #[test]
+    fn dga_nxdomain_burst_is_observed() {
+        let events: Vec<SandboxEtwEvent> = (0..10)
+            .map(|index| {
+                etw_at(
+                    "dns-query",
+                    5,
+                    &format!("dga{index}.invalid (status 9003)"),
+                    index * 500,
+                )
+            })
+            .collect();
+
+        let findings = analyze_network(&events, &[], true);
+
+        assert_eq!(techniques(&findings), vec!["T1568.002"]);
+        assert!(findings[0].detail.contains("10 unique NXDOMAIN"));
+    }
+
+    #[test]
+    fn few_duplicate_or_successful_dns_queries_are_not_dga() {
+        let few: Vec<SandboxEtwEvent> = (0..9)
+            .map(|index| {
+                etw_at(
+                    "dns-query",
+                    5,
+                    &format!("dga{index}.invalid (status 9003)"),
+                    index * 500,
+                )
+            })
+            .collect();
+        assert!(analyze_network(&few, &[], true).is_empty());
+
+        let spread: Vec<SandboxEtwEvent> = (0..10)
+            .map(|index| {
+                etw_at(
+                    "dns-query",
+                    5,
+                    &format!("spread{index}.invalid (status 9003)"),
+                    index * 2000,
+                )
+            })
+            .collect();
+        assert!(
+            analyze_network(&spread, &[], true).is_empty(),
+            "ten names spread over 18 s are not a burst"
+        );
+
+        let duplicates: Vec<SandboxEtwEvent> = (0..10)
+            .map(|index| etw_at("dns-query", 5, "same.invalid (status 9003)", index * 500))
+            .collect();
+        assert!(analyze_network(&duplicates, &[], true).is_empty());
+
+        let successful: Vec<SandboxEtwEvent> = (0..10)
+            .map(|index| {
+                etw_at(
+                    "dns-query",
+                    5,
+                    &format!("ok{index}.invalid -> 1.2.3.4"),
+                    index * 500,
+                )
+            })
+            .collect();
+        assert!(analyze_network(&successful, &[], true).is_empty());
+    }
+
+    #[test]
+    fn direct_ip_connection_without_dns_is_observed() {
+        let connections = vec![
+            connection("8.8.8.8:443", 100),
+            connection("8.8.8.8:443", 100),
+        ];
+
+        let findings = analyze_network(&[], &connections, true);
+
+        assert_eq!(techniques(&findings), vec!["T1071"]);
+        assert!(findings[0].detail.contains("8.8.8.8"));
+        assert!(findings[0].detail.contains("pid 100"));
+    }
+
+    #[test]
+    fn resolved_and_private_connections_are_not_direct_ip() {
+        let events = vec![etw("dns-query", 5, "example.test -> 8.8.8.8")];
+        let connections = vec![
+            connection("8.8.8.8:443", 100),
+            connection("127.0.0.1:80", 100),
+            connection("10.0.0.1:80", 100),
+            connection("192.168.1.1:80", 100),
+            connection("169.254.1.1:80", 100),
+            connection("[::1]:80", 100),
+        ];
+
+        let findings = analyze_network(&events, &connections, true);
+
+        assert!(findings.is_empty(), "{findings:?}");
+    }
+
+    #[test]
+    fn network_rules_require_dns_telemetry() {
+        let connections = vec![connection("8.8.8.8:443", 100)];
+
+        let findings = analyze_network(&[], &connections, false);
+
+        assert!(findings.is_empty());
+    }
+
+    #[test]
+    fn connections_outside_the_sample_tree_are_not_direct_ip() {
+        let connections = vec![connection("9.9.9.9:443", 200)];
+
+        let findings = analyze_network(&[], &connections, true);
+
+        assert!(findings.is_empty());
     }
 
     #[test]

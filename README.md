@@ -160,14 +160,17 @@ bound UDP socket is not proof of traffic.
 Observed behavior maps direct, attributed evidence (Run keys, Startup folder,
 Winlogon, IFEO, COM and Defender keys, services, scheduled tasks and WMI
 subscriptions, an Office application spawning a shell, encoded PowerShell, known
-proxy-execution and download command lines, credential dumping, defense evasion,
-recovery inhibition, log clearing, mass file changes, ransomware extensions or
-notes, and dropped executables or scripts) to ATT&CK techniques. It is an
-observation list with a technique for orientation, not a verdict and not a
-score: benign software can trigger the same rules, and a generic connection or
-DNS lookup is left as evidence instead of being dressed as a technique. Findings
-are capped at 50, and a single technique at 10; the report says when a technique
-reached its cap.
+proxy-execution and download command lines, direct-IP connections and DGA-like
+NXDOMAIN bursts, credential dumping, defense evasion, recovery inhibition, log
+clearing, mass file changes, ransomware extensions or notes, and dropped
+executables or scripts) to ATT&CK techniques. It is an observation list with a
+technique for orientation, not a verdict and not a score: benign software can
+trigger the same rules, and a generic connection or DNS lookup is left as
+evidence instead of being dressed as a technique. Findings are capped at 50, and
+a single technique at 10; the report says when a technique reached its cap.
+Direct-IP and DGA observations use the ETW DNS answers from the run; the DNS
+cache is not mapped to an IP, so a cached lookup can make a resolved connection
+look direct.
 
 Caveats the report states for itself: Sandboxie shares the kernel, its process
 list is polling-based so very short-lived processes can be missed, and no
