@@ -46,3 +46,5 @@ L4. Verified with a guest sample that set a Run key, created a service, a task, 
 
 L5. Released as v0.3.0 (commit 4cc0790); asset `vcd 0.3.0` SHA-256 941c77d45ec70889a50bbc55cfa596ae88fd84df91ff0995f8c36ca4e4fb1ab3.
 L5. Mirror pending: the Engram `mem_save` for `odd/behavior-rules/tasks` was refused with `foreign-project` on 2026-12-02; this local document is the source. See the same note in `odd/tasks/telemetry-depth.md`.
+
+L6. Sandboxie verified with the published v0.3.0 asset: a .bat set a Run key, copied cmd.exe to %USERPROFILE%\\vcd-drop.exe and started an encoded PowerShell. The report showed 4 observations: Run key create and set with clean HKCU\\...\\Run paths, T1059.001 for the encoded PowerShell (pid 25780) and T1105 for the dropped executable in the box. Sandboxie's caveat states that services, scheduled tasks and WMI are host-level and are not attributed, so those rules only appear in the guest. No corrupt registry paths.
