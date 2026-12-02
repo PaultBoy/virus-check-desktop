@@ -745,6 +745,18 @@ pub fn detonate_with(
     Ok(detonation)
 }
 
+fn defender_caveat(disabled: Option<bool>) -> Option<&'static str> {
+    match disabled {
+        Some(true) => Some(
+            "real-time protection inside the disposable sandbox was disabled for the run, so the sample can act",
+        ),
+        Some(false) => Some(
+            "real-time protection inside the sandbox could not be disabled, so the guest's Defender can block or remove the sample before it acts",
+        ),
+        None => None,
+    }
+}
+
 fn add_behavior_caveats(detonation: &mut Detonation) {
     if !detonation.behaviors.is_empty() {
         detonation.caveats.push(BEHAVIOR_CAVEAT.to_string());
@@ -956,11 +968,8 @@ fn detonate_windows(sample: &Path, options: &DetonateOptions) -> Result<Detonati
     );
     caveats.push(POLLING_CAVEAT.to_string());
     caveats.push(WINDOWS_COLLECTION_CAVEAT.to_string());
-    if report.defender_disabled == Some(true) {
-        caveats.push(
-            "real-time protection inside the disposable sandbox was disabled for the run, so the sample can act"
-                .to_string(),
-        );
+    if let Some(caveat) = defender_caveat(report.defender_disabled) {
+        caveats.push(caveat.to_string());
     }
     caveats.push("no observed behaviour is not proof of benign behaviour".to_string());
     if timed_out {
@@ -2028,6 +2037,21 @@ mod tests {
                 .iter()
                 .any(|caveat| caveat.contains("ETW attribution"))
         );
+    }
+
+    #[test]
+    fn the_defender_state_is_named_in_the_caveats() {
+        assert!(
+            defender_caveat(Some(true))
+                .expect("disabled caveat")
+                .contains("was disabled")
+        );
+        assert!(
+            defender_caveat(Some(false))
+                .expect("enabled caveat")
+                .contains("could not be disabled")
+        );
+        assert_eq!(defender_caveat(None), None);
     }
 
     #[test]

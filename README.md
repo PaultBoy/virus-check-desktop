@@ -157,8 +157,10 @@ system cache at the end of the run, while ETW `dns-query` events are per
 process; the 250 ms sampling can miss events that live less than that; and a
 bound UDP socket is not proof of traffic.
 
-Observed behavior maps direct, attributed evidence (Run keys, services, scheduled tasks,
-WMI subscriptions, an Office application spawning a shell, encoded PowerShell,
+Observed behavior maps direct, attributed evidence (persistence, an Office
+application spawning a shell, encoded PowerShell, known proxy-execution and
+download command lines, credential dumping, defense evasion, recovery
+inhibition, log clearing, mass file changes, ransomware extensions or notes, and
 dropped executables or scripts) to ATT&CK techniques. It is an observation list
 with a technique for orientation, not a verdict and not a score: benign software
 can trigger the same rules, and a generic connection or DNS lookup is left as
@@ -168,8 +170,9 @@ Caveats the report states for itself: Sandboxie shares the kernel, its process
 list is polling-based so very short-lived processes can be missed, and no
 observed behaviour is not proof of benign behaviour. The Sandboxie ETW session
 needs one UAC approval per run; the report states when it was not available. In
-Windows Sandbox the disposable guest's real-time protection is turned off for
-the run, so the sample is not killed before it acts; a sample that exits
+Windows Sandbox the guest tries to turn off its real-time protection for the
+run; the report states whether that succeeded, and with tamper protection it can
+remain on and block or remove the sample before it acts. A sample that exits
 immediately is reported with its exit code and what that code means. Delete the
 detonation workspace (its path is reported) when you are done with the samples.
 

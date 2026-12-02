@@ -1,0 +1,33 @@
+# Command-line behavior
+
+Read the command lines of the sample tree and label known proxy execution, download cradles, credential dumping, defense evasion, recovery inhibition and log clearing as ATT&CK observations. Still no score and no verdict: a legitimate administrator can run the same commands.
+
+Branch: `main`. Delivery: work-unit commits on main, tag release. Runner: `cargo test --workspace`.
+
+## Specs
+
+S1. Rules over `processes[].name` and `processes[].command`, scoped to `sample_pid` and its descendants:
+   - `T1218.005` MSHTA with a URL or `javascript:`/`vbscript:`; `T1218.010` Regsvr32 with `/i:http`, `/i:https` or `scrobj.dll`; `T1218.011` Rundll32 with `javascript:`.
+   - `T1105` Certutil `-urlcache`/`-verifyctl`, Bitsadmin `/transfer`, and PowerShell `DownloadString`/`DownloadFile`/`Invoke-WebRequest`/`Invoke-RestMethod`/`Net.WebClient`/`Start-BitsTransfer`.
+   - `T1140` Certutil `-decode`/`-encode`; `T1197` BITS job; `T1047` `wmic process call create`.
+   - `T1003.001` ProcDump against `lsass`, `rundll32 comsvcs.dll MiniDump`, Mimikatz/Sekurlsa; `T1003.002` `reg save` of SAM/SECURITY/SYSTEM; `T1003.003` `ntdsutil` IFM/create full.
+   - `T1562.001` AMSI bypass, `Set-MpPreference` disabling real-time/IOAV/script scanning, `sc stop/config WinDefend`, Defender `DisableAntiSpyware`.
+   - `T1490` `vssadmin delete shadows`, `wbadmin delete catalog`, `bcdedit recoveryenabled no`; `T1070.001` `wevtutil cl`.
+S2. Every finding includes the command snippet and PID; dedupe by technique + detail; cap 50. The polling caveat already says very short-lived processes can be missed.
+S3. The caveat remains explicit: observations for orientation, not a verdict; benign software and administrators run the same commands.
+S4. Unit tests per group, including a benign counterpart and a process outside the sample tree; one live guest run with a PowerShell download cradle. MSHTA proxy execution could not be exercised live because Defender detects `mshta` with script URLs (`Trojan:Win32/MshtaLolBin.B`) on the host, and the Windows Sandbox guest could not disable real-time protection (tamper protection), so that rule stays covered by unit tests.
+
+## Tasks
+
+- T1 rules and unit tests. S1-S3. Done.
+- T2 live guest verification. S4. Done with the MSHTA limitation above.
+- T3 docs, version, release. S1-S4. Pending.
+- T4 name the guest Defender state in the caveats. S3. Done.
+
+## Log
+
+L1. User asked for the command-line layer after the mass-file behavior: LOLBins, download cradles and credential-dump command lines, as the next completeness gap.
+
+L2. Rules implemented in `behavior.rs` and scoped through the existing sample-tree set. Live verification: a Sandboxie run with a hidden PowerShell cradle produced `T1105 Ingress tool transfer` with the real command and PID. MSHTA was blocked before it could be sampled: Defender reported `Trojan:Win32/MshtaLolBin.B` on the host, and the Windows Sandbox guest kept real-time protection enabled (`defender_disabled=false`), so the guest also blocked it. Proxy-execution rules remain unit-tested only; the environment's protection is not weakened for a test. 183 tests (181 + 2 ignored), fmt, clippy.
+
+L3. The guest Defender state exposed a missing caveat. When `defender_disabled` is false, the report now states that real-time protection could not be disabled and that the guest's Defender can block or remove the sample before it acts; when true, the existing caveat remains. A unit test pins both strings. README corrected: the guest attempts the change, and the report says whether it succeeded.

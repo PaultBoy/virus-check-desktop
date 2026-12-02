@@ -267,3 +267,4 @@ Sandboxie program window hidden with /hide_window; fixed the harness/process ide
 Sandboxie /hide_window rejected (SBIE2205) and removed; detonation adds the T1486 ransomware observation; v0.3.6. See behavior-rules.md L10 and telemetry-depth.md L7.
 Mass file creation/modification/deletion behavior (T1486/T1485) extends ransomware detection beyond known extensions; v0.3.7. See behavior-rules.md L12.
 Review of the window/behavior span: harness excluded from the final sample scope, cache files excluded from T1105/T1485; v0.3.8. See behavior-rules.md L13 and telemetry-depth.md L8.
+Command-line behavior layer added: proxy execution, download cradles, decoding, BITS/WMI, credential dumping, defense evasion, recovery inhibition and log clearing (T1218/T1105/T1140/T1197/T1047/T1003/T1562/T1490/T1070). Live T1105 verified in Sandboxie; MSHTA is blocked by Defender. The report now states when the guest Defender could not be disabled. v0.4.0. See command-line-behavior.md.
