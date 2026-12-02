@@ -43,6 +43,7 @@ pub(super) fn analyze(
     encoded_powershell(&mut findings, &mut seen, processes, &scope);
     dropped_executables(&mut findings, &mut seen, etw_events);
     ransomware(&mut findings, &mut seen, file_events);
+    mass_file_changes(&mut findings, &mut seen, etw_events, file_events);
 
     findings
 }
@@ -222,7 +223,7 @@ fn is_powershell_policy_test(path: &str) -> bool {
     std::path::Path::new(path)
         .file_name()
         .and_then(|name| name.to_str())
-        .is_some_and(|name| name.starts_with("__PSScriptPolicyTest_") && name.ends_with(".ps1"))
+        .is_some_and(|name| name.starts_with("__PSScriptPolicyTest_"))
 }
 
 /// Ransomware leaves encrypted files with a family extension or a ransom note
@@ -317,6 +318,73 @@ fn ransomware(
             "T1486",
             "Data encrypted for impact",
             format!("{extensions} file(s) with a ransomware extension, e.g. {example} (snapshot)"),
+        );
+    }
+}
+
+/// Ransomware also changes files en masse, not only with a known extension or
+/// note. Three thresholds, all over non-cache files: many modified files, many
+/// created files, or many deletions in the attributed trace.
+fn mass_file_changes(
+    findings: &mut Vec<BehaviorFinding>,
+    seen: &mut HashSet<String>,
+    etw_events: &[SandboxEtwEvent],
+    file_events: &[SandboxFileEvent],
+) {
+    const MODIFIED_THRESHOLD: usize = 30;
+    const CREATED_THRESHOLD: usize = 100;
+    const DELETED_THRESHOLD: usize = 30;
+
+    let mut modified = 0usize;
+    let mut created = 0usize;
+    for file in file_events {
+        if file.cache {
+            continue;
+        }
+        if file.created {
+            created += 1;
+        } else {
+            modified += 1;
+        }
+    }
+    if modified >= MODIFIED_THRESHOLD {
+        push(
+            findings,
+            seen,
+            "T1486",
+            "Data encrypted for impact",
+            format!("{modified} file(s) modified in the snapshot"),
+        );
+    }
+    if created >= CREATED_THRESHOLD {
+        push(
+            findings,
+            seen,
+            "T1486",
+            "Data encrypted for impact",
+            format!("{created} file(s) created in the snapshot"),
+        );
+    }
+
+    let mut deletions = 0usize;
+    let mut example: Option<String> = None;
+    for event in etw_events {
+        if event.kind != "file-delete" || is_powershell_policy_test(&event.detail) {
+            continue;
+        }
+        deletions += 1;
+        if example.is_none() {
+            example = Some(event.detail.clone());
+        }
+    }
+    if deletions >= DELETED_THRESHOLD {
+        let example = example.unwrap_or_default();
+        push(
+            findings,
+            seen,
+            "T1485",
+            "Data destruction",
+            format!("{deletions} file deletion(s) observed, e.g. {example}"),
         );
     }
 }
@@ -579,6 +647,23 @@ mod tests {
         }
     }
 
+    fn modified(path: &str) -> SandboxFileEvent {
+        SandboxFileEvent {
+            path: path.to_string(),
+            created: false,
+            ..SandboxFileEvent::default()
+        }
+    }
+
+    fn cached_modified(path: &str) -> SandboxFileEvent {
+        SandboxFileEvent {
+            path: path.to_string(),
+            created: false,
+            cache: true,
+            ..SandboxFileEvent::default()
+        }
+    }
+
     #[test]
     fn ransomware_extensions_and_notes_are_observed() {
         let files = vec![
@@ -596,6 +681,66 @@ mod tests {
         let findings = analyze(&[], None, &[], &[], &[], &note);
         assert_eq!(techniques(&findings), vec!["T1486"]);
         assert!(findings[0].detail.contains("ransom note"));
+    }
+
+    #[test]
+    fn mass_modification_creation_and_deletion_are_observed() {
+        let modified_files: Vec<SandboxFileEvent> = (0..30)
+            .map(|index| modified(&format!("C:\\Users\\a\\doc{index}.dat")))
+            .collect();
+        let findings = analyze(&[], None, &[], &[], &[], &modified_files);
+        assert!(techniques(&findings).contains(&"T1486"));
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.detail.contains("30 file(s) modified"))
+        );
+
+        let created_files: Vec<SandboxFileEvent> = (0..100)
+            .map(|index| file(&format!("C:\\Users\\a\\new{index}.dat")))
+            .collect();
+        let findings = analyze(&[], None, &[], &[], &[], &created_files);
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.detail.contains("100 file(s) created"))
+        );
+
+        let deletes: Vec<SandboxEtwEvent> = (0..30)
+            .map(|index| etw("file-delete", 5, &format!("C:\\Users\\a\\gone{index}.dat")))
+            .collect();
+        let findings = analyze(&[], None, &deletes, &[], &[], &[]);
+        assert_eq!(techniques(&findings), vec!["T1485"]);
+        assert!(findings[0].detail.contains("30 file deletion(s)"));
+    }
+
+    #[test]
+    fn powershell_policy_test_deletions_are_not_mass_destruction() {
+        let mut events = vec![etw(
+            "file-delete",
+            5,
+            "C:\\Temp\\__PSScriptPolicyTest_x.ps1",
+        )];
+        events.extend(
+            (0..30).map(|index| etw("file-delete", 5, &format!("C:\\Users\\a\\gone{index}.dat"))),
+        );
+
+        let findings = analyze(&[], None, &events, &[], &[], &[]);
+
+        assert_eq!(techniques(&findings), vec!["T1485"]);
+        assert!(findings[0].detail.contains("30 file deletion(s)"));
+        assert!(!findings[0].detail.contains("PSScriptPolicyTest"));
+    }
+
+    #[test]
+    fn cached_modifications_do_not_count_as_mass_changes() {
+        let files: Vec<SandboxFileEvent> = (0..30)
+            .map(|index| cached_modified(&format!("C:\\Cache\\{index}.dat")))
+            .collect();
+
+        let findings = analyze(&[], None, &[], &[], &[], &files);
+
+        assert!(findings.is_empty());
     }
 
     #[test]
