@@ -49,6 +49,9 @@ $state = [ordered]@{
     copy_skipped     = 0
     hash_skipped     = 0
     registry_changed = @()
+    etw_events       = @()
+    etw_error        = $null
+    etw_truncated    = $false
 }
 
 $beforePids = @{}
@@ -103,9 +106,6 @@ if (Test-Path $BoxRoot) {
     }
 }
 
-$sampleStarted = Get-Date
-$seen = @{}
-
 # One place that records a process, used by both the launch window and the
 # observation loop, so a process seen only during launch is not lost.
 function Add-Process($process) {
@@ -130,6 +130,381 @@ function Get-Sha256([string]$file) {
         try { return ([BitConverter]::ToString($sha.ComputeHash($stream)) -replace '-', '') }
         finally { $stream.Dispose(); $sha.Dispose() }
     } catch { return $null }
+}
+
+# ETW needs a kernel session, and a kernel session needs administrator. The
+# watcher stays unelevated so the sample keeps its normal token: a small helper
+# asks for elevation once per run, starts the session, waits for the stop file,
+# converts the ETL and cleans up. The helper writes only under an admin-only
+# LogFiles folder: nothing elevated is ever created in a user-writable path.
+# Polling remains the fallback when the prompt is declined or ignored.
+$etwWorkspace = Split-Path -Parent $Out
+$etwSessionPrefix = 'VCDEtw_'
+$etwEventCap = 2000
+$etwTraceCap = 256MB
+$etwToken = $null
+$etwActive = $false
+$etwBootstrap = $null
+$etwReadyFile = $null
+$etwDoneFile = $null
+$etwXmlFile = $null
+$etwStopFile = $null
+$etwCleanFile = $null
+$etwDeclineFile = $null
+$etwRunEnded = $null
+
+function Read-Text([string]$path) {
+    try {
+        if (Test-Path -LiteralPath $path) { return (Get-Content -LiteralPath $path -Raw) }
+    } catch { }
+    return $null
+}
+
+function Write-Marker([string]$path, [string]$text) {
+    try { [IO.File]::WriteAllText($path, $text, (New-Object System.Text.UTF8Encoding $false)) } catch { }
+}
+
+function Quote-Literal([string]$text) { return $text.Replace("'", "''") }
+
+function Start-EtwTrace {
+    $script:etwToken = [Guid]::NewGuid().ToString('N').Substring(0, 12)
+    $dir = Join-Path $env:WINDIR "System32\LogFiles\VCD-$($script:etwToken)"
+    $script:etwReadyFile = Join-Path $dir 'ready.txt'
+    $script:etwDoneFile = Join-Path $dir 'done.txt'
+    $script:etwXmlFile = Join-Path $dir 'etw.xml'
+    $script:etwStopFile = Join-Path $etwWorkspace "etw-stop-$($script:etwToken).txt"
+    $script:etwCleanFile = Join-Path $etwWorkspace "etw-clean-$($script:etwToken).txt"
+    $script:etwDeclineFile = Join-Path $etwWorkspace "etw-decline-$($script:etwToken).txt"
+
+    $helper = @'
+$ErrorActionPreference = 'SilentlyContinue'
+$session = '__SESSION__'
+$dir = '__DIR__'
+$etl = '__ETL__'
+$xml = '__XML__'
+$providers = '__PROVIDERS__'
+$ready = '__READY__'
+$done = '__DONE__'
+$stop = '__STOP__'
+$clean = '__CLEAN__'
+$deadline = (Get-Date).AddSeconds(__TIMEOUT__)
+$logman = "$env:WINDIR\System32\logman.exe"
+$tracerpt = "$env:WINDIR\System32\tracerpt.exe"
+
+# A run whose watcher died leaves its own directory behind; it is ours, and the
+# new run owns this folder.
+Get-ChildItem -LiteralPath (Split-Path -Parent $dir) -Directory -Filter 'VCD-*' -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force -Path $dir | Out-Null
+@(
+    '{22FB2CD6-0E7B-422B-A0C7-2FAD1FD0E716} 0x10 0x4',
+    '{EDD08927-9CC4-4E65-B970-C2560FB5C289} 0x1C10 0x4',
+    '{70EB4F03-C1DE-4F73-A051-33D13D5413BD} 0x5100 0x4'
+) | Set-Content -LiteralPath $providers -Encoding ascii
+& $logman create trace $session -pf $providers -o $etl -f bincirc -max 128 -ets 2>$null | Out-Null
+if ($LASTEXITCODE -ne 0) {
+    [IO.File]::WriteAllText($ready, 'error logman could not start the ETW session', (New-Object System.Text.UTF8Encoding $false))
+    exit 2
+}
+[IO.File]::WriteAllText($ready, ('ok ' + (Get-Date).ToString('o')), (New-Object System.Text.UTF8Encoding $false))
+while (-not (Test-Path -LiteralPath $stop) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 250 }
+& $logman stop $session -ets 2>$null | Out-Null
+Start-Sleep -Milliseconds 500
+if (Test-Path -LiteralPath $etl) {
+    & $tracerpt $etl -of XML -o $xml -y 2>$null | Out-Null
+}
+Remove-Item -LiteralPath $etl -Force -ErrorAction SilentlyContinue
+if (Test-Path -LiteralPath $xml) {
+    [IO.File]::WriteAllText($done, 'ok', (New-Object System.Text.UTF8Encoding $false))
+} else {
+    [IO.File]::WriteAllText($done, 'error tracerpt produced no XML', (New-Object System.Text.UTF8Encoding $false))
+}
+$cleanupDeadline = (Get-Date).AddSeconds(90)
+while (-not (Test-Path -LiteralPath $clean) -and (Get-Date) -lt $cleanupDeadline) { Start-Sleep -Milliseconds 250 }
+Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+exit 0
+'@
+    $helper = $helper.Replace('__SESSION__', "$etwSessionPrefix$($script:etwToken)")
+    $helper = $helper.Replace('__DIR__', (Quote-Literal $dir))
+    $helper = $helper.Replace('__ETL__', (Quote-Literal (Join-Path $dir 'etw.etl')))
+    $helper = $helper.Replace('__XML__', (Quote-Literal $script:etwXmlFile))
+    $helper = $helper.Replace('__PROVIDERS__', (Quote-Literal (Join-Path $dir 'providers.txt')))
+    $helper = $helper.Replace('__READY__', (Quote-Literal $script:etwReadyFile))
+    $helper = $helper.Replace('__DONE__', (Quote-Literal $script:etwDoneFile))
+    $helper = $helper.Replace('__STOP__', (Quote-Literal $script:etwStopFile))
+    $helper = $helper.Replace('__CLEAN__', (Quote-Literal $script:etwCleanFile))
+    $helper = $helper.Replace('__TIMEOUT__', [string]($Seconds + 120))
+    $encodedHelper = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($helper))
+
+    $bootstrap = @'
+$ErrorActionPreference = 'Stop'
+try {
+    Start-Process -FilePath "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-EncodedCommand','__HELPER__') -Verb RunAs -WindowStyle Hidden | Out-Null
+    exit 0
+} catch {
+    try { [IO.File]::WriteAllText('__DECLINE__', $_.Exception.Message, (New-Object System.Text.UTF8Encoding $false)) } catch { }
+    exit 1
+}
+'@
+    $bootstrap = $bootstrap.Replace('__HELPER__', $encodedHelper)
+    $bootstrap = $bootstrap.Replace('__DECLINE__', (Quote-Literal $script:etwDeclineFile))
+    $encodedBootstrap = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($bootstrap))
+
+    try {
+        $script:etwBootstrap = Start-Process -FilePath "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-EncodedCommand',$encodedBootstrap) -WindowStyle Hidden -PassThru
+    } catch {
+        $state.etw_error = "could not ask for administrator approval: $($_.Exception.Message)"
+        return $false
+    }
+
+    # The prompt blocks the desktop until it is answered. Wait for the session,
+    # then dismiss an unanswered prompt instead of leaving it up all run.
+    $waitUntil = (Get-Date).AddSeconds(15)
+    while ((Get-Date) -lt $waitUntil) {
+        $ready = Read-Text $script:etwReadyFile
+        if ($ready) {
+            $ready = $ready.Trim()
+            if ($ready.StartsWith('ok')) { return $true }
+            $state.etw_error = ($ready -replace '^error\s*', '')
+            return $false
+        }
+        if ($null -ne $script:etwBootstrap -and $script:etwBootstrap.HasExited -and $script:etwBootstrap.ExitCode -ne 0) { break }
+        Start-Sleep -Milliseconds 250
+    }
+
+    if ($null -ne $script:etwBootstrap -and -not $script:etwBootstrap.HasExited) {
+        try { $script:etwBootstrap.Kill() } catch { }
+    }
+    $decline = Read-Text $script:etwDeclineFile
+    if ($decline) {
+        $state.etw_error = "the administrator prompt was declined: $($decline.Trim())"
+    } else {
+        $state.etw_error = 'ETW did not report a running session; this run used polling only'
+    }
+    return $false
+}
+
+function Convert-EtwPath([string]$path) {
+    if ($path -match '^\\Device\\HarddiskVolume\d+(.*)$') { return "C:$($matches[1])" }
+    return $path
+}
+
+# Sandboxie virtualizes the registry into a per-box hive, and the trace names
+# that hive: map it back to the key the sample used. The user and box segments
+# come from the real box root, which is authoritative. A full \REGISTRY path
+# from a machine without the box is translated the same way.
+$boxLeaf = Split-Path $BoxRoot -Leaf
+$boxUser = Split-Path (Split-Path $BoxRoot -Parent) -Leaf
+$registryBoxUser = "\REGISTRY\USER\Sandbox_${boxUser}_${boxLeaf}\user\current"
+$registryBoxMachine = "\REGISTRY\MACHINE\Sandbox_${boxUser}_${boxLeaf}"
+function Convert-RegistryPath([string]$path) {
+    if ([string]::IsNullOrEmpty($path)) { return $path }
+    if ($path.StartsWith($registryBoxUser, [StringComparison]::OrdinalIgnoreCase)) {
+        $rest = $path.Substring($registryBoxUser.Length).TrimStart('\')
+        if ([string]::IsNullOrEmpty($rest)) { return 'HKCU' }
+        return "HKCU\$rest"
+    }
+    if ($path.StartsWith($registryBoxMachine, [StringComparison]::OrdinalIgnoreCase)) {
+        $rest = $path.Substring($registryBoxMachine.Length).TrimStart('\')
+        if ([string]::IsNullOrEmpty($rest)) { return 'HKLM' }
+        return "HKLM\$rest"
+    }
+    if ($path.StartsWith('\REGISTRY\USER\', [StringComparison]::OrdinalIgnoreCase)) {
+        $rest = $path.Substring('\REGISTRY\USER\'.Length)
+        $slash = $rest.IndexOf('\')
+        if ($slash -lt 0) { return 'HKCU' }
+        return "HKCU$($rest.Substring($slash))"
+    }
+    if ($path.StartsWith('\REGISTRY\MACHINE\', [StringComparison]::OrdinalIgnoreCase)) {
+        return "HKLM\$($path.Substring('\REGISTRY\MACHINE\'.Length))"
+    }
+    return $path
+}
+
+function Get-EtwData($event) {
+    $data = @{}
+    foreach ($item in $event.EventData.Data) {
+        $data[[string]$item.Name] = [string]$item.'#text'
+    }
+    return $data
+}
+
+function Parse-EtwTrace([string]$xmlPath) {
+    $info = Get-Item -LiteralPath $xmlPath -ErrorAction SilentlyContinue
+    if ($null -eq $info) {
+        $state.etw_error = 'the ETW trace could not be read'
+        return
+    }
+    if ($info.Length -gt $etwTraceCap) {
+        $state.etw_error = "the ETW trace is $([int]($info.Length / 1MB)) MB, too large to read; this run has no ETW events"
+        return
+    }
+    try {
+        [xml]$doc = Get-Content -LiteralPath $xmlPath -Raw
+    } catch {
+        $state.etw_error = "the ETW trace could not be parsed: $($_.Exception.Message)"
+        return
+    }
+    $processParent = @{}
+    $processImage = @{}
+    $keyPaths = @{}
+    $events = @()
+    $etwSampleTime = $null
+    $rootPid = $samplePid
+    if ($null -eq $rootPid -and $extension -notmatch '^\.msi$') { $rootPid = $interpreterPid }
+
+    foreach ($event in $doc.Events.Event) {
+        $provider = [string]$event.System.Provider.Name
+        $id = [int]$event.System.EventID
+        if ($provider -eq 'Microsoft-Windows-Kernel-Process' -and $id -eq 1) {
+            $data = Get-EtwData $event
+            if ($data.ProcessID) {
+                $processPid = [int]$data.ProcessID.Trim()
+                $processParent[$processPid] = [int]$data.ParentProcessID.Trim()
+                $processImage[$processPid] = Convert-EtwPath ([string]$data.ImageName)
+                if ($null -ne $rootPid -and $processPid -eq [int]$rootPid) {
+                    try {
+                        $etwSampleTime = ([DateTimeOffset]::Parse([string]$event.System.TimeCreated.SystemTime, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind)).UtcDateTime
+                    } catch { }
+                }
+            }
+        }
+    }
+
+    # An executable that ends before the 250 ms poll still has its own start in
+    # the trace; without this the tree would be empty and its events dropped.
+    if ($null -eq $rootPid -and $expectsImage) {
+        foreach ($entry in $processImage.GetEnumerator()) {
+            if ($entry.Value -eq $Sample) { $rootPid = [int]$entry.Key; break }
+        }
+    }
+
+    $reference = if ($null -ne $etwSampleTime) { $etwSampleTime } else { $sampleStarted.ToUniversalTime() }
+    $tree = @{}
+    if ($null -ne $rootPid) { $tree[[int]$rootPid] = $true }
+    $changed = $true
+    while ($changed) {
+        $changed = $false
+        foreach ($entry in $processParent.GetEnumerator()) {
+            if ($tree.ContainsKey([int]$entry.Value) -and -not $tree.ContainsKey([int]$entry.Key)) {
+                $tree[[int]$entry.Key] = $true
+                $changed = $true
+            }
+        }
+    }
+
+    foreach ($event in $doc.Events.Event) {
+        $provider = [string]$event.System.Provider.Name
+        $id = [int]$event.System.EventID
+        if ($provider -notin @('Microsoft-Windows-Kernel-Process', 'Microsoft-Windows-Kernel-File', 'Microsoft-Windows-Kernel-Registry')) { continue }
+        $timeText = [string]$event.System.TimeCreated.SystemTime
+        try {
+            $dto = [DateTimeOffset]::Parse($timeText, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind)
+            $time = $dto.UtcDateTime
+        } catch { continue }
+        $at = [int](($time - $reference).TotalMilliseconds)
+        if ($at -lt -50) { continue }
+        $eventPid = $null
+        if ($event.System.Execution.ProcessID) { $eventPid = [int]$event.System.Execution.ProcessID }
+        # The host records every process, so drop foreign events before reading
+        # their payload: only the sample tree is evidence here.
+        if ($provider -ne 'Microsoft-Windows-Kernel-Process' -and ($null -eq $eventPid -or -not $tree.ContainsKey($eventPid))) { continue }
+        $data = Get-EtwData $event
+        $kind = $null
+        $detail = $null
+
+        if ($provider -eq 'Microsoft-Windows-Kernel-Process') {
+            if ($data.ProcessID) { $eventPid = [int]$data.ProcessID.Trim() }
+            if ($id -eq 1) { $kind = 'process-start'; $detail = Convert-EtwPath ([string]$data.ImageName) }
+            elseif ($id -eq 2) { $kind = 'process-stop'; $detail = "exit code $($data.ExitCode.Trim())" }
+        } elseif ($provider -eq 'Microsoft-Windows-Kernel-File') {
+            $path = [string]$data.FileName
+            if ([string]::IsNullOrEmpty($path)) { $path = [string]$data.FilePath }
+            if ([string]::IsNullOrEmpty($path)) { continue }
+            $path = Convert-EtwPath $path
+            if ($path -like "$Out*" -or $path -like "$CopyTo*" -or $path -like '\Device\vmsmb\*') { continue }
+            if ($id -eq 30) { $kind = 'file-create' }
+            elseif ($id -eq 26) { $kind = 'file-delete' }
+            elseif ($id -eq 27) { $kind = 'file-rename' }
+            $detail = $path
+        } elseif ($provider -eq 'Microsoft-Windows-Kernel-Registry') {
+            if ($id -eq 1) {
+                if ($data.KeyObject) {
+                    $path = [string]$data.RelativeName
+                    if (-not [string]::IsNullOrEmpty($data.BaseName)) {
+                        $path = [string]$data.BaseName
+                        if (-not [string]::IsNullOrEmpty($data.RelativeName) -and -not ([string]$data.RelativeName).StartsWith('\')) {
+                            $path = "$path\$($data.RelativeName)"
+                        }
+                    } elseif (-not ([string]$path).StartsWith('\') -and $data.BaseObject -and $keyPaths.ContainsKey([string]$data.BaseObject)) {
+                        $path = "$($keyPaths[[string]$data.BaseObject])\$($data.RelativeName)"
+                    }
+                    $path = Convert-RegistryPath $path
+                    $keyPaths[[string]$data.KeyObject] = $path
+                    $kind = 'registry-create'
+                    $detail = $path
+                }
+            } elseif ($id -eq 5) {
+                $key = $keyPaths[[string]$data.KeyObject]
+                if ($key) { $kind = 'registry-set'; $detail = "$key\$($data.ValueName)" }
+            } elseif ($id -eq 3) {
+                $key = $keyPaths[[string]$data.KeyObject]
+                if ($key) { $kind = 'registry-delete'; $detail = $key }
+            }
+        }
+
+        if ($null -eq $kind -or $null -eq $eventPid -or -not $tree.ContainsKey($eventPid)) { continue }
+        if ($null -eq $detail -or [string]::IsNullOrEmpty($detail)) { continue }
+        if ($kind -like 'registry-*' -and ($detail.StartsWith('\') -or $detail.Contains('\Device\') -or $detail.Contains('\\'))) { continue }
+        $events += [ordered]@{ at_ms = $at; kind = $kind; pid = $eventPid; detail = $detail }
+    }
+
+    $events = @($events | Sort-Object at_ms)
+    if ($events.Count -gt $etwEventCap) {
+        $state.etw_truncated = $true
+        $events = @($events | Select-Object -First $etwEventCap)
+    }
+    $state.etw_events = @($events)
+}
+
+function Stop-EtwTrace {
+    if ($null -eq $script:etwToken) { return }
+    if ($null -ne $script:etwBootstrap -and -not $script:etwBootstrap.HasExited) {
+        try { $script:etwBootstrap.Kill() } catch { }
+    }
+    # Approval can land just after the wait above; it still covers the run only
+    # if the session started before the sample window closed.
+    if (-not $script:etwActive) {
+        $ready = Read-Text $script:etwReadyFile
+        if ($ready -and $ready.Trim().StartsWith('ok')) {
+            try {
+                $readyAt = [DateTimeOffset]::Parse($ready.Trim().Substring(3).Trim(), [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).UtcDateTime
+                if ($null -ne $script:etwRunEnded -and $readyAt -lt $script:etwRunEnded.ToUniversalTime()) {
+                    $script:etwActive = $true
+                } else {
+                    $state.etw_error = 'administrator approval arrived after the sample run; ETW has no events for it'
+                }
+            } catch { }
+        }
+    }
+    Write-Marker $script:etwStopFile 'stop'
+    if ($script:etwActive) {
+        $done = $null
+        $waitUntil = (Get-Date).AddSeconds(30)
+        while ((Get-Date) -lt $waitUntil) {
+            $done = Read-Text $script:etwDoneFile
+            if ($done) { break }
+            Start-Sleep -Milliseconds 250
+        }
+        if ($null -eq $done) {
+            $state.etw_error = 'the elevated ETW session did not finish in time; this run has no ETW events'
+        } elseif ($done.Trim().StartsWith('ok')) {
+            Parse-EtwTrace $script:etwXmlFile
+        } else {
+            $state.etw_error = ($done.Trim() -replace '^error\s*', '')
+        }
+    }
+    # The helper deletes its own admin-only folder once it sees this.
+    Write-Marker $script:etwCleanFile 'clean'
 }
 
 $trackedProcess = $null
@@ -196,6 +571,11 @@ switch -Regex ($extension) {
 # executable held by SmartScreen without ever running it. A signed interpreter
 # is started instead, and it creates the sample with CreateProcess inside the
 # box: the child inherits the sandbox, and the shell is never involved.
+$etwActive = Start-EtwTrace
+
+$sampleStarted = Get-Date
+$seen = @{}
+
 $launcherPid = $null
 if ($null -ne $launcher) {
     try {
@@ -221,7 +601,7 @@ while ((Get-Date) -lt $launchDeadline) {
 
     foreach ($process in Get-CimInstance Win32_Process) {
         if ($beforePids.ContainsKey([int]$process.ProcessId)) { continue }
-        if ($process.ProcessId -eq $launcherPid -or $process.ExecutablePath -eq $StartExe) { continue }
+        if ($process.ProcessId -eq $launcherPid -or $process.ExecutablePath -eq $StartExe -or ($process.CommandLine -and $process.CommandLine.Contains($StartExe))) { continue }
         if ($process.ExecutablePath -eq $Sample) {
             $samplePid = [int]$process.ProcessId
             $state.executed = $true
@@ -285,7 +665,7 @@ while ((Get-Date) -lt $deadline) {
         Add-Process $process
 
         # A sample that starts after the launch window still counts.
-        if ($process.ProcessId -eq $launcherPid -or $process.ExecutablePath -eq $StartExe) { continue }
+        if ($process.ProcessId -eq $launcherPid -or $process.ExecutablePath -eq $StartExe -or ($process.CommandLine -and $process.CommandLine.Contains($StartExe))) { continue }
         if ($process.ExecutablePath -eq $Sample) {
             if ($null -eq $samplePid) { $samplePid = $processId }
             $state.executed = $true
@@ -318,6 +698,8 @@ while ((Get-Date) -lt $deadline) {
     Start-Sleep -Milliseconds 250
 }
 
+$etwRunEnded = Get-Date
+
 if ($null -ne $trackedProcess) {
     $trackedProcess.Dispose()
     $trackedProcess = $null
@@ -336,6 +718,9 @@ if ($null -ne $samplePid) {
 & $StartExe "/box:$Box" /terminate | Out-Null
 Start-Sleep -Seconds 2
 
+# The sample is gone: stop the session now so the conversion sees a closed box.
+Stop-EtwTrace
+
 # Tie the report to the sample: keep its process and descendants, drop the rest.
 # Literal comparisons: `-like` reads `[1]` as a character class and would drop a
 # sample named `a[1].bat` together with everything it did.
@@ -345,7 +730,7 @@ foreach ($process in $state.processes) {
 }
 if ($inScope.Count -eq 0) {
     foreach ($process in $state.processes) {
-        if ($process.pid -ne $launcherPid -and $process.path -ne $StartExe -and $process.command -and $process.command.Contains($Sample)) {
+        if ($process.pid -ne $launcherPid -and $process.path -ne $StartExe -and -not ($process.command -and $process.command.Contains($StartExe)) -and $process.command -and $process.command.Contains($Sample)) {
             $inScope[[int]$process.pid] = $true
             break
         }
@@ -365,7 +750,7 @@ while ($changed) {
     }
 }
 
-$state.processes = @($state.processes | Where-Object { $inScope.ContainsKey([int]$_.pid) -and $_.pid -ne $launcherPid -and $_.path -ne $StartExe })
+$state.processes = @($state.processes | Where-Object { $inScope.ContainsKey([int]$_.pid) -and $_.pid -ne $launcherPid -and $_.path -ne $StartExe -and -not ($_.command -and $_.command.Contains($StartExe)) })
 $state.connections = @($state.connections | Where-Object { $inScope.ContainsKey([int]$_.pid) })
 
 $afterFiles = @{}

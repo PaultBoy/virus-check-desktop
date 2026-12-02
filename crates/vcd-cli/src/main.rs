@@ -410,9 +410,14 @@ fn print_detonation(report: &Detonation) {
         }
     }
 
-    println!("Registry   {} change(s)", report.registry_changed.len());
-    for change in &report.registry_changed {
-        println!("  {change}");
+    // The guest snapshots the registry at the end; the Sandboxie hive is not
+    // snapshotted, and its ETW section names the keys instead. An empty list is
+    // not reported as "0 changes".
+    if !report.registry_changed.is_empty() {
+        println!("Registry   {} change(s)", report.registry_changed.len());
+        for change in &report.registry_changed {
+            println!("  {change}");
+        }
     }
 
     println!("Dropped    {} file(s) kept", report.dropped.len());

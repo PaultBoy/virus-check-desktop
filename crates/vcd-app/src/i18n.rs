@@ -352,8 +352,8 @@ impl Strings {
 
     pub fn backend_sandboxie(&self) -> &'static str {
         self.pick(
-            "shared kernel: works on any Windows edition, weaker boundary",
-            "kernel compartido: funciona en cualquier edición de Windows, barrera más débil",
+            "shared kernel: works on any Windows edition, weaker boundary; it asks for administrator once per run for ETW",
+            "kernel compartido: funciona en cualquier edición de Windows, barrera más débil; pide administrador una vez por análisis para ETW",
         )
     }
 

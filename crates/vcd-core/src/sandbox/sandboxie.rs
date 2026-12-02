@@ -6,8 +6,10 @@
 //!
 //! The host runs a watcher script while the sample executes inside the box:
 //! process lineage, TCP connections, files redirected into the box root, and a
-//! copy of dropped files. Registry writes land in the box's `RegHive` and are
-//! not decoded, which is reported as a caveat rather than guessed.
+//! copy of dropped files. An elevated helper supplies a kernel ETW session, so
+//! file and registry events also carry their own timestamps; registry writes are
+//! virtualized into the box's `RegHive`, and the trace's hive path is mapped
+//! back to the HKCU key the sample used.
 
 use std::fs;
 use std::io;
@@ -102,7 +104,7 @@ pub(crate) fn detonate(
     let deadline = Instant::now()
         + options
             .timeout
-            .max(options.duration + std::time::Duration::from_secs(30));
+            .max(options.duration + std::time::Duration::from_secs(150));
     let mut timed_out = false;
     let mut exit = None;
 
@@ -162,10 +164,9 @@ pub(crate) fn detonate(
                 "blocked"
             }
         ),
-        "registry writes are virtualized into the box's RegHive and are not decoded".to_string(),
+        "registry writes are virtualized into the box's RegHive; the report names the HKCU keys and values the trace saw".to_string(),
         "reparse points inside the box are not enumerated; a file behind one is not reported or copied".to_string(),
         super::POLLING_CAVEAT.to_string(),
-        "ETW is not available in Sandboxie; this backend uses polling".to_string(),
         format!(
             "the box is kept at {} until it is deleted",
             paths.box_root.display()
@@ -261,6 +262,7 @@ mod tests {
         assert!(WATCH_SCRIPT.contains("ProcessId -eq $launcherPid"));
         assert!(WATCH_SCRIPT.contains("$process.ExecutablePath -eq $StartExe"));
         assert!(WATCH_SCRIPT.contains("$_.path -ne $StartExe"));
+        assert!(WATCH_SCRIPT.contains("$_.command.Contains($StartExe)"));
         assert!(!WATCH_SCRIPT.contains("$process.Name -eq 'Start.exe'"));
         assert!(
             !WATCH_SCRIPT.contains("$samplePid = $interpreterPid"),
@@ -297,7 +299,12 @@ mod tests {
     #[test]
     fn both_box_snapshots_use_the_reparse_safe_walker() {
         assert_eq!(WATCH_SCRIPT.matches("Get-BoxFile $BoxRoot").count(), 2);
-        assert!(!WATCH_SCRIPT.contains("-Recurse"));
+        let walker = WATCH_SCRIPT
+            .split("function Get-BoxFile")
+            .nth(1)
+            .and_then(|rest| rest.split("$beforeFiles").next())
+            .expect("the walker source");
+        assert!(!walker.contains("-Recurse"));
         assert!(WATCH_SCRIPT.contains("-Force"));
     }
 
@@ -321,6 +328,48 @@ mod tests {
     fn the_watch_script_does_not_follow_reparse_points() {
         assert!(WATCH_SCRIPT.contains("Get-BoxFile"));
         assert!(WATCH_SCRIPT.contains("ReparsePoint"));
+    }
+
+    #[test]
+    fn the_watcher_starts_etw_before_the_sample_and_stops_it_after_the_box() {
+        let start = WATCH_SCRIPT
+            .find("$etwActive = Start-EtwTrace")
+            .expect("the watcher starts the ETW session");
+        let launch = WATCH_SCRIPT
+            .find("$launcherProcess = Start-Process")
+            .expect("the sample launch");
+        let terminate = WATCH_SCRIPT
+            .find("\"/box:$Box\" /terminate")
+            .expect("box teardown");
+        let stop = WATCH_SCRIPT
+            .find("\nStop-EtwTrace\n")
+            .expect("the watcher stops the session");
+        assert!(
+            start < launch,
+            "the session must exist before the sample runs"
+        );
+        assert!(terminate < stop, "the box is closed before the conversion");
+    }
+
+    #[test]
+    fn the_watcher_asks_for_elevation_once_and_never_elevates_the_sample() {
+        assert_eq!(WATCH_SCRIPT.matches("-Verb RunAs").count(), 1);
+        assert!(WATCH_SCRIPT.contains("-EncodedCommand"));
+        // The elevated helper writes only under an admin-only folder.
+        assert!(WATCH_SCRIPT.contains(r"System32\LogFiles"));
+        // ETW is optional: the sample starts whether or not the session came up.
+        assert!(WATCH_SCRIPT.contains("$etwActive = Start-EtwTrace\n\n$sampleStarted = Get-Date"));
+        assert!(WATCH_SCRIPT.contains("this run used polling only"));
+    }
+
+    #[test]
+    fn the_watcher_reports_real_creations_and_maps_the_boxed_hive() {
+        // Event 12 is every file open; the report wants the real creations.
+        assert!(WATCH_SCRIPT.contains("0x1C10"));
+        assert!(!WATCH_SCRIPT.contains("$id -eq 12 -or $id -eq 30"));
+        assert!(WATCH_SCRIPT.contains("Convert-RegistryPath"));
+        assert!(WATCH_SCRIPT.contains("Sandbox_${boxUser}_${boxLeaf}"));
+        assert!(WATCH_SCRIPT.contains("Split-Path $BoxRoot -Leaf"));
     }
 
     #[test]

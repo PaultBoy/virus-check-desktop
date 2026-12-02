@@ -124,7 +124,7 @@ $etwEventCap = 2000
 function Start-EtwTrace {
     @(
         '{22FB2CD6-0E7B-422B-A0C7-2FAD1FD0E716} 0x10 0x4',
-        '{EDD08927-9CC4-4E65-B970-C2560FB5C289} 0x1C90 0x4',
+        '{EDD08927-9CC4-4E65-B970-C2560FB5C289} 0x1C10 0x4',
         '{70EB4F03-C1DE-4F73-A051-33D13D5413BD} 0x5100 0x4'
     ) | Set-Content -LiteralPath $etwProviders -Encoding ascii
 
@@ -215,7 +215,7 @@ function Parse-EtwTrace([string]$xmlPath) {
             if ([string]::IsNullOrEmpty($path)) { continue }
             $path = Convert-EtwPath $path
             if ($path -like "$out*" -or $path -like "$payload*" -or $path -like '\Device\vmsmb\*') { continue }
-            if ($id -eq 12 -or $id -eq 30) { $kind = 'file-create' }
+            if ($id -eq 30) { $kind = 'file-create' }
             elseif ($id -eq 26) { $kind = 'file-delete' }
             elseif ($id -eq 27) { $kind = 'file-rename' }
             $detail = $path

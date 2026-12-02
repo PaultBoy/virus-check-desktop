@@ -254,3 +254,4 @@ Known guest cache exclusions reduce report noise; hidden drops preserved; v0.1.2
 Fixed the Start.exe launcher guard, anchored cache exclusions, extended tolerant lists and counted budget skips; v0.1.26. See odd/tasks/detonation-timeline.md L15.
 Cache files are now inventory-only with a [cache] marker; launcher re-exec excluded by path; v0.1.27. See odd/tasks/detonation-timeline.md L16.
 ETW process/file/registry events in the Windows Sandbox guest; v0.1.28. See odd/tasks/etw-events.md.
+ETW process/file/registry events in Sandboxie through an elevated helper with one UAC prompt per run; v0.1.29. See odd/tasks/etw-events.md L4-L6.

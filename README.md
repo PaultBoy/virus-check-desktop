@@ -135,8 +135,12 @@ modal until the sandbox reports back.
 Both backends map the payload read-only (Windows Sandbox) or run it inside a
 box with network blocked by default, record processes, TCP connections, DNS
 lookups and dropped files (copied back for rescanning), and stop on a timeout.
-Registry changes are captured in Windows Sandbox only: Sandboxie virtualizes
-them into a hive this tool does not decode, and the report says so.
+File and registry events come from an ETW kernel session. In Windows Sandbox
+the session runs inside the guest; in Sandboxie the watcher stays unelevated and
+a helper asks for administrator once per run to start it, so the sample keeps
+its normal token. Sandboxie stores registry writes in the box's hive, and the
+report maps that hive path back to the HKCU key the sample used. If the prompt is
+declined, the run continues with polling and the report says ETW was not captured.
 
 The report answers what the sample did, not only what was observed: a process
 tree with command lines, a timeline ordered by milliseconds after the sample
@@ -150,11 +154,12 @@ sampling can miss events that live less than that.
 
 Caveats the report states for itself: Sandboxie shares the kernel, its process
 list is polling-based so very short-lived processes can be missed, and no
-observed behaviour is not proof of benign behaviour. In Windows Sandbox the
-disposable guest's real-time protection is turned off for the run, so the sample
-is not killed before it acts; a sample that exits immediately is reported with
-its exit code and what that code means. Delete the detonation
-workspace (its path is reported) when you are done with the samples.
+observed behaviour is not proof of benign behaviour. The Sandboxie ETW session
+needs one UAC approval per run; the report states when it was not available. In
+Windows Sandbox the disposable guest's real-time protection is turned off for
+the run, so the sample is not killed before it acts; a sample that exits
+immediately is reported with its exit code and what that code means. Delete the
+detonation workspace (its path is reported) when you are done with the samples.
 
 ## Architecture
 
