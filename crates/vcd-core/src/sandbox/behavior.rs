@@ -145,17 +145,12 @@ fn persistence_keys(
         let Some((technique, title)) = classify_persistence_key(&event.detail) else {
             continue;
         };
+        let detail = event.detail.trim_end_matches('\\');
         let pid = event
             .pid
             .map(|pid| format!(" (pid {pid})"))
             .unwrap_or_default();
-        push(
-            findings,
-            seen,
-            technique,
-            title,
-            format!("{}{pid}", event.detail),
-        );
+        push(findings, seen, technique, title, format!("{detail}{pid}"));
     }
     for change in registry_changed {
         if let Some((technique, title)) = classify_persistence_key(change) {
@@ -996,6 +991,11 @@ mod tests {
                 "registry-create",
                 7,
                 "HKCU\\Software\\Classes\\CLSID\\{ABC}\\InprocServer32",
+            ),
+            etw(
+                "registry-set",
+                7,
+                "HKCU\\Software\\Classes\\CLSID\\{ABC}\\InprocServer32\\",
             ),
             etw(
                 "registry-set",
