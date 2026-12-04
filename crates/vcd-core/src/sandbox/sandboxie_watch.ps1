@@ -929,7 +929,13 @@ $paths = @($afterFiles.Keys | Sort-Object {
     if ($relative -lt 0) { [int64]::MaxValue } else { $relative }
 })
 foreach ($path in $paths) {
-    if ($path -like '*\RegHive' -or $path -like '*\DONT-USE.TXT') { continue }
+    # The box's own root files are Sandboxie bookkeeping, not sample evidence:
+    # the hive, its transaction logs, and the shell's desktop.ini. A sample can
+    # only write under the box's drive/user subtrees, so this match stays
+    # shallow on purpose.
+    $name = [IO.Path]::GetFileName($path)
+    $atRoot = [IO.Path]::GetDirectoryName($path) -eq $BoxRoot
+    if ($atRoot -and ($name -like 'RegHive*' -or $name -eq 'desktop.ini' -or $name -eq 'DONT-USE.TXT')) { continue }
 
     $known = $beforeFiles.ContainsKey($path)
     if ($known -and $beforeFiles[$path] -eq $afterFiles[$path]) { continue }

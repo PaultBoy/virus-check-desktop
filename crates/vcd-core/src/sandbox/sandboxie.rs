@@ -469,6 +469,15 @@ mod tests {
     }
 
     #[test]
+    fn the_watch_script_ignores_the_boxes_own_root_files() {
+        assert!(WATCH_SCRIPT.contains("[IO.Path]::GetDirectoryName($path) -eq $BoxRoot"));
+        assert!(WATCH_SCRIPT.contains("$name -like 'RegHive*'"));
+        assert!(WATCH_SCRIPT.contains("$name -eq 'desktop.ini'"));
+        assert!(WATCH_SCRIPT.contains("$name -eq 'DONT-USE.TXT'"));
+        assert!(!WATCH_SCRIPT.contains("$path -like '*\\RegHive'"));
+    }
+
+    #[test]
     fn the_watch_script_reports_copy_and_hash_failures() {
         assert!(WATCH_SCRIPT.contains("copy_errors"));
         assert!(WATCH_SCRIPT.contains("hash_errors"));
