@@ -12,7 +12,8 @@ use std::thread;
 
 use vcd_core::{
     Backend, DetonateOptions, Detonation, InstallStep, ScanControl, ScanProgress, ScanReport,
-    ScanScope, Scanner, Summary, install_portable_clamav_with, install_sandboxie,
+    ScanScope, Scanner, Summary, configure_sandboxie_ui, install_portable_clamav_with,
+    install_sandboxie,
 };
 
 pub enum Command {
@@ -115,6 +116,7 @@ fn run(commands: Receiver<Command>, events: Sender<Event>, cancel: Arc<AtomicBoo
             }
             Command::InstallSandboxie => match install_sandboxie() {
                 Ok(()) => {
+                    let _ = configure_sandboxie_ui();
                     let _ = events.send(Event::SandboxieInstalled);
                 }
                 Err(error) => {

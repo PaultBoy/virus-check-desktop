@@ -18,7 +18,7 @@ use i18n::Strings;
 use vcd_core::{
     Backend, ClamavStatus, Coverage, DetonateOptions, Detonation, InstallStep, SandboxSupport,
     ScanReport, Severity, Summary, TimelineEvent, TimelineKind, Verdict, clamav_status,
-    detect_support, enable_windows_sandbox,
+    configure_sandboxie_ui, detect_support, enable_windows_sandbox,
 };
 
 use worker::{Command, Event, Worker};
@@ -126,6 +126,9 @@ struct App {
     worker: Worker,
     phase: Phase,
     files: Vec<ScanReport>,
+    /// A dropped path shown as processing until its result arrives or the scan
+    /// ends. It is separate from `files` because a report does not exist yet.
+    pending: Option<PathBuf>,
     errors: Vec<(PathBuf, String)>,
     selected: Option<usize>,
     total: usize,
@@ -171,6 +174,7 @@ impl App {
             worker: Worker::spawn(),
             phase: Phase::Idle,
             files: Vec::new(),
+            pending: None,
             errors: Vec::new(),
             selected: None,
             total: 0,
@@ -182,7 +186,13 @@ impl App {
             detonating: false,
             detonation: None,
             detonation_view: None,
-            support: detect_support(),
+            support: {
+                let support = detect_support();
+                if support.sandboxie {
+                    let _ = configure_sandboxie_ui();
+                }
+                support
+            },
             clamav: {
                 let status = clamav_status();
                 if std::env::var_os("VCD_SMOKE_NO_CLAMAV").is_some() {
@@ -229,11 +239,13 @@ impl App {
 
     fn start_file(&mut self, path: PathBuf) {
         self.reset(&path);
+        self.pending = Some(path.clone());
         self.worker.send(Command::ScanFile(path));
     }
 
     fn start_folder(&mut self, path: PathBuf) {
         self.reset(&path);
+        self.pending = Some(path.clone());
         self.worker.send(Command::ScanFolder(path));
     }
 
@@ -244,6 +256,7 @@ impl App {
 
     fn reset(&mut self, path: &Path) {
         self.files.clear();
+        self.pending = None;
         self.errors.clear();
         self.selected = None;
         self.total = 0;
@@ -280,9 +293,29 @@ impl App {
                     self.phase = Phase::Scanning;
                     self.total = total;
                 }
-                Event::File(report) => self.files.push(*report),
-                Event::Error { path, error } => self.errors.push((path, error)),
+                Event::File(report) => {
+                    let report = *report;
+                    if self
+                        .pending
+                        .as_ref()
+                        .is_some_and(|pending| pending == &report.target)
+                    {
+                        self.pending = None;
+                    }
+                    self.files.push(report);
+                }
+                Event::Error { path, error } => {
+                    if self
+                        .pending
+                        .as_ref()
+                        .is_some_and(|pending| pending == &path)
+                    {
+                        self.pending = None;
+                    }
+                    self.errors.push((path, error));
+                }
                 Event::Finished(summary) => {
+                    self.pending = None;
                     self.finished = Some(*summary);
                     self.phase = Phase::Done;
                     self.scan_elapsed = self.scan_started.map(|start| start.elapsed());
@@ -308,6 +341,7 @@ impl App {
                     }
                 }
                 Event::Failed(error) => {
+                    self.pending = None;
                     self.failure = Some(error);
                     self.phase = Phase::Idle;
                 }
@@ -719,13 +753,31 @@ impl App {
     fn results(&mut self, ui: &mut egui::Ui) {
         ui.add_space(4.0);
 
-        if self.files.is_empty() && self.errors.is_empty() {
+        if self.files.is_empty() && self.errors.is_empty() && self.pending.is_none() {
             ui.vertical_centered(|ui| {
                 ui.add_space(90.0);
                 ui.label(RichText::new(self.strings.drop_here()).size(22.0).weak());
                 ui.label(RichText::new(self.strings.or_buttons()).weak());
             });
             return;
+        }
+
+        if let Some(pending) = &self.pending {
+            let label = self.display_path(pending);
+            let label = if label.is_empty() {
+                pending
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| pending.display().to_string())
+            } else {
+                label
+            };
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(RichText::new(self.strings.processing()).strong());
+                ui.label(RichText::new(label).monospace().weak());
+            });
+            ui.add_space(4.0);
         }
 
         let row_height = ui.text_style_height(&egui::TextStyle::Monospace) + 6.0;
@@ -1130,16 +1182,39 @@ fn render_detonation(
 
     if !detonation.behaviors.is_empty() {
         ui.label(strings.behavior(detonation.behaviors.len()));
-        for finding in detonation.behaviors.iter().take(10) {
-            ui.label(
-                RichText::new(format!(
-                    "  {}  {}: {}",
-                    finding.technique,
-                    finding.title,
-                    shorten(&finding.detail, 90)
-                ))
-                .weak(),
-            );
+        let mut categories: Vec<&str> = Vec::new();
+        for finding in &detonation.behaviors {
+            let category = strings.behavior_category(&finding.technique);
+            if !categories.contains(&category) {
+                categories.push(category);
+            }
+        }
+        for category in categories {
+            ui.add_space(4.0);
+            ui.label(RichText::new(category).strong());
+            let mut described: Vec<&str> = Vec::new();
+            for finding in detonation
+                .behaviors
+                .iter()
+                .filter(|finding| strings.behavior_category(&finding.technique) == category)
+            {
+                if !described.contains(&finding.technique.as_str()) {
+                    described.push(finding.technique.as_str());
+                    ui.label(format!(
+                        "• {}",
+                        strings.behavior_description(&finding.technique)
+                    ));
+                }
+                ui.label(
+                    RichText::new(format!(
+                        "  {}  {}",
+                        finding.technique,
+                        shorten(&finding.detail, 110)
+                    ))
+                    .monospace()
+                    .weak(),
+                );
+            }
         }
         ui.label(RichText::new(strings.behavior_note()).weak());
     }

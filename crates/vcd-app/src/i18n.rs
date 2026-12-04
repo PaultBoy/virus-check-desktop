@@ -261,6 +261,138 @@ impl Strings {
         )
     }
 
+    pub fn processing(&self) -> &'static str {
+        self.pick("scanning…", "procesando…")
+    }
+
+    pub fn behavior_category(&self, technique: &str) -> &'static str {
+        let (en, es) = if technique.starts_with("T1003") {
+            ("Credentials", "Credenciales")
+        } else if technique.starts_with("T1562")
+            || technique.starts_with("T1490")
+            || technique.starts_with("T1070")
+        {
+            ("Defense evasion", "Evasión de defensas")
+        } else if technique.starts_with("T1071") || technique.starts_with("T1568") {
+            ("Network", "Red")
+        } else if technique.starts_with("T1486") || technique.starts_with("T1485") {
+            ("Impact", "Impacto")
+        } else if technique.starts_with("T1204")
+            || technique.starts_with("T1059")
+            || technique.starts_with("T1218")
+            || technique.starts_with("T1105")
+            || technique.starts_with("T1140")
+            || technique.starts_with("T1197")
+            || technique.starts_with("T1047")
+        {
+            ("Execution", "Ejecución")
+        } else if technique.starts_with("T1547")
+            || technique.starts_with("T1543")
+            || technique.starts_with("T1053")
+            || technique.starts_with("T1546")
+        {
+            ("Persistence", "Persistencia")
+        } else {
+            ("Other", "Otros")
+        };
+        self.pick(en, es)
+    }
+
+    pub fn behavior_description(&self, technique: &str) -> &'static str {
+        let (en, es) = match technique {
+            "T1486" => (
+                "encrypted or mass-modified files, compatible with ransomware",
+                "cifró o modificó archivos en masa, compatible con ransomware",
+            ),
+            "T1485" => ("deleted files in bulk", "borró archivos en masa"),
+            "T1547.001" => (
+                "configured itself to start with Windows",
+                "se configuró para arrancar con Windows",
+            ),
+            "T1547.004" => (
+                "modified Winlogon to run code at sign-in",
+                "modificó Winlogon para ejecutar código al iniciar sesión",
+            ),
+            "T1546.012" => (
+                "hijacked a program through Image File Execution Options",
+                "secuestró un programa mediante Image File Execution Options",
+            ),
+            "T1546.015" => (
+                "registered a COM component to load code",
+                "registró un componente COM para cargar código",
+            ),
+            "T1543.003" => (
+                "created or changed a Windows service",
+                "creó o modificó un servicio de Windows",
+            ),
+            "T1053.005" => (
+                "created or changed a scheduled task",
+                "creó o modificó una tarea programada",
+            ),
+            "T1546.003" => (
+                "created a permanent WMI subscription",
+                "creó una suscripción WMI permanente",
+            ),
+            "T1003.001" => (
+                "tried to dump LSASS credentials",
+                "intentó volcar credenciales de LSASS",
+            ),
+            "T1003.002" => (
+                "tried to copy SAM or registry hives",
+                "intentó copiar SAM o colmenas del registro",
+            ),
+            "T1003.003" => (
+                "tried to extract the NTDS database",
+                "intentó extraer la base de datos NTDS",
+            ),
+            "T1562.001" => (
+                "tried to disable security protections",
+                "intentó desactivar protecciones de seguridad",
+            ),
+            "T1490" => (
+                "tried to block system recovery",
+                "intentó impedir la recuperación del sistema",
+            ),
+            "T1070.001" => ("cleared event logs", "borró registros de eventos"),
+            "T1105" => (
+                "downloaded or dropped an executable or script",
+                "descargó o dejó un ejecutable o script",
+            ),
+            "T1140" => (
+                "decoded content to hide it",
+                "decodificó contenido para ocultarlo",
+            ),
+            "T1197" => ("created a BITS job", "creó un trabajo BITS"),
+            "T1047" => (
+                "created a process through WMI",
+                "creó un proceso mediante WMI",
+            ),
+            "T1059.001" => ("ran encoded PowerShell", "ejecutó PowerShell codificado"),
+            "T1204.002" => (
+                "an Office application opened a shell",
+                "una aplicación de Office abrió una shell",
+            ),
+            "T1568.002" => (
+                "generated many failed DNS lookups, compatible with a DGA",
+                "generó muchas consultas DNS fallidas, compatible con una DGA",
+            ),
+            "T1071" => (
+                "connected to a direct IP without an observed DNS answer",
+                "conectó a una IP directa sin una respuesta DNS observada",
+            ),
+            _ if technique.starts_with("T1003") => (
+                "tried to access stored credentials",
+                "intentó acceder a credenciales almacenadas",
+            ),
+            _ if technique.starts_with("T1218") => (
+                "ran content through a signed system binary",
+                "ejecutó contenido mediante un binario firmado del sistema",
+            ),
+            _ => ("observed activity", "actividad observada"),
+        };
+        self.pick(en, es)
+    }
+
     pub fn timeline_kind(&self, kind: TimelineKind) -> &'static str {
         match (self.lang, kind) {
             (Lang::En, TimelineKind::Process) => "process",
@@ -505,6 +637,17 @@ mod tests {
         assert!(en.behavior(3).contains("observed behavior"));
         assert!(es.behavior(3).contains("comportamiento observado"));
         assert_ne!(en.behavior_note(), es.behavior_note());
+        assert_eq!(en.processing(), "scanning…");
+        assert_eq!(es.processing(), "procesando…");
+        assert_eq!(en.behavior_category("T1003.001"), "Credentials");
+        assert_eq!(es.behavior_category("T1003.001"), "Credenciales");
+        assert_eq!(es.behavior_category("T1071"), "Red");
+        assert!(es.behavior_description("T1486").contains("ransomware"));
+        assert!(en.behavior_description("T1071").contains("direct IP"));
+        assert_ne!(
+            en.behavior_description("T1547.001"),
+            es.behavior_description("T1547.001")
+        );
     }
 
     #[test]

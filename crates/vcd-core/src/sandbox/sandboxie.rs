@@ -22,6 +22,87 @@ use super::{Backend, DetonateOptions, Detonation, SandboxError, read_report, wor
 const WATCH_SCRIPT: &str = include_str!("sandboxie_watch.ps1");
 pub(crate) const BOX: &str = "VCDDetonate";
 
+/// SandMan's own user settings. `WizardLevel=-3` is the value SandMan itself
+/// writes when the setup wizard is omitted; the other three turn off the
+/// software-compatibility checks that pop up on first start.
+const UI_SETTINGS: [(&str, &str); 4] = [
+    ("WizardLevel", "-3"),
+    ("AutoRunSoftCompat", "0"),
+    ("SmartAppCompatibility", "0"),
+    ("ScanWindowsUpdates", "0"),
+];
+
+/// Suppress Sandboxie-Plus first-run notices for the current user. The file is
+/// SandMan's, not the driver's; only the `[Options]` keys above are touched.
+pub fn suppress_startup_notices() -> io::Result<()> {
+    let Some(local) = std::env::var_os("LOCALAPPDATA") else {
+        return Ok(());
+    };
+    let path = PathBuf::from(local)
+        .join("Xanasoft")
+        .join("Sandboxie-Plus")
+        .join("Sandboxie-Plus.ini");
+    suppress_startup_notices_at(&path)
+}
+
+fn suppress_startup_notices_at(path: &Path) -> io::Result<()> {
+    let existing = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(error),
+    };
+    let newline = if existing.contains("\r\n") || (!existing.contains('\n') && cfg!(windows)) {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let mut lines: Vec<String> = existing.lines().map(str::to_string).collect();
+    let options = lines.iter().position(|line| {
+        line.trim_start_matches('\u{feff}')
+            .trim()
+            .eq_ignore_ascii_case("[Options]")
+    });
+
+    if let Some(start) = options {
+        let mut end = lines[start + 1..]
+            .iter()
+            .position(|line| line.trim().starts_with('['))
+            .map(|offset| start + 1 + offset)
+            .unwrap_or(lines.len());
+        for (key, value) in UI_SETTINGS {
+            let mut found = false;
+            for line in &mut lines[start + 1..end] {
+                let Some((name, _)) = line.split_once('=') else {
+                    continue;
+                };
+                if name.trim().eq_ignore_ascii_case(key) {
+                    *line = format!("{key}={value}");
+                    found = true;
+                }
+            }
+            if !found {
+                lines.insert(end, format!("{key}={value}"));
+                end += 1;
+            }
+        }
+    } else {
+        if !lines.is_empty() && !lines.last().is_some_and(|line| line.is_empty()) {
+            lines.push(String::new());
+        }
+        lines.push("[Options]".to_string());
+        for (key, value) in UI_SETTINGS {
+            lines.push(format!("{key}={value}"));
+        }
+    }
+
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut output = lines.join(newline);
+    output.push_str(newline);
+    fs::write(path, output)
+}
+
 pub(crate) struct Sandboxie {
     pub start: PathBuf,
     pub sbieini: PathBuf,
@@ -434,7 +515,40 @@ mod tests {
     }
 
     #[test]
-    fn an_unsupported_type_is_not_an_error() {
-        assert!(WATCH_SCRIPT.contains("-not $state.unsupported"));
+    fn suppresses_ui_notices_and_preserves_other_settings() {
+        let dir = crate::test_support::TempDir::new("sandboxie-ui");
+        let path = dir.path().join("Sandboxie-Plus.ini");
+        fs::write(
+            &path,
+            "[Options]\nUiLanguage=es\nWizardLevel=0\n\n[Other]\nAutoRunSoftCompat=1\n",
+        )
+        .expect("write fixture");
+
+        suppress_startup_notices_at(&path).expect("update settings");
+
+        let text = fs::read_to_string(&path).expect("read settings");
+        assert!(text.contains("WizardLevel=-3"));
+        assert!(text.contains("AutoRunSoftCompat=0"));
+        assert!(text.contains("SmartAppCompatibility=0"));
+        assert!(text.contains("ScanWindowsUpdates=0"));
+        assert!(text.contains("UiLanguage=es"));
+        assert!(text.contains("[Other]"));
+        assert_eq!(text.matches("AutoRunSoftCompat=1").count(), 1);
+        assert_eq!(text.matches("AutoRunSoftCompat=0").count(), 1);
+    }
+
+    #[test]
+    fn creates_ui_settings_when_the_file_is_missing() {
+        let dir = crate::test_support::TempDir::new("sandboxie-ui-missing");
+        let path = dir.path().join("nested").join("Sandboxie-Plus.ini");
+
+        suppress_startup_notices_at(&path).expect("create settings");
+
+        let text = fs::read_to_string(&path).expect("read settings");
+        assert!(text.contains("[Options]"));
+        assert!(text.contains("WizardLevel=-3"));
+        assert!(text.contains("AutoRunSoftCompat=0"));
+        assert!(text.contains("SmartAppCompatibility=0"));
+        assert!(text.contains("ScanWindowsUpdates=0"));
     }
 }

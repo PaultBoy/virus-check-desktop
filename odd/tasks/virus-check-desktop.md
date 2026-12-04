@@ -278,3 +278,4 @@ Closed HKCU RunOnce and IFEO WOW6432Node snapshot gaps, added curl/wget detectio
 Network behavior added: DGA-like NXDOMAIN bursts (T1568.002) and direct-IP connections without observed DNS (T1071), scoped to the sample tree and live-verified. v0.6.0. See network-behavior.md.
 Quoted regsvr32 /i:"http..." matcher closed (T5); v0.6.1. See command-line-behavior.md L8.
 Network review: Windows guest TCP/UDP report scoped to the sample tree; v0.6.2. See network-behavior.md L3.
+Sandboxie first-run notices suppressed, behavior findings grouped/described in plain language for all families, and dropped files show a processing row immediately; v0.7.0. See ux-sandboxie-behavior.md.
