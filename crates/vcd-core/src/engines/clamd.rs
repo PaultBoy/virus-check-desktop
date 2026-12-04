@@ -284,7 +284,7 @@ fn ping_daemon(config: &Path) -> bool {
 }
 
 fn process_image_name(pid: u32) -> Option<String> {
-    let output = crate::download::hidden_command("tasklist")
+    let output = crate::download::hidden_command(crate::download::system32("tasklist.exe"))
         .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
         .output()
         .ok()?;

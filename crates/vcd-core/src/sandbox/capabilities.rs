@@ -118,7 +118,7 @@ pub fn detect_support() -> SandboxSupport {
 }
 
 fn edition() -> Edition {
-    let Ok(output) = crate::download::hidden_command("reg")
+    let Ok(output) = crate::download::hidden_command(crate::download::system32("reg.exe"))
         .args([
             "query",
             r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion",

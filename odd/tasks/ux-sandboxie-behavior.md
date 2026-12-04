@@ -18,6 +18,7 @@ S5. Live verification: inspect the actual Sandboxie-Plus.ini after app startup; 
 - T2 Plain-language behavior categories and descriptions. S2. Done.
 - T3 Pending row for dropped files. S3. Done.
 - T4 Tests, docs, version, release. S1-S5. Done.
+- T5 Gentle AI review fixes and the 0.7.1 release. S1-S5. Done (0.7.1).
 
 ## Log
 
@@ -29,4 +30,6 @@ L3. Behavior UI. Every finding is grouped under a plain-language category (persi
 
 L4. Dropped-file state. `App` carries a pending path separately from scan reports; `start_file`/`start_folder` set it before dispatching the worker, and the results pane renders a spinner plus the file/folder name immediately. It clears on the matching file result, a matching read error, or scan end/failure.
 
-L5. Verified: the app startup wrote the four keys to the real `Sandboxie-Plus.ini` while preserving `UiLanguage` and the other sections; an app smoke run with a scan path exercised the startup and pending path without a crash. 202 core tests passed (2 ignored), 4 app tests, fmt, clippy. Released as v0.7.0.
+L5. Verified: the app startup wrote the four keys to the real `Sandboxie-Plus.ini` while preserving `UiLanguage` and the other sections; an app smoke run with a scan path exercised the startup and pending path without a crash. 202 core tests passed (2 ignored), 4 app tests, fmt, clippy. Released as v0.7.0 (commit a992540); assets `vcd 0.7.0` SHA-256 `cccbb637f5bc508e0c34375520bcd65a94a88f9dd388edf18954a171732b27e8` and GUI `0d0a894b5a986f117339b30ff96dcb2f45069bcaf31fdf951a8966ea8b3cb0a8`.
+
+L6. Gentle AI review of v0.7.0. Fixed in the review patch: `$processId` was undefined in the launch-window loop, so the tracked PID was never creation-time verified; the watcher now passes `$process.ProcessId` and keeps the CIM `CreationDate` for the sample and the interpreter, so a recycled PID cannot supply the exit. System binaries use absolute paths (`explorer.exe`, `taskkill.exe`, `tasklist.exe`, `reg.exe`, PowerShell); `fetch_verified` pins the installers that carry a digest and the ClamAV MSI uses it. The guest disables Defender only under `WDAGUtilityAccount` and the report states whether it took effect. The Windows Sandbox harness is a read-only mapped folder. Sandboxie `Save-State` writes a temp file and renames it, and a written-but-unreadable report is distinguished from a missing one. A `.bat`/`.cmd` path containing `%` is refused before Sandboxie's cmd launcher expands it. `.hta` and `.cpl` run through `mshta.exe` and `control.exe`, not `wscript.exe`/`cmd.exe`, in both backends. The "exited before acting" caveat also checks modified files and registry changes. Accepted residuals: TLS revocation stays disabled with pinned SHA-256 because the pinned artifacts verify and ClamAV databases are validated by libclamav; the pre-existing session-teardown concurrency advisory is unchanged; the watcher polls on a 250 ms floor rather than a period, and a process-cap or short-lived-child loss remains a sampling limit already stated by the polling caveat. Verified: 206 core tests passed (2 ignored), 4 app tests, fmt, clippy. Released as v0.7.1.

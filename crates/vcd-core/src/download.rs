@@ -47,6 +47,16 @@ pub(crate) fn system32(name: &str) -> PathBuf {
     system_directory().join(name)
 }
 
+/// A program in the Windows directory itself (for example `explorer.exe`), by
+/// absolute path for the same search-order reason as [`system32`].
+pub(crate) fn windows_dir(name: &str) -> PathBuf {
+    system_directory()
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
+        .join(name)
+}
+
 fn system_directory() -> PathBuf {
     use std::ffi::OsString;
     use std::os::windows::ffi::OsStringExt;
@@ -168,6 +178,16 @@ pub(crate) fn fetch_as(
         Some(first) => format!("download failed with {status} (curl first: {first})"),
         None => format!("download failed with {status}"),
     })
+}
+
+pub(crate) fn fetch_verified(
+    url: &str,
+    destination: &Path,
+    expected: &str,
+    what: &str,
+) -> Result<(), String> {
+    fetch(url, destination)?;
+    verify_sha256(destination, expected, what)
 }
 
 /// Refuse anything that is not the exact file this build expects. A mismatch

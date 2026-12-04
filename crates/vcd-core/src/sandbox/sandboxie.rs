@@ -151,6 +151,13 @@ pub(crate) fn detonate(
     options: &DetonateOptions,
     paths: &Sandboxie,
 ) -> Result<Detonation, SandboxError> {
+    if cmd_launcher_would_expand(sample) {
+        return Err(SandboxError::Launch(
+            "the sample path contains '%', which Sandboxie's cmd launcher would expand; rename the file or use Windows Sandbox"
+                .to_string(),
+        ));
+    }
+
     let started = Instant::now();
     let workspace = workspace_dir();
     fs::create_dir_all(&workspace)?;
@@ -162,7 +169,7 @@ pub(crate) fn detonate(
     let script = workspace.join("watch.ps1");
     fs::write(&script, WATCH_SCRIPT)?;
 
-    let status = crate::download::hidden_command("powershell")
+    let status = crate::download::hidden_command(crate::download::powershell())
         .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
         .arg(&script)
         .arg("-StartExe")
@@ -217,7 +224,16 @@ pub(crate) fn detonate(
     // A watcher that never wrote a report tells us nothing: returning an empty
     // detonation as success would look like a clean run with no evidence.
     let Some(report) = read_report(&result) else {
-        return Err(SandboxError::Launch(if timed_out {
+        let written = result.exists();
+        return Err(SandboxError::Launch(if written {
+            if timed_out {
+                "the Sandboxie watcher was stopped with a report that could not be read (malformed or too large)"
+                    .to_string()
+            } else {
+                "the Sandboxie watcher wrote a report that could not be read (malformed or too large)"
+                    .to_string()
+            }
+        } else if timed_out {
             "the Sandboxie watcher was stopped before it wrote a report".to_string()
         } else {
             "the Sandboxie watcher finished without writing a report".to_string()
@@ -341,9 +357,49 @@ fn configure_box(paths: &Sandboxie, network: bool) -> Result<(), SandboxError> {
     Ok(())
 }
 
+/// `cmd.exe` expands `%NAME%` even inside a quoted argument. A batch sample
+/// whose path contains `%` would run a different path while the report still
+/// matched the requested one, so it is refused before launch.
+fn cmd_launcher_would_expand(sample: &Path) -> bool {
+    let extension = sample
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(extension.as_str(), "bat" | "cmd") && sample.to_string_lossy().contains('%')
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_watcher_launches_each_type_through_its_own_host() {
+        assert!(WATCH_SCRIPT.contains("'control.exe'"));
+        assert!(WATCH_SCRIPT.contains("'mshta.exe'"));
+        assert!(WATCH_SCRIPT.contains("'wscript.exe'"));
+        assert!(!WATCH_SCRIPT.contains("wsf|hta"));
+    }
+
+    #[test]
+    fn the_tracked_pid_is_verified_before_its_exit_is_reported() {
+        assert!(
+            WATCH_SCRIPT.contains("Track-Process ([int]$process.ProcessId) $process.CreationDate")
+        );
+        assert!(!WATCH_SCRIPT.contains("Track-Process $trackedPid $null"));
+    }
+
+    #[test]
+    fn percent_in_a_batch_path_is_refused_before_launch() {
+        assert!(cmd_launcher_would_expand(Path::new(r"C:\samples\100%.bat")));
+        assert!(cmd_launcher_would_expand(Path::new(r"C:\samples\100%.cmd")));
+        assert!(!cmd_launcher_would_expand(Path::new(
+            r"C:\samples\100%.exe"
+        )));
+        assert!(!cmd_launcher_would_expand(Path::new(
+            r"C:\samples\100%.ps1"
+        )));
+    }
 
     #[test]
     fn the_watch_script_never_takes_start_exe_for_the_sample() {

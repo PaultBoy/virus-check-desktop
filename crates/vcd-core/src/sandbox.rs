@@ -900,8 +900,10 @@ fn detonate_windows(sample: &Path, options: &DetonateOptions) -> Result<Detonati
     let started = Instant::now();
     let workspace = workspace_dir();
     let payload = workspace.join("payload");
+    let harness = workspace.join("harness");
     let out = workspace.join("out");
     fs::create_dir_all(&payload)?;
+    fs::create_dir_all(&harness)?;
     fs::create_dir_all(&out)?;
 
     let name = sample
@@ -913,13 +915,13 @@ fn detonate_windows(sample: &Path, options: &DetonateOptions) -> Result<Detonati
         out.join("duration.txt"),
         options.duration.as_secs().to_string(),
     )?;
-    fs::write(out.join("run.ps1"), RUN_SCRIPT)?;
+    fs::write(harness.join("run.ps1"), RUN_SCRIPT)?;
 
     let wsb = workspace.join("detonation.wsb");
-    fs::write(&wsb, wsb_config(&payload, &out, options.network))?;
+    fs::write(&wsb, wsb_config(&payload, &harness, &out, options.network))?;
 
     let known_sessions = sandbox_processes();
-    Command::new("explorer.exe")
+    Command::new(crate::download::windows_dir("explorer.exe"))
         .arg(&wsb)
         .spawn()
         .map_err(|error| SandboxError::Launch(error.to_string()))?;
@@ -1092,12 +1094,16 @@ fn xml_escape(value: &str) -> String {
         .replace('"', "&quot;")
 }
 
-fn wsb_config(payload: &Path, out: &Path, network: bool) -> String {
+fn wsb_config(payload: &Path, harness: &Path, out: &Path, network: bool) -> String {
     format!(
         r#"<Configuration>
   <MappedFolders>
     <MappedFolder>
       <HostFolder>{payload}</HostFolder>
+      <ReadOnly>true</ReadOnly>
+    </MappedFolder>
+    <MappedFolder>
+      <HostFolder>{harness}</HostFolder>
       <ReadOnly>true</ReadOnly>
     </MappedFolder>
     <MappedFolder>
@@ -1109,11 +1115,12 @@ fn wsb_config(payload: &Path, out: &Path, network: bool) -> String {
   <ClipboardRedirection>Disable</ClipboardRedirection>
   <PrinterRedirection>Disable</PrinterRedirection>
   <LogonCommand>
-    <Command>powershell -NoProfile -ExecutionPolicy Bypass -File {desktop}\out\run.ps1</Command>
+    <Command>powershell -NoProfile -ExecutionPolicy Bypass -File {desktop}\harness\run.ps1</Command>
   </LogonCommand>
 </Configuration>
 "#,
         payload = xml_escape(&payload.display().to_string()),
+        harness = xml_escape(&harness.display().to_string()),
         out = xml_escape(&out.display().to_string()),
         networking = if network { "Enable" } else { "Disable" },
         desktop = SANDBOX_DESKTOP,
@@ -1188,6 +1195,8 @@ pub(crate) fn exited_before_acting(report: &SandboxReport) -> bool {
 
     descendants == 0
         && report.files_created.is_empty()
+        && report.files_modified.is_empty()
+        && report.registry_changed.is_empty()
         && !report
             .connections
             .iter()
@@ -1329,7 +1338,7 @@ impl Drop for DetonationLock {
 /// Kill our session tree, and the server behind it only when no other session is
 /// running: a concurrent detonation owns its own VM.
 fn stop_session(session: &u32, known: &[(String, u32)]) {
-    let _ = crate::download::hidden_command("taskkill")
+    let _ = crate::download::hidden_command(crate::download::system32("taskkill.exe"))
         .args(["/PID", &session.to_string(), "/T", "/F"])
         .output();
 
@@ -1351,14 +1360,14 @@ fn stop_new_sessions(known: &[(String, u32)]) {
         {
             continue;
         }
-        let _ = crate::download::hidden_command("taskkill")
+        let _ = crate::download::hidden_command(crate::download::system32("taskkill.exe"))
             .args(["/PID", &pid.to_string(), "/T", "/F"])
             .output();
     }
 }
 
 fn sandbox_processes() -> Vec<(String, u32)> {
-    let Ok(output) = crate::download::hidden_command("tasklist")
+    let Ok(output) = crate::download::hidden_command(crate::download::system32("tasklist.exe"))
         .args(["/FO", "CSV", "/NH"])
         .output()
     else {
@@ -1384,24 +1393,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn config_maps_both_folders_and_can_disable_networking() {
+    fn config_maps_the_harness_and_can_disable_networking() {
         let config = wsb_config(
             Path::new(r"C:\work\payload"),
+            Path::new(r"C:\work\harness"),
             Path::new(r"C:\work\out"),
             false,
         );
 
         assert!(config.contains(r"<HostFolder>C:\work\payload</HostFolder>"));
+        assert!(config.contains(r"<HostFolder>C:\work\harness</HostFolder>"));
         assert!(config.contains(r"<HostFolder>C:\work\out</HostFolder>"));
+        assert_eq!(
+            config.matches("<ReadOnly>true</ReadOnly>").count(),
+            2,
+            "payload and harness are read-only"
+        );
         assert!(config.contains("<Networking>Disable</Networking>"));
-        assert!(config.contains("<ReadOnly>true</ReadOnly>"));
-        assert!(config.contains(r"Desktop\out\run.ps1"));
+        assert!(config.contains(r"Desktop\harness\run.ps1"));
         assert!(config.contains("<ClipboardRedirection>Disable</ClipboardRedirection>"));
     }
 
     #[test]
     fn enabling_network_is_explicit() {
-        let config = wsb_config(Path::new("p"), Path::new("o"), true);
+        let config = wsb_config(Path::new("p"), Path::new("h"), Path::new("o"), true);
         assert!(config.contains("<Networking>Enable</Networking>"));
     }
 
@@ -1414,7 +1429,12 @@ mod tests {
 
     #[test]
     fn xml_special_characters_are_escaped() {
-        let config = wsb_config(Path::new(r"C:\a&b"), Path::new(r"C:\c<d"), false);
+        let config = wsb_config(
+            Path::new(r"C:\a&b"),
+            Path::new(r"C:\h"),
+            Path::new(r"C:\c<d"),
+            false,
+        );
         assert!(config.contains("C:\\a&amp;b"));
         assert!(config.contains("C:\\c&lt;d"));
     }
@@ -1511,12 +1531,29 @@ mod tests {
 
         report.files_created.items.push("a file".to_string());
         assert!(!exited_before_acting(&report), "a file proves it acted");
+
+        let mut modified = sample_report(Some(59));
+        modified.processes.items.truncate(1);
+        modified.files_modified.items.push("a file".to_string());
+        assert!(!exited_before_acting(&modified), "a change proves it acted");
+
+        let mut registry = sample_report(Some(59));
+        registry.processes.items.truncate(1);
+        registry.registry_changed.items.push("a key".to_string());
+        assert!(!exited_before_acting(&registry), "a key proves it acted");
     }
 
     #[test]
     fn a_late_exit_is_not_flagged() {
         assert!(!exited_before_acting(&sample_report(Some(20_000))));
         assert!(!exited_before_acting(&sample_report(None)));
+    }
+
+    #[test]
+    fn the_guest_launches_each_type_through_its_own_host() {
+        assert!(RUN_SCRIPT.contains("System32\\control.exe"));
+        assert!(RUN_SCRIPT.contains("System32\\mshta.exe"));
+        assert!(RUN_SCRIPT.contains("System32\\wscript.exe"));
     }
 
     #[test]

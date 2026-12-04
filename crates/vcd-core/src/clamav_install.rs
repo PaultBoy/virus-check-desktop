@@ -366,8 +366,7 @@ fn download_msi() -> Result<PathBuf, String> {
     let directory = download::per_run_directory("vcd-clamav")?;
     let msi = directory.join(format!("clamav-{CLAMAV_VERSION}.msi"));
 
-    let fetched = download::fetch(&msi_url(), &msi)
-        .and_then(|()| download::verify_sha256(&msi, CLAMAV_MSI_SHA256, "ClamAV MSI"));
+    let fetched = download::fetch_verified(&msi_url(), &msi, CLAMAV_MSI_SHA256, "ClamAV MSI");
 
     if let Err(error) = fetched {
         let _ = fs::remove_dir_all(&directory);

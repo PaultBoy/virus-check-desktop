@@ -425,13 +425,16 @@ Save-State | Out-Null
 
 # The guest is disposable and never touches the host: stop its real-time
 # protection so a sample is not killed before it can act. Reported as a fact
-# only when the setting actually took effect.
-try {
-    Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction Stop
-    $defender = Get-MpComputerStatus -ErrorAction Stop
-    $state.defender_disabled = -not $defender.RealTimeProtectionEnabled
-} catch {
-    $state.defender_disabled = $false
+# only when the setting actually took effect. The account check keeps a copy of
+# this script that is later found on disk from disabling protection on a host.
+if ($env:USERNAME -eq 'WDAGUtilityAccount') {
+    try {
+        Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction Stop
+        $defender = Get-MpComputerStatus -ErrorAction Stop
+        $state.defender_disabled = -not $defender.RealTimeProtectionEnabled
+    } catch {
+        $state.defender_disabled = $false
+    }
 }
 
 $beforeFiles = Snapshot-Files
@@ -460,8 +463,14 @@ $sampleStarted = Get-Date
 
 try {
     switch ($extension) {
-        { $_ -in '.exe', '.scr', '.com', '.pif', '.cpl' } {
+        { $_ -in '.exe', '.scr', '.com', '.pif' } {
             $sampleProcess = Start-Sample $sample.FullName @() $payload
+            $state.executed = $true
+        }
+        # A `.cpl` is a DLL: CreateProcess cannot load it, so the Control Panel
+        # host starts the applet inside the sandbox.
+        '.cpl' {
+            $sampleProcess = Start-Sample "$env:WINDIR\System32\control.exe" @("`"$($sample.FullName)`"") $payload
             $state.executed = $true
         }
         '.msi' {
@@ -476,8 +485,13 @@ try {
             $sampleProcess = Start-Sample "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$($sample.FullName)`"") $payload
             $state.executed = $true
         }
-        { $_ -in '.vbs', '.vbe', '.js', '.jse', '.wsf', '.hta' } {
+        { $_ -in '.vbs', '.vbe', '.js', '.jse', '.wsf' } {
             $sampleProcess = Start-Sample "$env:WINDIR\System32\wscript.exe" @("`"$($sample.FullName)`"") $payload
+            $state.executed = $true
+        }
+        '.hta' {
+            # HTA documents run under the HTML Application host, not WScript.
+            $sampleProcess = Start-Sample "$env:WINDIR\System32\mshta.exe" @("`"$($sample.FullName)`"") $payload
             $state.executed = $true
         }
         default { $state.unsupported = $extension }

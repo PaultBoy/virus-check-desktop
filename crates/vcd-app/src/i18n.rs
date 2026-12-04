@@ -544,8 +544,8 @@ impl Strings {
 
     pub fn sandboxie_install_hint(&self) -> &'static str {
         self.pick(
-            "Windows asks for administrator for PowerShell; the app then downloads the installer, checks its pinned SHA-256 and runs it silently.",
-            "Windows pide administrador para PowerShell; después la app descarga el instalador, comprueba su SHA-256 fijado y lo ejecuta en silencio.",
+            "Windows names Windows PowerShell in the UAC prompt; the app downloads the installer, checks its pinned SHA-256 and runs it silently. It installs Sandboxie's kernel driver and SbieSvc service, with the installer's own prompts suppressed.",
+            "Windows muestra Windows PowerShell en el aviso de UAC; después la app descarga el instalador, comprueba su SHA-256 fijado y lo ejecuta en silencio. Instala el driver de kernel y el servicio SbieSvc de Sandboxie, con los avisos del instalador suprimidos.",
         )
     }
 
@@ -625,8 +625,12 @@ mod tests {
         assert_eq!(en.install_sandboxie(), "Install Sandboxie-Plus…");
         assert_eq!(es.install_sandboxie(), "Instalar Sandboxie-Plus…");
         assert_ne!(en.installing_sandboxie(), es.installing_sandboxie());
-        assert!(en.sandboxie_install_hint().contains("administrator"));
-        assert!(es.sandboxie_install_hint().contains("administrador"));
+        assert!(en.sandboxie_install_hint().contains("PowerShell"));
+        assert!(es.sandboxie_install_hint().contains("PowerShell"));
+        assert!(en.sandboxie_install_hint().contains("kernel driver"));
+        assert!(es.sandboxie_install_hint().contains("driver de kernel"));
+        assert!(en.sandboxie_install_hint().contains("kernel"));
+        assert!(es.sandboxie_install_hint().contains("driver"));
     }
 
     #[test]

@@ -630,20 +630,31 @@ function Track-Process([int]$id, $created) {
 }
 
 $samplePid = $null
+$sampleCreated = $null
 $extension = [IO.Path]::GetExtension($Sample).ToLowerInvariant()
 $launcher = $null
 $launcherArgs = @()
 switch -Regex ($extension) {
-    '^\.(exe|com|scr|pif|cpl|bat|cmd)$' {
+    '^\.(exe|com|scr|pif|bat|cmd)$' {
         $launcher = Join-Path $system32 'cmd.exe'
         $launcherArgs = @('/c', "`"`"$Sample`"`"")
+    }
+    '^\.cpl$' {
+        # A .cpl is a DLL; the Control Panel host runs the applet.
+        $launcher = Join-Path $system32 'control.exe'
+        $launcherArgs = @("`"$Sample`"")
     }
     '^\.ps1$' {
         $launcher = $powershell
         $launcherArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$Sample`"")
     }
-    '^\.(vbs|vbe|js|jse|wsf|hta)$' {
+    '^\.(vbs|vbe|js|jse|wsf)$' {
         $launcher = Join-Path $system32 'wscript.exe'
+        $launcherArgs = @("`"$Sample`"")
+    }
+    '^\.hta$' {
+        # HTA documents need the HTML Application host, not WScript.
+        $launcher = Join-Path $system32 'mshta.exe'
         $launcherArgs = @("`"$Sample`"")
     }
     '^\.msi$' {
@@ -678,8 +689,9 @@ if ($null -ne $launcher) {
 # the process whose lifetime is reported. An executable is found by its image; a
 # script by the interpreter it was handed to.
 $launchDeadline = (Get-Date).AddSeconds(10)
-$expectsImage = $extension -match '^\.(exe|com|scr|pif|cpl)$'
+$expectsImage = $extension -match '^\.(exe|com|scr|pif)$'
 $interpreterPid = $null
+$interpreterCreated = $null
 while ((Get-Date) -lt $launchDeadline) {
     if ((-not $expectsImage -and $null -ne $interpreterPid) -or ($expectsImage -and $null -ne $samplePid)) {
         break
@@ -690,14 +702,18 @@ while ((Get-Date) -lt $launchDeadline) {
         if ($process.ProcessId -eq $launcherPid -or (Test-StartExe $process)) { continue }
         if ($process.ExecutablePath -eq $Sample) {
             $samplePid = [int]$process.ProcessId
+            $sampleCreated = $process.CreationDate
             $state.executed = $true
             Add-Process $process -Force
-            Track-Process $processId $process.CreationDate
+            Track-Process ([int]$process.ProcessId) $process.CreationDate
         } elseif ($process.CommandLine -and $process.CommandLine.Contains($Sample)) {
-            if ($null -eq $interpreterPid) { $interpreterPid = [int]$process.ProcessId }
+            if ($null -eq $interpreterPid) {
+                $interpreterPid = [int]$process.ProcessId
+                $interpreterCreated = $process.CreationDate
+            }
             $state.executed = $true
             Add-Process $process -Force
-            Track-Process $processId $process.CreationDate
+            Track-Process ([int]$process.ProcessId) $process.CreationDate
         }
     }
 
@@ -717,8 +733,13 @@ function Save-State([bool]$final) {
     $state.finished = $final
     $state.finished_at = (Get-Date).ToString('o')
     try {
-        [IO.File]::WriteAllText($Out, ($state | ConvertTo-Json -Depth 8), (New-Object System.Text.UTF8Encoding $false))
-    } catch { }
+        $tmp = "$Out.tmp"
+        $json = $state | ConvertTo-Json -Depth 8
+        [IO.File]::WriteAllText($tmp, $json, (New-Object System.Text.UTF8Encoding $false))
+        Move-Item -Force -LiteralPath $tmp -Destination $Out -ErrorAction Stop
+    } catch {
+        Remove-Item -Force -LiteralPath "$Out.tmp" -ErrorAction SilentlyContinue
+    }
 }
 
 while ((Get-Date) -lt $deadline) {
@@ -727,7 +748,8 @@ while ((Get-Date) -lt $deadline) {
     $trackedPid = $samplePid
     if ($null -eq $trackedPid -and $extension -notmatch '^\.msi$') { $trackedPid = $interpreterPid }
     if ($null -ne $trackedPid -and $trackedForPid -ne $trackedPid) {
-        Track-Process $trackedPid $null
+        $trackedCreated = if ($trackedPid -eq $samplePid) { $sampleCreated } else { $interpreterCreated }
+        Track-Process $trackedPid $trackedCreated
     }
     if ($null -ne $trackedPid -and $null -eq $state.sample_exit_ms) {
         $exited = if ($null -ne $trackedProcess) {
@@ -760,12 +782,18 @@ while ((Get-Date) -lt $deadline) {
         # A sample that starts after the launch window still counts.
         if ($process.ProcessId -eq $launcherPid -or (Test-StartExe $process)) { continue }
         if ($process.ExecutablePath -eq $Sample) {
-            if ($null -eq $samplePid) { $samplePid = $processId }
+            if ($null -eq $samplePid) {
+                $samplePid = $processId
+                $sampleCreated = $process.CreationDate
+            }
             $state.executed = $true
             Add-Process $process -Force
             Track-Process $processId $process.CreationDate
         } elseif ($process.CommandLine -and $process.CommandLine.Contains($Sample)) {
-            if ($null -eq $interpreterPid) { $interpreterPid = $processId }
+            if ($null -eq $interpreterPid) {
+                $interpreterPid = $processId
+                $interpreterCreated = $process.CreationDate
+            }
             $state.executed = $true
             Add-Process $process -Force
             Track-Process $processId $process.CreationDate
