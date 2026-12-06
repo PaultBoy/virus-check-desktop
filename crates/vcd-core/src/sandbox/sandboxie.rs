@@ -37,7 +37,12 @@ const UI_SETTINGS: [(&str, &str); 5] = [
 /// The same file's `[UIConfig]` section. `DisabledRecovery` is the "Disable
 /// File Recovery" toggle; the files stay in the box and the recovery log, only
 /// the popup is suppressed.
-const UI_CONFIG_SETTINGS: [(&str, &str); 1] = [("DisabledRecovery", "true")];
+const UI_CONFIG_SETTINGS: [(&str, &str); 2] = [
+    ("DisabledRecovery", "true"),
+    // Bump this when the managed settings change: it makes the file differ
+    // once, so a running SandMan is restarted to load the new values.
+    ("VcdUiRevision", "1"),
+];
 
 /// The classic SbieCtrl settings live in the driver config, not in SandMan's
 /// file. Its compatibility check defaults to on, so the Plus key alone does
@@ -55,11 +60,38 @@ pub fn suppress_startup_notices() -> io::Result<()> {
         .join("Xanasoft")
         .join("Sandboxie-Plus")
         .join("Sandboxie-Plus.ini");
-    suppress_startup_notices_at(&path)?;
+    let changed = suppress_startup_notices_at(&path)?;
     if let Some(paths) = discover() {
         suppress_classic_notices(&paths);
+        if changed {
+            restart_sandman(&paths);
+        }
     }
     Ok(())
+}
+
+/// SandMan caches `Sandboxie-Plus.ini` at startup. When the app actually
+/// changes the settings while SandMan is running, restart the tray process so
+/// the compatibility and recovery windows stay suppressed immediately.
+fn restart_sandman(paths: &Sandboxie) {
+    let sandman = paths.start.with_file_name("SandMan.exe");
+    if !sandman.is_file() || process_id("SandMan.exe").is_none() {
+        return;
+    }
+    let _ = crate::download::hidden_command(crate::download::system32("taskkill.exe"))
+        .args(["/IM", "SandMan.exe", "/F"])
+        .output();
+    let _ = Command::new(&sandman).arg("-autorun").spawn();
+}
+
+fn process_id(image: &str) -> Option<u32> {
+    let output = crate::download::hidden_command(crate::download::system32("tasklist.exe"))
+        .args(["/FI", &format!("IMAGENAME eq {image}"), "/FO", "CSV", "/NH"])
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let line = text.lines().find(|line| line.starts_with('"'))?;
+    line.split("\",\"").nth(1)?.parse().ok()
 }
 
 /// Write `SbieCtrl_AutoRunSoftCompat=n` into the current user's classic
@@ -137,7 +169,7 @@ fn classic_user_section(text: &str) -> Option<String> {
     }
 }
 
-fn suppress_startup_notices_at(path: &Path) -> io::Result<()> {
+fn suppress_startup_notices_at(path: &Path) -> io::Result<bool> {
     let existing = match fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
@@ -152,12 +184,16 @@ fn suppress_startup_notices_at(path: &Path) -> io::Result<()> {
     merge_settings(&mut lines, "[Options]", &UI_SETTINGS);
     merge_settings(&mut lines, "[UIConfig]", &UI_CONFIG_SETTINGS);
 
+    let mut output = lines.join(newline);
+    output.push_str(newline);
+    if output == existing {
+        return Ok(false);
+    }
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let mut output = lines.join(newline);
-    output.push_str(newline);
-    fs::write(path, output)
+    fs::write(path, output)?;
+    Ok(true)
 }
 
 /// Replace the listed keys inside one section, creating the section when it is
@@ -699,7 +735,14 @@ mod tests {
         )
         .expect("write fixture");
 
-        suppress_startup_notices_at(&path).expect("update settings");
+        assert!(
+            suppress_startup_notices_at(&path).expect("update settings"),
+            "the first pass changes the file"
+        );
+        assert!(
+            !suppress_startup_notices_at(&path).expect("second pass"),
+            "an unchanged file is not rewritten"
+        );
 
         let text = fs::read_to_string(&path).expect("read settings");
         assert!(text.contains("WizardLevel=-3"));
@@ -709,6 +752,7 @@ mod tests {
         assert!(text.contains("ShowRecovery=0"));
         assert!(text.contains("[UIConfig]"));
         assert!(text.contains("DisabledRecovery=true"));
+        assert!(text.contains("VcdUiRevision=1"));
         assert!(text.contains("UiLanguage=es"));
         assert!(text.contains("[Other]"));
         assert_eq!(text.matches("AutoRunSoftCompat=1").count(), 1);
@@ -774,7 +818,10 @@ mod tests {
         let dir = crate::test_support::TempDir::new("sandboxie-ui-missing");
         let path = dir.path().join("nested").join("Sandboxie-Plus.ini");
 
-        suppress_startup_notices_at(&path).expect("create settings");
+        assert!(
+            suppress_startup_notices_at(&path).expect("create settings"),
+            "a missing file is created"
+        );
 
         let text = fs::read_to_string(&path).expect("read settings");
         assert!(text.contains("[Options]"));
@@ -785,5 +832,6 @@ mod tests {
         assert!(text.contains("ShowRecovery=0"));
         assert!(text.contains("[UIConfig]"));
         assert!(text.contains("DisabledRecovery=true"));
+        assert!(text.contains("VcdUiRevision=1"));
     }
 }

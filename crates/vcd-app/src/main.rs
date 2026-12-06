@@ -1060,10 +1060,14 @@ fn timeline_time(at_ms: Option<i64>, kind: TimelineKind) -> String {
 /// did inside the container, in plain language. They sit in a tinted frame at
 /// the top of the detonation report, before the technical evidence.
 fn render_behaviors(ui: &mut egui::Ui, detonation: &Detonation, strings: &Strings) {
-    let accent = Color32::from_rgb(96, 165, 250);
+    // Theme colors only: a hardcoded fill reads as a bright card on some
+    // themes. The border and the small accent dot are enough to separate the
+    // summary without fighting the rest of the window.
+    let visuals = ui.visuals().clone();
+    let accent = visuals.hyperlink_color;
     egui::Frame::new()
-        .fill(Color32::from_rgb(26, 38, 56))
-        .stroke(egui::Stroke::new(1.0_f32, accent))
+        .fill(visuals.faint_bg_color)
+        .stroke(visuals.widgets.noninteractive.bg_stroke)
         .corner_radius(6)
         .inner_margin(egui::Margin::same(10))
         .show(ui, |ui| {
@@ -1088,7 +1092,7 @@ fn render_behaviors(ui: &mut egui::Ui, detonation: &Detonation, strings: &String
             }
             for category in categories {
                 ui.add_space(4.0);
-                ui.label(RichText::new(category).strong().color(accent));
+                ui.label(RichText::new(category).strong());
                 let mut described: Vec<&str> = Vec::new();
                 for finding in detonation
                     .behaviors
@@ -1109,7 +1113,7 @@ fn render_behaviors(ui: &mut egui::Ui, detonation: &Detonation, strings: &String
                             shorten(&finding.detail, 80)
                         ))
                         .monospace()
-                        .color(Color32::from_gray(170)),
+                        .weak(),
                     );
                 }
             }
