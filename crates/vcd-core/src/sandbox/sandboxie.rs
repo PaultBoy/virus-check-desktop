@@ -23,17 +23,30 @@ const WATCH_SCRIPT: &str = include_str!("sandboxie_watch.ps1");
 pub(crate) const BOX: &str = "VCDDetonate";
 
 /// SandMan's own user settings. `WizardLevel=-3` is the value SandMan itself
-/// writes when the setup wizard is omitted; the other three turn off the
-/// software-compatibility checks that pop up on first start.
-const UI_SETTINGS: [(&str, &str); 4] = [
+/// writes when the setup wizard is omitted; the other keys turn off the
+/// software-compatibility and recovery windows that pop up on first start or
+/// while a box is running.
+const UI_SETTINGS: [(&str, &str); 5] = [
     ("WizardLevel", "-3"),
     ("AutoRunSoftCompat", "0"),
     ("SmartAppCompatibility", "0"),
     ("ScanWindowsUpdates", "0"),
+    ("ShowRecovery", "0"),
 ];
 
-/// Suppress Sandboxie-Plus first-run notices for the current user. The file is
-/// SandMan's, not the driver's; only the `[Options]` keys above are touched.
+/// The same file's `[UIConfig]` section. `DisabledRecovery` is the "Disable
+/// File Recovery" toggle; the files stay in the box and the recovery log, only
+/// the popup is suppressed.
+const UI_CONFIG_SETTINGS: [(&str, &str); 1] = [("DisabledRecovery", "true")];
+
+/// The classic SbieCtrl settings live in the driver config, not in SandMan's
+/// file. Its compatibility check defaults to on, so the Plus key alone does
+/// not reach SbieCtrl.
+const CLASSIC_INI: &str = r"C:\Windows\Sandboxie.ini";
+
+/// Suppress Sandboxie's first-run notices for the current user. SandMan's file
+/// is per-user; SbieCtrl's key is written to its own user section when one is
+/// present.
 pub fn suppress_startup_notices() -> io::Result<()> {
     let Some(local) = std::env::var_os("LOCALAPPDATA") else {
         return Ok(());
@@ -42,7 +55,86 @@ pub fn suppress_startup_notices() -> io::Result<()> {
         .join("Xanasoft")
         .join("Sandboxie-Plus")
         .join("Sandboxie-Plus.ini");
-    suppress_startup_notices_at(&path)
+    suppress_startup_notices_at(&path)?;
+    if let Some(paths) = discover() {
+        suppress_classic_notices(&paths);
+    }
+    Ok(())
+}
+
+/// Write `SbieCtrl_AutoRunSoftCompat=n` into the current user's classic
+/// section. A missing file, section or service is not an error: the classic
+/// control is optional and this must never block a scan.
+fn suppress_classic_notices(paths: &Sandboxie) {
+    let Some(text) = read_classic_ini(Path::new(CLASSIC_INI)) else {
+        return;
+    };
+    let Some(section) = classic_user_section(&text) else {
+        return;
+    };
+    let _ = crate::download::hidden_command(&paths.sbieini)
+        .args(["set", &section, "SbieCtrl_AutoRunSoftCompat", "n"])
+        .output();
+}
+
+/// Sandboxie writes its driver config as UTF-16 LE with a BOM. Reading it as
+/// UTF-8 fails, so decode the BOM first and fall back to lossy UTF-8.
+fn read_classic_ini(path: &Path) -> Option<String> {
+    let bytes = fs::read(path).ok()?;
+    let units = |bytes: &[u8], big_endian: bool| -> String {
+        let (pairs, _) = bytes.as_chunks::<2>();
+        let units: Vec<u16> = pairs
+            .iter()
+            .map(|pair| {
+                if big_endian {
+                    u16::from_be_bytes(*pair)
+                } else {
+                    u16::from_le_bytes(*pair)
+                }
+            })
+            .collect();
+        String::from_utf16_lossy(&units)
+    };
+    if bytes.starts_with(&[0xFF, 0xFE]) {
+        Some(units(&bytes[2..], false))
+    } else if bytes.starts_with(&[0xFE, 0xFF]) {
+        Some(units(&bytes[2..], true))
+    } else {
+        Some(String::from_utf8_lossy(&bytes).into_owned())
+    }
+}
+
+/// The classic control stores its settings in a `[UserSettings_...]` section.
+/// Prefer the one that already carries the SbieCtrl agent; a single other
+/// SbieCtrl section is accepted, several are not guessed between.
+fn classic_user_section(text: &str) -> Option<String> {
+    let mut current = None;
+    let mut candidates: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if let Some(name) = trimmed
+            .strip_prefix('[')
+            .and_then(|line| line.strip_suffix(']'))
+        {
+            current = Some(name.to_string());
+            continue;
+        }
+        let Some(current) = &current else {
+            continue;
+        };
+        let lower = trimmed.to_ascii_lowercase();
+        if lower.starts_with("sbiectrl_autostartagent=") {
+            return Some(current.clone());
+        }
+        if lower.starts_with("sbiectrl_") && !candidates.contains(current) {
+            candidates.push(current.clone());
+        }
+    }
+    if candidates.len() == 1 {
+        candidates.pop()
+    } else {
+        None
+    }
 }
 
 fn suppress_startup_notices_at(path: &Path) -> io::Result<()> {
@@ -57,19 +149,32 @@ fn suppress_startup_notices_at(path: &Path) -> io::Result<()> {
         "\n"
     };
     let mut lines: Vec<String> = existing.lines().map(str::to_string).collect();
-    let options = lines.iter().position(|line| {
+    merge_settings(&mut lines, "[Options]", &UI_SETTINGS);
+    merge_settings(&mut lines, "[UIConfig]", &UI_CONFIG_SETTINGS);
+
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut output = lines.join(newline);
+    output.push_str(newline);
+    fs::write(path, output)
+}
+
+/// Replace the listed keys inside one section, creating the section when it is
+/// absent. Other keys and sections are left untouched.
+fn merge_settings(lines: &mut Vec<String>, section: &str, settings: &[(&str, &str)]) {
+    let start = lines.iter().position(|line| {
         line.trim_start_matches('\u{feff}')
             .trim()
-            .eq_ignore_ascii_case("[Options]")
+            .eq_ignore_ascii_case(section)
     });
-
-    if let Some(start) = options {
+    if let Some(start) = start {
         let mut end = lines[start + 1..]
             .iter()
             .position(|line| line.trim().starts_with('['))
             .map(|offset| start + 1 + offset)
             .unwrap_or(lines.len());
-        for (key, value) in UI_SETTINGS {
+        for (key, value) in settings {
             let mut found = false;
             for line in &mut lines[start + 1..end] {
                 let Some((name, _)) = line.split_once('=') else {
@@ -89,18 +194,11 @@ fn suppress_startup_notices_at(path: &Path) -> io::Result<()> {
         if !lines.is_empty() && !lines.last().is_some_and(|line| line.is_empty()) {
             lines.push(String::new());
         }
-        lines.push("[Options]".to_string());
-        for (key, value) in UI_SETTINGS {
+        lines.push(section.to_string());
+        for (key, value) in settings {
             lines.push(format!("{key}={value}"));
         }
     }
-
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let mut output = lines.join(newline);
-    output.push_str(newline);
-    fs::write(path, output)
 }
 
 pub(crate) struct Sandboxie {
@@ -335,13 +433,13 @@ pub(crate) fn detonate(
 
 /// Create or update the box, set network policy, and empty it before the run.
 fn configure_box(paths: &Sandboxie, network: bool) -> Result<(), SandboxError> {
-    for (key, value) in [
-        ("Enabled", "y"),
-        ("AllowNetworkAccess", if network { "y" } else { "n" }),
-    ] {
-        let output = crate::download::hidden_command(&paths.sbieini)
-            .args(["set", BOX, key, value])
-            .output()?;
+    for (key, value) in box_settings(network) {
+        let mut command = crate::download::hidden_command(&paths.sbieini);
+        command.args(["set", BOX, key]);
+        if let Some(value) = value {
+            command.arg(value);
+        }
+        let output = command.output()?;
         if !output.status.success() {
             return Err(SandboxError::Io(io::Error::other(format!(
                 "SbieIni could not set {key}"
@@ -355,6 +453,18 @@ fn configure_box(paths: &Sandboxie, network: bool) -> Result<(), SandboxError> {
         .status();
 
     Ok(())
+}
+
+/// The box's own policy. `RecoverFolder` is removed on purpose: the watcher
+/// copies dropped files out of the box, and leaving the default recovery
+/// folders makes Sandboxie offer a recovery window for every sample that
+/// writes to the Desktop or Documents.
+fn box_settings(network: bool) -> [(&'static str, Option<&'static str>); 3] {
+    [
+        ("Enabled", Some("y")),
+        ("AllowNetworkAccess", Some(if network { "y" } else { "n" })),
+        ("RecoverFolder", None),
+    ]
 }
 
 /// `cmd.exe` expands `%NAME%` even inside a quoted argument. A batch sample
@@ -596,10 +706,67 @@ mod tests {
         assert!(text.contains("AutoRunSoftCompat=0"));
         assert!(text.contains("SmartAppCompatibility=0"));
         assert!(text.contains("ScanWindowsUpdates=0"));
+        assert!(text.contains("ShowRecovery=0"));
+        assert!(text.contains("[UIConfig]"));
+        assert!(text.contains("DisabledRecovery=true"));
         assert!(text.contains("UiLanguage=es"));
         assert!(text.contains("[Other]"));
         assert_eq!(text.matches("AutoRunSoftCompat=1").count(), 1);
         assert_eq!(text.matches("AutoRunSoftCompat=0").count(), 1);
+    }
+
+    #[test]
+    fn the_classic_user_section_is_found_by_its_agent_key() {
+        let text = "[GlobalSettings]\n\n[UserSettings_A]\nBoxGrouping=:DefaultBox\n\n[UserSettings_B]\nSbieCtrl_AutoStartAgent=SandMan.exe -autorun\nSbieCtrl_Other=1\n";
+        assert_eq!(
+            classic_user_section(text).as_deref(),
+            Some("UserSettings_B")
+        );
+    }
+
+    #[test]
+    fn the_classic_ini_is_decoded_from_utf16() {
+        let dir = crate::test_support::TempDir::new("sandboxie-classic-utf16");
+        let path = dir.path().join("Sandboxie.ini");
+        let text = "[UserSettings_X]\nSbieCtrl_AutoStartAgent=SandMan.exe -autorun\n";
+        let mut bytes = vec![0xFF, 0xFE];
+        for unit in text.encode_utf16() {
+            bytes.extend_from_slice(&unit.to_le_bytes());
+        }
+        fs::write(&path, bytes).expect("write fixture");
+
+        let decoded = read_classic_ini(&path).expect("decode");
+        assert_eq!(
+            classic_user_section(&decoded).as_deref(),
+            Some("UserSettings_X")
+        );
+    }
+
+    #[test]
+    fn a_single_classic_user_section_needs_no_agent_key() {
+        let text = "[UserSettings_A]\nSbieCtrl_ShowTray=1\n";
+        assert_eq!(
+            classic_user_section(text).as_deref(),
+            Some("UserSettings_A")
+        );
+    }
+
+    #[test]
+    fn several_classic_user_sections_without_the_agent_key_are_not_guessed() {
+        let text = "[UserSettings_A]\nSbieCtrl_ShowTray=1\n[UserSettings_B]\nSbieCtrl_ShowTray=0\n";
+        assert_eq!(classic_user_section(text), None);
+    }
+
+    #[test]
+    fn the_box_drops_its_recover_folders() {
+        let settings = box_settings(false);
+        assert!(
+            settings
+                .iter()
+                .any(|(key, value)| *key == "RecoverFolder" && value.is_none()),
+            "a recovery folder makes Sandboxie offer a recovery window"
+        );
+        assert!(settings.contains(&("AllowNetworkAccess", Some("n"))));
     }
 
     #[test]
@@ -615,5 +782,8 @@ mod tests {
         assert!(text.contains("AutoRunSoftCompat=0"));
         assert!(text.contains("SmartAppCompatibility=0"));
         assert!(text.contains("ScanWindowsUpdates=0"));
+        assert!(text.contains("ShowRecovery=0"));
+        assert!(text.contains("[UIConfig]"));
+        assert!(text.contains("DisabledRecovery=true"));
     }
 }
