@@ -22,8 +22,9 @@ pub(crate) mod test_support;
 
 pub use sandbox::{
     Backend, BehaviorFinding, DetonateOptions, Detonation, Edition, ProcessTreeLine, SandboxError,
-    SandboxFileEvent, SandboxSupport, TimelineEvent, TimelineKind, configure_sandboxie_ui,
-    detect_support, detonate, detonate_with, enable_windows_sandbox, install_sandboxie,
+    SandboxFileEvent, SandboxSupport, TimelineEvent, TimelineKind, configure_sandboxie_now,
+    configure_sandboxie_ui, detect_support, detonate, detonate_with, enable_windows_sandbox,
+    install_sandboxie,
 };
 
 pub use clamav_install::{

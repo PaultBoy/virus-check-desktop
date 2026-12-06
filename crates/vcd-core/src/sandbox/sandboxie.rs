@@ -78,6 +78,39 @@ pub fn suppress_startup_notices() -> io::Result<()> {
     Ok(())
 }
 
+/// Force the settings and restart both Sandboxie UIs. The elevated helper uses
+/// this inside Windows Sandbox, where the UI can run at a higher integrity
+/// level than the scanner and ignore the ordinary configuration path.
+pub fn suppress_startup_notices_now() -> io::Result<()> {
+    let Some(paths) = discover() else {
+        return Ok(());
+    };
+    let Some(local) = std::env::var_os("LOCALAPPDATA") else {
+        return Ok(());
+    };
+    let path = PathBuf::from(local)
+        .join("Xanasoft")
+        .join("Sandboxie-Plus")
+        .join("Sandboxie-Plus.ini");
+    let _ = suppress_startup_notices_at(&path);
+    let _ = suppress_classic_notices(&paths);
+    // Do not respawn from an elevated helper: the new UI would inherit the
+    // elevated token. Closing the UI is enough; Start.exe and SbieSvc still
+    // detonate, and the next UI launch reads the settings.
+    stop_sandboxie_ui();
+    Ok(())
+}
+
+fn stop_sandboxie_ui() {
+    for image in ["SandMan.exe", "SbieCtrl.exe"] {
+        if process_id(image).is_some() {
+            let _ = crate::download::hidden_command(crate::download::system32("taskkill.exe"))
+                .args(["/IM", image, "/F"])
+                .output();
+        }
+    }
+}
+
 /// SandMan caches `Sandboxie-Plus.ini` at startup. When the app actually
 /// changes the settings while SandMan is running, restart the tray process so
 /// the compatibility and recovery windows stay suppressed immediately.

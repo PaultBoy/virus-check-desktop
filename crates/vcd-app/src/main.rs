@@ -18,7 +18,7 @@ use i18n::Strings;
 use vcd_core::{
     Backend, ClamavStatus, Coverage, DetonateOptions, Detonation, InstallStep, SandboxSupport,
     ScanReport, Severity, Summary, TimelineEvent, TimelineKind, Verdict, clamav_status,
-    configure_sandboxie_ui, detect_support, enable_windows_sandbox,
+    configure_sandboxie_now, configure_sandboxie_ui, detect_support, enable_windows_sandbox,
 };
 
 use worker::{Command, Event, Worker};
@@ -26,6 +26,18 @@ use worker::{Command, Event, Worker};
 static APP_STARTED: AtomicBool = AtomicBool::new(false);
 
 fn main() -> eframe::Result {
+    // Elevated helper for Windows Sandbox: the guest's Sandboxie UI can run at
+    // high integrity, so the normal user-level process cannot close or restart
+    // it. This mode does only that and exits without opening the window.
+    if std::env::args_os().any(|arg| arg == "--configure-sandboxie") {
+        let _ = configure_sandboxie_now();
+        for _ in 0..4 {
+            let _ = close_sandboxie_notices();
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        return Ok(());
+    }
+
     let wgpu_error = match run(eframe::Renderer::Wgpu) {
         Ok(()) => return Ok(()),
         Err(error) => error.to_string(),
@@ -50,6 +62,24 @@ fn main() -> eframe::Result {
             Ok(())
         }
     }
+}
+
+/// Ask for elevation once per app start in Windows Sandbox. The elevated
+/// instance only configures Sandboxie, closes its first-run dialogs, and exits.
+fn launch_elevated_sandboxie_setup() {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let exe = exe.display().to_string().replace('\'', "''");
+    let script = format!(
+        "Start-Process -FilePath '{exe}' -ArgumentList '--configure-sandboxie' -Verb RunAs -WindowStyle Hidden"
+    );
+    let powershell = std::env::var_os("SystemRoot")
+        .map(|root| PathBuf::from(root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe"))
+        .unwrap_or_else(|| PathBuf::from("powershell.exe"));
+    let _ = std::process::Command::new(powershell)
+        .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
+        .spawn();
 }
 
 fn run(renderer: eframe::Renderer) -> eframe::Result {
@@ -158,6 +188,7 @@ struct App {
     smoke_deadline: Option<std::time::Instant>,
     sandboxie_retry: Option<std::time::Instant>,
     notice_check: Option<std::time::Instant>,
+    elevated_setup_launched: bool,
 }
 
 impl App {
@@ -224,6 +255,7 @@ impl App {
                 .then(|| std::time::Instant::now() + Duration::from_secs(smoke_seconds)),
             sandboxie_retry: None,
             notice_check: None,
+            elevated_setup_launched: false,
         };
 
         app.show_clamav_prompt = !app.clamav.available();
@@ -1007,7 +1039,11 @@ impl eframe::App for App {
             .notice_check
             .is_none_or(|last| last.elapsed() >= Duration::from_secs(1))
         {
-            close_sandboxie_notices();
+            let blocked = close_sandboxie_notices();
+            if blocked && !self.elevated_setup_launched && is_windows_sandbox_user() {
+                launch_elevated_sandboxie_setup();
+                self.elevated_setup_launched = true;
+            }
             self.notice_check = Some(std::time::Instant::now());
         }
 
@@ -1478,15 +1514,20 @@ unsafe extern "system" {
 }
 
 /// Sandboxie's own UI can already be open before this app configures it. Close
-/// its first-run compatibility and recovery dialogs while the app runs; the
-/// settings above are the primary suppression, this is the safety net.
-fn close_sandboxie_notices() {
+/// its first-run compatibility and recovery dialogs while the app runs. Returns
+/// true when a matching dialog exists but could not be reached: that happens
+/// when the Sandboxie UI runs at a higher integrity level, and the caller then
+/// asks for elevation once.
+fn close_sandboxie_notices() -> bool {
+    let mut blocked = false;
     unsafe {
-        EnumWindows(close_notice_window, 0);
+        EnumWindows(close_notice_window, &mut blocked as *mut bool as isize);
     }
+    blocked
 }
 
-unsafe extern "system" fn close_notice_window(window: *mut std::ffi::c_void, _: isize) -> i32 {
+unsafe extern "system" fn close_notice_window(window: *mut std::ffi::c_void, lparam: isize) -> i32 {
+    let blocked = unsafe { &mut *(lparam as *mut bool) };
     if unsafe { IsWindowVisible(window) } == 0 {
         return 1;
     }
@@ -1501,10 +1542,16 @@ unsafe extern "system" fn close_notice_window(window: *mut std::ffi::c_void, _: 
     }
     let mut pid = 0u32;
     unsafe { GetWindowThreadProcessId(window, &mut pid) };
-    if !is_sandboxie_process(pid) {
+    let Some(path) = process_path(pid) else {
+        *blocked = true;
+        return 1;
+    };
+    if !is_sandboxie_path(&path) {
         return 1;
     }
-    unsafe { PostMessageW(window, WM_CLOSE, 0, 0) };
+    if unsafe { PostMessageW(window, WM_CLOSE, 0, 0) } == 0 {
+        *blocked = true;
+    }
     1
 }
 
@@ -1516,27 +1563,33 @@ fn is_sandboxie_notice(title: &str) -> bool {
         "recuperación",
         "recuperacion",
     ];
-    // The process check keeps this narrow: only SandMan/SbieCtrl windows
-    // reach this function, so a broad word is safe here.
     NOTICES.iter().any(|notice| title.contains(notice))
 }
 
-fn is_sandboxie_process(pid: u32) -> bool {
+fn is_sandboxie_path(path: &str) -> bool {
+    let path = path.to_ascii_lowercase();
+    path.ends_with("sandman.exe") || path.ends_with("sbicctrl.exe")
+}
+
+fn process_path(pid: u32) -> Option<String> {
     let mut buffer = [0u16; 1024];
     let mut size = buffer.len() as u32;
     unsafe {
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if process.is_null() {
-            return false;
+            return None;
         }
         let ok = QueryFullProcessImageNameW(process, 0, buffer.as_mut_ptr(), &mut size);
         CloseHandle(process);
         if ok == 0 {
-            return false;
+            return None;
         }
     }
-    let path = String::from_utf16_lossy(&buffer[..size as usize]).to_ascii_lowercase();
-    path.ends_with("sandman.exe") || path.ends_with("sbicctrl.exe")
+    Some(String::from_utf16_lossy(&buffer[..size as usize]))
+}
+
+fn is_windows_sandbox_user() -> bool {
+    std::env::var("USERNAME").is_ok_and(|user| user.eq_ignore_ascii_case("WDAGUtilityAccount"))
 }
 
 #[cfg(test)]

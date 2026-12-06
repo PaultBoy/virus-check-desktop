@@ -33,6 +33,7 @@ mod sandboxie_install;
 pub use behavior::BehaviorFinding;
 pub use capabilities::{Backend, Edition, SandboxSupport, detect_support, enable_windows_sandbox};
 pub use sandboxie::suppress_startup_notices as configure_sandboxie_ui;
+pub use sandboxie::suppress_startup_notices_now as configure_sandboxie_now;
 pub use sandboxie_install::install as install_sandboxie;
 
 const RUN_SCRIPT: &str = include_str!("sandbox/run.ps1");
