@@ -670,6 +670,9 @@ pub fn detonate_with(
     let mut detonation = match backend {
         Backend::WindowsSandbox => detonate_windows(sample, options)?,
         Backend::Sandboxie => {
+            // An app started before Sandboxie was installed still has to
+            // suppress its windows before the first detonation.
+            let _ = sandboxie::suppress_startup_notices();
             let paths = sandboxie::discover().ok_or_else(|| {
                 SandboxError::Launch(
                     "Sandboxie-Plus is not installed (Start.exe not found)".to_string(),

@@ -156,6 +156,7 @@ struct App {
     smoke_detonate: bool,
     smoke_backend: Option<Backend>,
     smoke_deadline: Option<std::time::Instant>,
+    sandboxie_retry: Option<std::time::Instant>,
 }
 
 impl App {
@@ -188,9 +189,10 @@ impl App {
             detonation_view: None,
             support: {
                 let support = detect_support();
-                if support.sandboxie {
-                    let _ = configure_sandboxie_ui();
-                }
+                // Configure on install files, not on the service: Sandboxie
+                // may be installed but not started yet, and the first start
+                // would then show its windows before any scan.
+                let _ = configure_sandboxie_ui();
                 support
             },
             clamav: {
@@ -219,6 +221,7 @@ impl App {
             smoke_backend,
             smoke_deadline: smoke
                 .then(|| std::time::Instant::now() + Duration::from_secs(smoke_seconds)),
+            sandboxie_retry: None,
         };
 
         app.show_clamav_prompt = !app.clamav.available();
@@ -981,6 +984,18 @@ impl App {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.drain_events();
+
+        // Sandboxie can be installed or started after this app in a disposable
+        // guest. Re-check and apply the settings while support is still off.
+        if !self.support.sandboxie
+            && self
+                .sandboxie_retry
+                .is_none_or(|last| last.elapsed() >= Duration::from_secs(10))
+        {
+            let _ = configure_sandboxie_ui();
+            self.support = detect_support();
+            self.sandboxie_retry = Some(std::time::Instant::now());
+        }
 
         if self.busy() {
             ctx.request_repaint_after(Duration::from_millis(120));

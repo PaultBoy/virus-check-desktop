@@ -26,12 +26,16 @@ pub(crate) const BOX: &str = "VCDDetonate";
 /// writes when the setup wizard is omitted; the other keys turn off the
 /// software-compatibility and recovery windows that pop up on first start or
 /// while a box is running.
-const UI_SETTINGS: [(&str, &str); 5] = [
+const UI_SETTINGS: [(&str, &str); 6] = [
     ("WizardLevel", "-3"),
     ("AutoRunSoftCompat", "0"),
     ("SmartAppCompatibility", "0"),
     ("ScanWindowsUpdates", "0"),
     ("ShowRecovery", "0"),
+    // Simple View does not create the "Disable File Recovery" action, so
+    // DisabledRecovery alone is not enough there; queue the notification
+    // instead of opening the recovery window.
+    ("InstantRecovery", "0"),
 ];
 
 /// The same file's `[UIConfig]` section. `DisabledRecovery` is the "Disable
@@ -53,6 +57,9 @@ const CLASSIC_INI: &str = r"C:\Windows\Sandboxie.ini";
 /// is per-user; SbieCtrl's key is written to its own user section when one is
 /// present.
 pub fn suppress_startup_notices() -> io::Result<()> {
+    let Some(paths) = discover() else {
+        return Ok(());
+    };
     let Some(local) = std::env::var_os("LOCALAPPDATA") else {
         return Ok(());
     };
@@ -61,11 +68,12 @@ pub fn suppress_startup_notices() -> io::Result<()> {
         .join("Sandboxie-Plus")
         .join("Sandboxie-Plus.ini");
     let changed = suppress_startup_notices_at(&path)?;
-    if let Some(paths) = discover() {
-        suppress_classic_notices(&paths);
-        if changed {
-            restart_sandman(&paths);
-        }
+    let classic_changed = suppress_classic_notices(&paths);
+    if changed {
+        restart_sandman(&paths);
+    }
+    if classic_changed {
+        restart_sbicctrl(&paths);
     }
     Ok(())
 }
@@ -97,16 +105,64 @@ fn process_id(image: &str) -> Option<u32> {
 /// Write `SbieCtrl_AutoRunSoftCompat=n` into the current user's classic
 /// section. A missing file, section or service is not an error: the classic
 /// control is optional and this must never block a scan.
-fn suppress_classic_notices(paths: &Sandboxie) {
-    let Some(text) = read_classic_ini(Path::new(CLASSIC_INI)) else {
-        return;
+fn suppress_classic_notices(paths: &Sandboxie) -> bool {
+    let section = read_classic_ini(Path::new(CLASSIC_INI))
+        .and_then(|text| classic_user_section(&text))
+        .or_else(|| service_user_section(paths));
+    let Some(section) = section else {
+        return false;
     };
-    let Some(section) = classic_user_section(&text) else {
-        return;
-    };
-    let _ = crate::download::hidden_command(&paths.sbieini)
-        .args(["set", &section, "SbieCtrl_AutoRunSoftCompat", "n"])
+    let current = crate::download::hidden_command(&paths.sbieini)
+        .args(["query", &section, "SbieCtrl_AutoRunSoftCompat"])
         .output();
+    if current.is_ok_and(|output| {
+        String::from_utf8_lossy(&output.stdout)
+            .trim()
+            .eq_ignore_ascii_case("n")
+    }) {
+        return false;
+    }
+    crate::download::hidden_command(&paths.sbieini)
+        .args(["set", &section, "SbieCtrl_AutoRunSoftCompat", "n"])
+        .output()
+        .is_ok_and(|output| output.status.success())
+}
+
+/// The classic control reads its compatibility key at startup. If it was
+/// already open when the app set the key, restart it so the window closes.
+fn restart_sbicctrl(paths: &Sandboxie) {
+    let sbie = paths.start.with_file_name("SbieCtrl.exe");
+    if !sbie.is_file() || process_id("SbieCtrl.exe").is_none() {
+        return;
+    }
+    let _ = crate::download::hidden_command(crate::download::system32("taskkill.exe"))
+        .args(["/IM", "SbieCtrl.exe", "/F"])
+        .output();
+    let _ = Command::new(&sbie).spawn();
+}
+
+/// A fresh guest may not have the classic user section in the file yet. The
+/// service knows the current user's section name, so ask it instead of
+/// guessing between users.
+fn service_user_section(paths: &Sandboxie) -> Option<String> {
+    let output = crate::download::hidden_command(&paths.sbieini)
+        .args(["query", "*"])
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    single_user_section(&text)
+}
+
+fn single_user_section(text: &str) -> Option<String> {
+    let mut sections = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("UserSettings_"));
+    let first = sections.next()?.to_string();
+    if sections.next().is_some() {
+        return None;
+    }
+    Some(first)
 }
 
 /// Sandboxie writes its driver config as UTF-16 LE with a BOM. Reading it as
@@ -750,6 +806,7 @@ mod tests {
         assert!(text.contains("SmartAppCompatibility=0"));
         assert!(text.contains("ScanWindowsUpdates=0"));
         assert!(text.contains("ShowRecovery=0"));
+        assert!(text.contains("InstantRecovery=0"));
         assert!(text.contains("[UIConfig]"));
         assert!(text.contains("DisabledRecovery=true"));
         assert!(text.contains("VcdUiRevision=1"));
@@ -784,6 +841,21 @@ mod tests {
             classic_user_section(&decoded).as_deref(),
             Some("UserSettings_X")
         );
+    }
+
+    #[test]
+    fn a_single_service_user_section_is_used() {
+        let text = "GlobalSettings\nUserSettings_ABC\nDefaultBox\n";
+        assert_eq!(
+            single_user_section(text).as_deref(),
+            Some("UserSettings_ABC")
+        );
+    }
+
+    #[test]
+    fn several_service_user_sections_are_not_guessed() {
+        let text = "UserSettings_A\nUserSettings_B\n";
+        assert_eq!(single_user_section(text), None);
     }
 
     #[test]
@@ -830,6 +902,7 @@ mod tests {
         assert!(text.contains("SmartAppCompatibility=0"));
         assert!(text.contains("ScanWindowsUpdates=0"));
         assert!(text.contains("ShowRecovery=0"));
+        assert!(text.contains("InstantRecovery=0"));
         assert!(text.contains("[UIConfig]"));
         assert!(text.contains("DisabledRecovery=true"));
         assert!(text.contains("VcdUiRevision=1"));
