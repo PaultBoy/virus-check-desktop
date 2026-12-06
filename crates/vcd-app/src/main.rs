@@ -1056,6 +1056,69 @@ fn timeline_time(at_ms: Option<i64>, kind: TimelineKind) -> String {
     }
 }
 
+/// The behavior findings are the part a person reads first: what the sample
+/// did inside the container, in plain language. They sit in a tinted frame at
+/// the top of the detonation report, before the technical evidence.
+fn render_behaviors(ui: &mut egui::Ui, detonation: &Detonation, strings: &Strings) {
+    let accent = Color32::from_rgb(96, 165, 250);
+    egui::Frame::new()
+        .fill(Color32::from_rgb(26, 38, 56))
+        .stroke(egui::Stroke::new(1.0_f32, accent))
+        .corner_radius(6)
+        .inner_margin(egui::Margin::same(10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("●").color(accent).size(14.0));
+                ui.label(
+                    RichText::new(strings.behavior(detonation.behaviors.len()))
+                        .strong()
+                        .size(16.0),
+                );
+            });
+            ui.label(RichText::new(strings.behavior_intro()).weak());
+            ui.add_space(4.0);
+
+            let mut categories: Vec<&str> = Vec::new();
+            for finding in &detonation.behaviors {
+                let category = strings.behavior_category(&finding.technique);
+                if !categories.contains(&category) {
+                    categories.push(category);
+                }
+            }
+            for category in categories {
+                ui.add_space(4.0);
+                ui.label(RichText::new(category).strong().color(accent));
+                let mut described: Vec<&str> = Vec::new();
+                for finding in detonation
+                    .behaviors
+                    .iter()
+                    .filter(|finding| strings.behavior_category(&finding.technique) == category)
+                {
+                    if !described.contains(&finding.technique.as_str()) {
+                        described.push(finding.technique.as_str());
+                        ui.label(format!(
+                            "• {}",
+                            strings.behavior_description(&finding.technique)
+                        ));
+                    }
+                    ui.label(
+                        RichText::new(format!(
+                            "  {}  {}",
+                            finding.technique,
+                            shorten(&finding.detail, 80)
+                        ))
+                        .monospace()
+                        .color(Color32::from_gray(170)),
+                    );
+                }
+            }
+            ui.add_space(4.0);
+            ui.label(RichText::new(strings.behavior_note()).weak().italics());
+        });
+    ui.add_space(6.0);
+}
+
 fn render_detonation(
     ui: &mut egui::Ui,
     detonation: &Detonation,
@@ -1066,13 +1129,16 @@ fn render_detonation(
     ui.label(RichText::new(strings.detonation_title()).strong());
     ui.label(format!(
         "{}: {}",
-        strings.backend(),
-        detonation.backend.as_str()
-    ));
-    ui.label(format!(
-        "{}: {}",
         strings.sample(),
         detonation.sample.display()
+    ));
+    if !detonation.behaviors.is_empty() {
+        render_behaviors(ui, detonation, strings);
+    }
+    ui.label(format!(
+        "{}: {}",
+        strings.backend(),
+        detonation.backend.as_str()
     ));
     ui.label(strings.executed(
         detonation.executed,
@@ -1178,45 +1244,6 @@ fn render_detonation(
                 .weak(),
             );
         }
-    }
-
-    if !detonation.behaviors.is_empty() {
-        ui.label(strings.behavior(detonation.behaviors.len()));
-        let mut categories: Vec<&str> = Vec::new();
-        for finding in &detonation.behaviors {
-            let category = strings.behavior_category(&finding.technique);
-            if !categories.contains(&category) {
-                categories.push(category);
-            }
-        }
-        for category in categories {
-            ui.add_space(4.0);
-            ui.label(RichText::new(category).strong());
-            let mut described: Vec<&str> = Vec::new();
-            for finding in detonation
-                .behaviors
-                .iter()
-                .filter(|finding| strings.behavior_category(&finding.technique) == category)
-            {
-                if !described.contains(&finding.technique.as_str()) {
-                    described.push(finding.technique.as_str());
-                    ui.label(format!(
-                        "• {}",
-                        strings.behavior_description(&finding.technique)
-                    ));
-                }
-                ui.label(
-                    RichText::new(format!(
-                        "  {}  {}",
-                        finding.technique,
-                        shorten(&finding.detail, 110)
-                    ))
-                    .monospace()
-                    .weak(),
-                );
-            }
-        }
-        ui.label(RichText::new(strings.behavior_note()).weak());
     }
 
     if !detonation.dns.is_empty() {

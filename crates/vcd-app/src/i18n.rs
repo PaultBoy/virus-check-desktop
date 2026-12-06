@@ -254,6 +254,13 @@ impl Strings {
         }
     }
 
+    pub fn behavior_intro(&self) -> &'static str {
+        self.pick(
+            "what the sample did inside the container, in plain language",
+            "qué hizo la muestra dentro del contenedor, en lenguaje sencillo",
+        )
+    }
+
     pub fn behavior_note(&self) -> &'static str {
         self.pick(
             "observations, not a verdict; benign software can do the same",
@@ -641,6 +648,7 @@ mod tests {
         assert!(en.behavior(3).contains("observed behavior"));
         assert!(es.behavior(3).contains("comportamiento observado"));
         assert_ne!(en.behavior_note(), es.behavior_note());
+        assert_ne!(en.behavior_intro(), es.behavior_intro());
         assert_eq!(en.processing(), "scanning…");
         assert_eq!(es.processing(), "procesando…");
         assert_eq!(en.behavior_category("T1003.001"), "Credentials");

@@ -11,6 +11,7 @@ S2. The detonation UI groups every behavior finding by plain-language category (
 S3. A file or folder dropped for scanning appears immediately as a pending row with a spinner and a processing label, before the scanner finishes. The row is removed when its result arrives or the scan ends/fails.
 S4. Tests cover the INI merge, the behavior category/description strings in both languages, and the pending state is exercised by the existing scan flow.
 S5. Live verification: inspect the actual Sandboxie-Plus.ini after app startup; run the app with a scan smoke hook if available; run fmt/clippy/tests.
+S6. In the detonation report, the behavior summary (categories and descriptions) is the first content block after the sample line, before the process tree and other technical evidence, inside a bordered tinted panel that separates it from the rest.
 
 ## Tasks
 
@@ -20,6 +21,7 @@ S5. Live verification: inspect the actual Sandboxie-Plus.ini after app startup; 
 - T4 Tests, docs, version, release. S1-S5. Done.
 - T5 Gentle AI review fixes and the 0.7.1 release. S1-S5. Done (0.7.1).
 - T6 SbieCtrl compatibility and recovery windows. S1. Done (0.7.3).
+- T7 Behavior summary at the top of the detonation report, highlighted. S6. Done (0.7.4).
 
 ## Log
 
@@ -38,4 +40,6 @@ L6. Gentle AI review of v0.7.0. Fixed in the review patch: `$processId` was unde
 L7. Live Sandboxie probe after the review patch: `vcd detonate "$env:TEMP\vcd-probe.cmd" --backend sandboxie` ran the `.cmd` sample (`executed=yes`, 27 s). The probe exposed the box's own root files (`RegHive*` and `desktop.ini`) being listed as files the sample created. The watcher now excludes only the box root's `RegHive*`, `desktop.ini` and `DONT-USE.TXT`; the same probe then reported `files_created=0`, `files_modified=0`, no behavior findings. 207 core tests passed (2 ignored). Released as v0.7.2 (tag `v0.7.2`, commit 1e4fa33), CI run 47409299976 passed; `vcd.exe` SHA-256 `462da526b703544c8b7d09ce3f8643c52b802a3c2714c96478d7bfe2c7da3094` (18,682,880 bytes) and `virus-check-desktop.exe` SHA-256 `b9256070c9a9057809f28e5d04b9e03c9c5e203b8776814c0147f63979f83e70` (28,903,424 bytes).
 
 L8. The SbieCtrl "Software Compatibility" window still appeared because the classic control reads `SbieCtrl_AutoRunSoftCompat` from the UTF-16 `C:\Windows\Sandboxie.ini`, not from SandMan's file, and its default is on; launching `SbieCtrl.exe` reproduced the window deterministically. The app now finds the current `[UserSettings_...]` section (the one carrying `SbieCtrl_AutoStartAgent`) and writes `n` there. The recovery window is covered by `[UIConfig] DisabledRecovery=true` and `[Options] ShowRecovery=0` in Sandboxie-Plus.ini, and `configure_box` now removes the box's `RecoverFolder` entries so Sandboxie does not offer to recover files the sample writes; the watcher copies dropped files out of the box itself. Verified: the app writes both the Plus keys and the classic key on startup; `SbieCtrl.exe` opens no windows afterwards; a live Sandboxie detonation leaves `SbieIni query VCDDetonate RecoverFolder` empty. 212 core tests passed (2 ignored), fmt and clippy clean. Released as v0.7.3 (tag `v0.7.3`, commit 6539948), CI run 47681832677 passed; `vcd.exe` SHA-256 `5f2a791b220e395357fe29942fd25920283a6a97652687cccc4d5f0da6e775a2` (18,681,344 bytes) and `virus-check-desktop.exe` SHA-256 `87f1a26c38bd330356bc4b5085b3d757e16fd5106206d73bb2a2febc83cc9754` (28,910,592 bytes).
+
+L9. User request: "Un cambio a la interfaz: Me gustaría que la muestra/descripción de comportamiento del malware en el contenedor estuviera al principio del reporte del contenedor, en vez de al final. También me gustaría que estuviera mejor resaltada visualmente, para que sea fácil de distinguir del resto". The behavior summary moved from the end of the detonation report to the first content block after the sample line, before the process tree and technical evidence, inside a bordered navy panel with a blue accent heading. Verified with a Startup-folder `.cmd` sample that produces two T1547.001 findings: the smoke window shows "comportamiento observado (2)" at the top, before "árbol de procesos". 212 core tests passed (2 ignored), fmt and clippy clean. Released as v0.7.4.
 
