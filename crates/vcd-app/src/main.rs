@@ -157,6 +157,7 @@ struct App {
     smoke_backend: Option<Backend>,
     smoke_deadline: Option<std::time::Instant>,
     sandboxie_retry: Option<std::time::Instant>,
+    notice_check: Option<std::time::Instant>,
 }
 
 impl App {
@@ -222,6 +223,7 @@ impl App {
             smoke_deadline: smoke
                 .then(|| std::time::Instant::now() + Duration::from_secs(smoke_seconds)),
             sandboxie_retry: None,
+            notice_check: None,
         };
 
         app.show_clamav_prompt = !app.clamav.available();
@@ -997,6 +999,18 @@ impl eframe::App for App {
             self.sandboxie_retry = Some(std::time::Instant::now());
         }
 
+        // Fallback for a guest where Sandboxie's own UI was already running:
+        // close its first-run dialogs as they appear. The config above should
+        // prevent them; this makes the current session quiet even when it did
+        // not.
+        if self
+            .notice_check
+            .is_none_or(|last| last.elapsed() >= Duration::from_secs(1))
+        {
+            close_sandboxie_notices();
+            self.notice_check = Some(std::time::Instant::now());
+        }
+
         if self.busy() {
             ctx.request_repaint_after(Duration::from_millis(120));
         }
@@ -1433,5 +1447,117 @@ fn human_size(bytes: u64) -> String {
         format!("{bytes} B")
     } else {
         format!("{value:.1} {} ({bytes} bytes)", UNITS[unit])
+    }
+}
+
+const WM_CLOSE: u32 = 0x0010;
+const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+
+unsafe extern "system" {
+    fn EnumWindows(
+        callback: unsafe extern "system" fn(*mut std::ffi::c_void, isize) -> i32,
+        lparam: isize,
+    ) -> i32;
+    fn GetWindowTextW(window: *mut std::ffi::c_void, text: *mut u16, max: i32) -> i32;
+    fn IsWindowVisible(window: *mut std::ffi::c_void) -> i32;
+    fn GetWindowThreadProcessId(window: *mut std::ffi::c_void, pid: *mut u32) -> u32;
+    fn PostMessageW(
+        window: *mut std::ffi::c_void,
+        message: u32,
+        wparam: usize,
+        lparam: isize,
+    ) -> i32;
+    fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut std::ffi::c_void;
+    fn QueryFullProcessImageNameW(
+        process: *mut std::ffi::c_void,
+        flags: u32,
+        name: *mut u16,
+        size: *mut u32,
+    ) -> i32;
+    fn CloseHandle(object: *mut std::ffi::c_void) -> i32;
+}
+
+/// Sandboxie's own UI can already be open before this app configures it. Close
+/// its first-run compatibility and recovery dialogs while the app runs; the
+/// settings above are the primary suppression, this is the safety net.
+fn close_sandboxie_notices() {
+    unsafe {
+        EnumWindows(close_notice_window, 0);
+    }
+}
+
+unsafe extern "system" fn close_notice_window(window: *mut std::ffi::c_void, _: isize) -> i32 {
+    if unsafe { IsWindowVisible(window) } == 0 {
+        return 1;
+    }
+    let mut text = [0u16; 256];
+    let length = unsafe { GetWindowTextW(window, text.as_mut_ptr(), text.len() as i32) };
+    if length <= 0 {
+        return 1;
+    }
+    let title = String::from_utf16_lossy(&text[..length as usize]).to_ascii_lowercase();
+    if !is_sandboxie_notice(&title) {
+        return 1;
+    }
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(window, &mut pid) };
+    if !is_sandboxie_process(pid) {
+        return 1;
+    }
+    unsafe { PostMessageW(window, WM_CLOSE, 0, 0) };
+    1
+}
+
+fn is_sandboxie_notice(title: &str) -> bool {
+    const NOTICES: [&str; 5] = [
+        "compatibility",
+        "compatibilidad",
+        "recovery",
+        "recuperación",
+        "recuperacion",
+    ];
+    // The process check keeps this narrow: only SandMan/SbieCtrl windows
+    // reach this function, so a broad word is safe here.
+    NOTICES.iter().any(|notice| title.contains(notice))
+}
+
+fn is_sandboxie_process(pid: u32) -> bool {
+    let mut buffer = [0u16; 1024];
+    let mut size = buffer.len() as u32;
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return false;
+        }
+        let ok = QueryFullProcessImageNameW(process, 0, buffer.as_mut_ptr(), &mut size);
+        CloseHandle(process);
+        if ok == 0 {
+            return false;
+        }
+    }
+    let path = String::from_utf16_lossy(&buffer[..size as usize]).to_ascii_lowercase();
+    path.ends_with("sandman.exe") || path.ends_with("sbicctrl.exe")
+}
+
+#[cfg(test)]
+mod notice_tests {
+    use super::is_sandboxie_notice;
+
+    #[test]
+    fn compat_and_recovery_titles_are_recognized() {
+        assert!(is_sandboxie_notice("software compatibility"));
+        assert!(is_sandboxie_notice("compatibilidad de software"));
+        assert!(is_sandboxie_notice("quick recovery"));
+        assert!(is_sandboxie_notice("recuperación rápida"));
+        assert!(is_sandboxie_notice("file recovery"));
+        assert!(is_sandboxie_notice("recovery"));
+        assert!(is_sandboxie_notice("recuperación"));
+    }
+
+    #[test]
+    fn unrelated_titles_are_ignored() {
+        assert!(!is_sandboxie_notice("sandboxie-plus v1.19.1"));
+        assert!(!is_sandboxie_notice("sandboxie-plus settings"));
+        assert!(!is_sandboxie_notice("virus check desktop"));
     }
 }
