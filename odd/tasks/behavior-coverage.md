@@ -187,4 +187,9 @@ process's own executable (any `.exe` sample running from a user folder). It now
 accepts only `.dll`/`.ocx` shared modules. Verified: the probe without rundll32
 leaves no dialog and reports 21 findings across 9 families, the benign probe
 stays at zero, 226 core tests (2 ignored), 9 app tests, fmt and clippy clean.
-Released as v0.7.17.
+Released as v0.7.17 (tag `v0.7.17`, commit bc5abd1), CI run 47913235648 passed;
+`vcd.exe` SHA-256
+`0fe6e0eff5c5f41440c0472071ee986bc104b42aa4ba41ea275092521b0d527a` (18,745,344
+bytes) and `virus-check-desktop.exe` SHA-256
+`ef906d5a253a90db956709ce29e9eab22b7d0a64697ba9bbb91fce944eb89252` (28,979,712
+bytes).
