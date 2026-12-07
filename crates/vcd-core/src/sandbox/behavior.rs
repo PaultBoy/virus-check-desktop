@@ -127,8 +127,6 @@ pub(super) fn analyze_with_connections(
     findings
 }
 
-/// The sample tree, used for the process-based rules: a process started during
-/// the run but outside the sample's lineage is not the sample's behavior.
 /// An ETW event belongs to the sample when its PID is in the sample tree. An
 /// empty scope means the report had no process list at all; keep the event
 /// rather than silently dropping all evidence. Snapshot events without a PID
@@ -140,6 +138,8 @@ fn event_in_scope(event: &SandboxEtwEvent, scope: &HashSet<u32>) -> bool {
     event.pid.is_none_or(|pid| scope.contains(&pid))
 }
 
+/// The sample tree, used for the process-based rules: a process started during
+/// the run but outside the sample's lineage is not the sample's behavior.
 fn process_scope(processes: &[SandboxProcess], sample_pid: Option<u32>) -> HashSet<u32> {
     let Some(root) = sample_pid else {
         return processes.iter().map(|process| process.pid).collect();
