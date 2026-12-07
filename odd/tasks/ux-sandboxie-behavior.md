@@ -17,6 +17,7 @@ S8. The app configures the Sandboxie installation it can see even before its ser
 S9. While the app runs, it terminates SandMan.exe or SbieCtrl.exe when one of their "Software Compatibility", "Quick Recovery", "File Recovery" or "Recovery" dialogs (English and Spanish titles) is visible. Closing only the dialog let the UI reopen it; the Sandboxie UI is not needed for detonation. When the process cannot be opened, the elevated helper path is used.
 S10. In a Windows Sandbox guest, when a matching Sandboxie dialog exists but cannot be reached (the UI runs at a higher integrity level), the app launches itself elevated with `--configure-sandboxie`. The elevated instance writes the settings, stops SandMan/SbieCtrl without respawning them elevated, and closes the dialogs; it runs once per app start after the UAC prompt.
 S11. SbieCtrl is only the classic tray UI; the sandbox is SbieSvc plus the driver and Start.exe. The app never respawns SbieCtrl: it stops it when the classic key changes or one of its notice dialogs is visible, and prefers the service's current user section when writing the key.
+S12. While the app runs it terminates SbieCtrl.exe by process name every second, independent of window titles; if it cannot, it uses the elevated helper. The container is unaffected: SbieSvc, the driver and Start.exe keep detonating.
 
 ## Tasks
 
@@ -33,6 +34,7 @@ S11. SbieCtrl is only the classic tray UI; the sandbox is SbieSvc plus the drive
 - T11 Elevated helper for a high-integrity Sandboxie UI in Windows Sandbox. S10. Done (0.7.8).
 - T12 Terminate the Sandboxie UI process that owns the dialog. S9. Done (0.7.9).
 - T13 Stop SbieCtrl without respawning it; service-first classic section. S11. Done (0.7.10).
+- T14 Stop SbieCtrl by process name every second. S12. Done (0.7.11).
 
 ## Log
 
@@ -65,4 +67,6 @@ L13. User report: "Siguen apareciendo las ventanas. Está todo limpio en mi inst
 L14. User clarification: the windows are on the Windows Sandbox guest desktop, not the host. The previous closer only posted `WM_CLOSE`, so SandMan/SbieCtrl could reopen the dialog. The closer now opens the owning process with `PROCESS_TERMINATE` and terminates it; the Sandboxie UI is not needed for detonation. When the process cannot be opened or terminated, the caller marks the dialog blocked and the elevated helper path runs. Verified on the host: SbieCtrl with "Software Compatibility" was restarted by the settings and the process no longer showed the dialog. 214 core tests (2 ignored) and 6 app tests passed; fmt and clippy clean. Released as v0.7.9 (tag `v0.7.9`, commit 1a006a8), CI run 47812162678 passed; `vcd.exe` SHA-256 `018e76b1dafdd85707f5330c795e9485a9c7390219f0d68baa2ba0214d93d580` (18,719,232 bytes) and `virus-check-desktop.exe` SHA-256 `ff0d2f4761d34c046758d97e8bf4e8f9560d5af0860c7144029a50719f918098` (28,946,944 bytes).
 
 L15. User: "Las ventanas son de SbieCtrl.exe. Desconozco si el contenedor seguirá funcionando sin ese proceso." SbieCtrl is only the classic tray UI; SbieSvc and the driver keep the sandbox, and Start.exe launches the sample. The app now stops SbieCtrl instead of restarting it when the classic key changes (the old restart could reopen the dialog), prefers the service's current user section, and terminates SbieCtrl when a notice window appears. Verified: SbieCtrl stopped; a Sandboxie detonation then ran with `Executed yes` and no SbieCtrl process. 214 core tests (2 ignored) and 6 app tests passed; fmt and clippy clean. Released as v0.7.10 (tag `v0.7.10`, commit 8b8fc91), CI run 47818959765 passed; `vcd.exe` SHA-256 `d04cecf8777f65039af3eabc4e03038e235ca540d03f885ba09c88a05b77cdfe` (18,717,696 bytes) and `virus-check-desktop.exe` SHA-256 `6b649ee80cd903e9713d65f7c42132c2a1ac8b67371f0482d2ed776e260319ed` (28,946,432 bytes).
+
+L16. User report: "No has conseguido nada: SbieCtrl.exe sigue cargando, y las ventanas no se cierran". The app now terminates SbieCtrl.exe by process name every second while it runs, independent of the window title, and falls back to the elevated helper when it cannot. Verified on the host: SbieCtrl was stopped within three seconds, and a Sandboxie detonation without SbieCtrl still reported `Executed yes`. 214 core tests (2 ignored) and 6 app tests passed; fmt and clippy clean. Released as v0.7.11.
 

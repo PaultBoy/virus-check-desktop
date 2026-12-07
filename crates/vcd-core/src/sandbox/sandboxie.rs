@@ -73,7 +73,7 @@ pub fn suppress_startup_notices() -> io::Result<()> {
         restart_sandman(&paths);
     }
     if classic_changed {
-        stop_sbicctrl(&paths);
+        let _ = stop_sbicctrl(&paths);
     }
     Ok(())
 }
@@ -166,14 +166,25 @@ fn suppress_classic_notices(paths: &Sandboxie) -> bool {
 /// The classic control reads its compatibility key at startup. It is only the
 /// tray UI; the sandbox is SbieSvc plus the driver and Start.exe, so stop it
 /// instead of respawning it. The next manual launch reads the key.
-fn stop_sbicctrl(paths: &Sandboxie) {
+fn stop_sbicctrl(paths: &Sandboxie) -> bool {
     let sbie = paths.start.with_file_name("SbieCtrl.exe");
     if !sbie.is_file() || process_id("SbieCtrl.exe").is_none() {
-        return;
+        return true;
     }
-    let _ = crate::download::hidden_command(crate::download::system32("taskkill.exe"))
+    crate::download::hidden_command(crate::download::system32("taskkill.exe"))
         .args(["/IM", "SbieCtrl.exe", "/F"])
-        .output();
+        .output()
+        .is_ok_and(|output| output.status.success())
+}
+
+/// Stop the classic control from the app process. Returns false when it is
+/// running but cannot be stopped, which means it is above this process's
+/// integrity and the elevated helper is needed.
+pub fn stop_sbie_ctrl() -> bool {
+    let Some(paths) = discover() else {
+        return true;
+    };
+    stop_sbicctrl(&paths)
 }
 
 /// A fresh guest may not have the classic user section in the file yet. The

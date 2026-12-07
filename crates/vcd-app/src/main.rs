@@ -19,6 +19,7 @@ use vcd_core::{
     Backend, ClamavStatus, Coverage, DetonateOptions, Detonation, InstallStep, SandboxSupport,
     ScanReport, Severity, Summary, TimelineEvent, TimelineKind, Verdict, clamav_status,
     configure_sandboxie_now, configure_sandboxie_ui, detect_support, enable_windows_sandbox,
+    stop_sbie_ctrl,
 };
 
 use worker::{Command, Event, Worker};
@@ -93,7 +94,7 @@ fn run(renderer: eframe::Renderer) -> eframe::Result {
     };
 
     eframe::run_native(
-        "Virus Check Desktop",
+        concat!("Virus Check Desktop ", env!("CARGO_PKG_VERSION")),
         options,
         Box::new(|cc| {
             APP_STARTED.store(true, Ordering::SeqCst);
@@ -1039,8 +1040,9 @@ impl eframe::App for App {
             .notice_check
             .is_none_or(|last| last.elapsed() >= Duration::from_secs(1))
         {
+            let stopped = stop_sbie_ctrl();
             let blocked = close_sandboxie_notices();
-            if blocked && !self.elevated_setup_launched && is_windows_sandbox_user() {
+            if (!stopped || blocked) && !self.elevated_setup_launched && is_windows_sandbox_user() {
                 launch_elevated_sandboxie_setup();
                 self.elevated_setup_launched = true;
             }
