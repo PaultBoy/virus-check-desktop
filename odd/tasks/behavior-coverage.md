@@ -206,4 +206,9 @@ a `SetValueKey` whose key handle predates the trace becomes
 keyword, so it stays on the smaller trace. Verified: a 30 s run now reports the
 Run key and AppInit from 15 ETW events with no error; the standard probe
 reports 9 families; 227 core tests (2 ignored), 9 app tests, fmt and clippy
-clean. Released as v0.7.18.
+clean. Released as v0.7.18 (tag `v0.7.18`, commit 5700a38), CI run 47917015320
+passed; `vcd.exe` SHA-256
+`4763c5783d490a723acfc79881771e1ecfb5a3cab3d91b2331f9b5cd74f742d0` (18,745,344
+bytes) and `virus-check-desktop.exe` SHA-256
+`22c3fed8b0cdaf72124ab4439b7e7b0779e4aafa34beaea16fc30e62569bdabe` (28,980,224
+bytes).
