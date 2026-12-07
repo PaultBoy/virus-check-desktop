@@ -75,9 +75,12 @@ fn launch_elevated_sandboxie_setup() {
     let script = format!(
         "Start-Process -FilePath '{exe}' -ArgumentList '--configure-sandboxie' -Verb RunAs -WindowStyle Hidden"
     );
-    let powershell = std::env::var_os("SystemRoot")
-        .map(|root| PathBuf::from(root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe"))
-        .unwrap_or_else(|| PathBuf::from("powershell.exe"));
+    // `SystemRoot` is an environment value a user can override; resolving the
+    // interpreter through it would hand the elevated helper a binary of their
+    // choosing. The system directory comes from the OS instead.
+    let Some(powershell) = system_powershell() else {
+        return;
+    };
     let _ = std::process::Command::new(powershell)
         .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
         .spawn();
@@ -1508,6 +1511,20 @@ unsafe extern "system" {
         size: *mut u32,
     ) -> i32;
     fn CloseHandle(object: *mut std::ffi::c_void) -> i32;
+    fn GetSystemDirectoryW(buffer: *mut u16, size: u32) -> u32;
+    fn GetUserNameW(buffer: *mut u16, size: *mut u32) -> i32;
+}
+
+/// Resolve `powershell.exe` through the OS system directory. `SystemRoot` is a
+/// user-overridable environment value; the API path cannot be redirected.
+fn system_powershell() -> Option<PathBuf> {
+    let mut buffer = [0u16; 260];
+    let length = unsafe { GetSystemDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) };
+    if length == 0 || length as usize >= buffer.len() {
+        return None;
+    }
+    let system = String::from_utf16_lossy(&buffer[..length as usize]);
+    Some(PathBuf::from(system).join(r"WindowsPowerShell\v1.0\powershell.exe"))
 }
 
 /// Sandboxie's own UI can already be open before this app configures it. Close
@@ -1558,7 +1575,7 @@ fn is_sandboxie_notice(title: &str) -> bool {
 
 fn is_sandboxie_path(path: &str) -> bool {
     let path = path.to_ascii_lowercase();
-    path.ends_with("sandman.exe") || path.ends_with("sbicctrl.exe")
+    path.ends_with("sandman.exe") || path.ends_with("sbiectrl.exe")
 }
 
 /// `Some(false)` means the window belongs to another process; `None` means the
@@ -1592,12 +1609,41 @@ fn terminate_sandboxie_process(pid: u32) -> Option<bool> {
 }
 
 fn is_windows_sandbox_user() -> bool {
-    std::env::var("USERNAME").is_ok_and(|user| user.eq_ignore_ascii_case("WDAGUtilityAccount"))
+    let mut buffer = [0u16; 257];
+    let mut length = buffer.len() as u32;
+    let ok = unsafe { GetUserNameW(buffer.as_mut_ptr(), &mut length) };
+    if ok == 0 || length == 0 {
+        return false;
+    }
+    let name = String::from_utf16_lossy(&buffer[..length.saturating_sub(1) as usize]);
+    name.eq_ignore_ascii_case("WDAGUtilityAccount")
 }
 
 #[cfg(test)]
 mod notice_tests {
-    use super::is_sandboxie_notice;
+    use super::{is_sandboxie_notice, is_sandboxie_path, system_powershell};
+
+    #[test]
+    fn sandboxie_ui_paths_are_recognized() {
+        assert!(is_sandboxie_path(
+            r"C:\Program Files\Sandboxie-Plus\SandMan.exe"
+        ));
+        assert!(is_sandboxie_path(
+            r"C:\Program Files\Sandboxie-Plus\SbieCtrl.exe"
+        ));
+        assert!(!is_sandboxie_path(r"C:\Windows\System32\notepad.exe"));
+    }
+
+    #[test]
+    fn the_elevated_interpreter_is_resolved_through_the_system_directory() {
+        let path = system_powershell().expect("system directory");
+        assert!(path.is_absolute(), "{}", path.display());
+        assert!(
+            path.ends_with(r"WindowsPowerShell\v1.0\powershell.exe"),
+            "{}",
+            path.display()
+        );
+    }
 
     #[test]
     fn compat_and_recovery_titles_are_recognized() {
