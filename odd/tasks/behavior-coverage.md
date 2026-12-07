@@ -150,4 +150,11 @@ there. Verified: Sandboxie probe 21 findings across 10 families; Windows Sandbox
 probe 17 findings including AppInit, where wscript exited in 14 ms because the
 guest's Defender stayed on and removed the script (the report states that
 caveat); benign probe 0. 225 core tests (2 ignored), 9 app tests, fmt and clippy
-clean. Released as v0.7.15.
+clean. Released as v0.7.15 (tag `v0.7.15`, commit a79c28b) manually because
+GitHub Actions was in a major outage: the main push recorded a startup_failure
+and the tag created no run. Built with `cargo build --release --locked` from the
+tagged commit; `vcd.exe` SHA-256
+`c1e9716fc37172fe048187b743e0fe7d087c3a2948da27fa731008610f1488e2` (18,742,272
+bytes) and `virus-check-desktop.exe` SHA-256
+`8fd7cd1eee7b526b9873bb28538e9955fa88191bfe543be08cb8ba07f772ad92` (28,976,640
+bytes).
