@@ -170,4 +170,9 @@ still the only event reported as a key creation. The trace ring grew to 256 MB
 because the extra opens make the XML roughly four times larger. Verified: the
 Sandboxie probe now reports T1546.010 with the box path; the Windows Sandbox
 probe still reports it; the benign probe stays at zero; 226 core tests (2
-ignored), 9 app tests, fmt and clippy clean. Released as v0.7.16.
+ignored), 9 app tests, fmt and clippy clean. Released as v0.7.16 (tag
+`v0.7.16`, commit 8f446b8), CI run 47908100518 passed; `vcd.exe` SHA-256
+`9196399cbfa44665a5423b1e2fee152eecda884e6d014e442b03cc64945192ef` (18,745,344
+bytes) and `virus-check-desktop.exe` SHA-256
+`467fb8aa1916056aa2c1b341883faec7bc500cc4ed892e892c767931578f3255` (28,979,712
+bytes).
