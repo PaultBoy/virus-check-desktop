@@ -278,6 +278,7 @@ impl Strings {
         } else if technique.starts_with("T1562")
             || technique.starts_with("T1490")
             || technique.starts_with("T1070")
+            || technique.starts_with("T1014")
         {
             ("Defense evasion", "Evasión de defensas")
         } else if technique.starts_with("T1071") || technique.starts_with("T1568") {
@@ -329,8 +330,12 @@ impl Strings {
                 "registró un componente COM para cargar código",
             ),
             "T1543.003" => (
-                "created or changed a Windows service",
-                "creó o modificó un servicio de Windows",
+                "created or changed a Windows service or driver",
+                "creó o modificó un servicio o driver de Windows",
+            ),
+            "T1014" => (
+                "dropped a kernel driver, which can hide files, processes or registry keys",
+                "dejó un driver de kernel, que puede ocultar archivos, procesos o claves del registro",
             ),
             "T1053.005" => (
                 "created or changed a scheduled task",
@@ -654,8 +659,11 @@ mod tests {
         assert_eq!(en.behavior_category("T1003.001"), "Credentials");
         assert_eq!(es.behavior_category("T1003.001"), "Credenciales");
         assert_eq!(es.behavior_category("T1071"), "Red");
+        assert_eq!(en.behavior_category("T1014"), "Defense evasion");
         assert!(es.behavior_description("T1486").contains("ransomware"));
         assert!(en.behavior_description("T1071").contains("direct IP"));
+        assert!(en.behavior_description("T1543.003").contains("driver"));
+        assert!(es.behavior_description("T1014").contains("driver"));
         assert_ne!(
             en.behavior_description("T1547.001"),
             es.behavior_description("T1547.001")

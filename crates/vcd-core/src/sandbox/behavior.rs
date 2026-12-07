@@ -97,6 +97,7 @@ pub(super) fn analyze_with_connections(
         network.dns_telemetry,
     );
     dropped_executables(&mut findings, &mut seen, etw_events);
+    dropped_drivers(&mut findings, &mut seen, etw_events);
 
     findings
 }
@@ -229,6 +230,16 @@ fn classify_persistence_key(detail: &str) -> Option<(&'static str, &'static str)
     }
     if lower.contains("\\clsid\\") && has_key_path(&lower, "\\inprocserver32") {
         return Some(("T1546.015", "COM InprocServer32 hijack"));
+    }
+    if lower.contains("\\system\\currentcontrolset\\services\\")
+        || lower.contains("\\system\\controlset001\\services\\")
+    {
+        // The sandbox's own service and driver are harness, not sample
+        // behavior; the box creates/updates them around every run.
+        if lower.contains("\\services\\sbiesvc") || lower.contains("\\services\\sbiedrv") {
+            return None;
+        }
+        return Some(("T1543.003", "Windows service or driver key"));
     }
     let defender = lower.contains("\\windows defender")
         && [
@@ -428,6 +439,32 @@ fn command_lines(
                 seen,
                 "T1218.011",
                 "Rundll32 proxy execution",
+                detail.clone(),
+            );
+        }
+        if name == "rundll32.exe"
+            && (lower.contains("\\temp\\")
+                || lower.contains("\\appdata\\")
+                || lower.contains("\\users\\public\\"))
+        {
+            push(
+                findings,
+                seen,
+                "T1218.011",
+                "Rundll32 proxy execution",
+                detail.clone(),
+            );
+        }
+        if name == "sc.exe"
+            && lower.split_whitespace().any(|word| {
+                word.eq_ignore_ascii_case("create") || word.eq_ignore_ascii_case("config")
+            })
+        {
+            push(
+                findings,
+                seen,
+                "T1543.003",
+                "Windows service",
                 detail.clone(),
             );
         }
@@ -801,7 +838,14 @@ fn dropped_executables(
     etw_events: &[SandboxEtwEvent],
 ) {
     for event in etw_events {
-        if event.kind != "file-create" || !has_executable_extension(&event.detail) {
+        if event.kind != "file-create" {
+            continue;
+        }
+        // Stuxnet-class droppers write their DLLs as `*.tmp` inside the
+        // Windows directories. A `.tmp` elsewhere is ordinary temp traffic.
+        let is_drop = has_executable_extension(&event.detail)
+            || (has_extension(&event.detail, "tmp") && is_system_path(&event.detail));
+        if !is_drop {
             continue;
         }
         if is_powershell_policy_test(&event.detail) || is_cache_path(&event.detail) {
@@ -1095,6 +1139,53 @@ fn is_shell(name: &str) -> bool {
             | "regsvr32.exe"
             | "certutil.exe"
             | "bitsadmin.exe"
+    )
+}
+
+fn dropped_drivers(
+    findings: &mut Vec<BehaviorFinding>,
+    seen: &mut HashSet<String>,
+    etw_events: &[SandboxEtwEvent],
+) {
+    for event in etw_events {
+        if event.kind != "file-create" || !has_driver_extension(&event.detail) {
+            continue;
+        }
+        let pid = event
+            .pid
+            .map(|pid| format!(" (pid {pid})"))
+            .unwrap_or_default();
+        push(
+            findings,
+            seen,
+            "T1014",
+            "Kernel driver dropped",
+            format!("{}{pid}", event.detail),
+        );
+    }
+}
+
+fn has_extension(path: &str, expected: &str) -> bool {
+    std::path::Path::new(path)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case(expected))
+}
+
+fn is_system_path(path: &str) -> bool {
+    let path = path.to_ascii_lowercase();
+    path.contains("\\windows\\system32\\") || path.contains("\\windows\\syswow64\\")
+}
+
+fn has_driver_extension(path: &str) -> bool {
+    matches!(
+        std::path::Path::new(path)
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase()
+            .as_str(),
+        "sys" | "drv"
     )
 }
 
@@ -2116,5 +2207,78 @@ mod tests {
         assert!(findings.len() <= MAX_FINDINGS);
         assert!(techniques(&findings).contains(&"T1486"));
         assert!(techniques(&findings).contains(&"T1485"));
+    }
+
+    #[test]
+    fn stuxnet_style_drops_and_service_keys_are_described() {
+        let events = vec![
+            etw(
+                "file-create",
+                7,
+                r"C:\Sandbox\p\b\drive\C\Windows\System32\~WTR4141.tmp",
+            ),
+            etw(
+                "file-create",
+                7,
+                r"C:\Sandbox\p\b\drive\C\Windows\System32\drivers\MrxNet.sys",
+            ),
+            etw(
+                "registry-set",
+                7,
+                r"HKLM\SYSTEM\CurrentControlSet\Services\MrxNet\ImagePath",
+            ),
+        ];
+
+        let findings = analyze(&[], None, &events, &[], &[], &[]);
+        let techniques = techniques(&findings);
+
+        assert!(techniques.contains(&"T1105"), "{findings:?}");
+        assert!(techniques.contains(&"T1014"), "{findings:?}");
+        assert!(techniques.contains(&"T1543.003"), "{findings:?}");
+    }
+
+    #[test]
+    fn sandboxie_service_keys_are_not_sample_persistence() {
+        let events = vec![
+            etw(
+                "registry-set",
+                7,
+                r"HKCU\MACHINE\SYSTEM\CurrentControlSet\Services\SbieSvc\SandboxedServices",
+            ),
+            etw(
+                "registry-set",
+                7,
+                r"HKCU\MACHINE\SYSTEM\CurrentControlSet\Services\SbieDrv\ImagePath",
+            ),
+        ];
+
+        let findings = analyze(&[], None, &events, &[], &[], &[]);
+
+        assert!(findings.is_empty(), "{findings:?}");
+    }
+
+    #[test]
+    fn service_creation_and_rundll32_from_user_paths_are_described() {
+        let processes = vec![
+            process(100, 0, "sample.exe", None),
+            process(
+                101,
+                100,
+                "sc.exe",
+                Some(r"sc.exe create MrxNet binPath= C:\Windows\System32\drivers\MrxNet.sys"),
+            ),
+            process(
+                102,
+                100,
+                "rundll32.exe",
+                Some(r"rundll32.exe C:\Users\a\AppData\Local\Temp\payload.dll,Start"),
+            ),
+        ];
+
+        let findings = analyze(&processes, Some(100), &[], &[], &[], &[]);
+        let techniques = techniques(&findings);
+
+        assert!(techniques.contains(&"T1543.003"), "{findings:?}");
+        assert!(techniques.contains(&"T1218.011"), "{findings:?}");
     }
 }

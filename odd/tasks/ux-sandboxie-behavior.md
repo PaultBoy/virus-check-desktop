@@ -18,6 +18,7 @@ S9. While the app runs, it terminates SandMan.exe or SbieCtrl.exe when one of th
 S10. In a Windows Sandbox guest, when a matching Sandboxie dialog exists but cannot be reached (the UI runs at a higher integrity level), the app launches itself elevated with `--configure-sandboxie`. The elevated instance writes the settings, stops SandMan/SbieCtrl without respawning them elevated, and closes the dialogs; it runs once per app start after the UAC prompt.
 S11. SbieCtrl is only the classic tray UI; the sandbox is SbieSvc plus the driver and Start.exe. The app never respawns SbieCtrl: it stops it when the classic key changes or one of its notice dialogs is visible, and prefers the service's current user section when writing the key.
 S12. While the app runs it terminates SbieCtrl.exe by process name every second, independent of window titles; if it cannot, it uses the elevated helper. The container is unaffected: SbieSvc, the driver and Start.exe keep detonating.
+S13. Behavior rules describe service/driver registry keys, `.tmp` DLL drops under the Windows directories, `.sys`/`.drv` driver drops, `sc.exe create/config`, and `rundll32` loading from user-writable paths. The sandbox's own `SbieSvc`/`SbieDrv` keys are excluded as harness.
 
 ## Tasks
 
@@ -35,6 +36,7 @@ S12. While the app runs it terminates SbieCtrl.exe by process name every second,
 - T12 Terminate the Sandboxie UI process that owns the dialog. S9. Done (0.7.9).
 - T13 Stop SbieCtrl without respawning it; service-first classic section. S11. Done (0.7.10).
 - T14 Stop SbieCtrl by process name every second. S12. Done (0.7.11).
+- T15 Service/driver and Stuxnet-class behavior rules. S13. Done (0.7.12).
 
 ## Log
 
@@ -69,4 +71,6 @@ L14. User clarification: the windows are on the Windows Sandbox guest desktop, n
 L15. User: "Las ventanas son de SbieCtrl.exe. Desconozco si el contenedor seguirá funcionando sin ese proceso." SbieCtrl is only the classic tray UI; SbieSvc and the driver keep the sandbox, and Start.exe launches the sample. The app now stops SbieCtrl instead of restarting it when the classic key changes (the old restart could reopen the dialog), prefers the service's current user section, and terminates SbieCtrl when a notice window appears. Verified: SbieCtrl stopped; a Sandboxie detonation then ran with `Executed yes` and no SbieCtrl process. 214 core tests (2 ignored) and 6 app tests passed; fmt and clippy clean. Released as v0.7.10 (tag `v0.7.10`, commit 8b8fc91), CI run 47818959765 passed; `vcd.exe` SHA-256 `d04cecf8777f65039af3eabc4e03038e235ca540d03f885ba09c88a05b77cdfe` (18,717,696 bytes) and `virus-check-desktop.exe` SHA-256 `6b649ee80cd903e9713d65f7c42132c2a1ac8b67371f0482d2ed776e260319ed` (28,946,432 bytes).
 
 L16. User report: "No has conseguido nada: SbieCtrl.exe sigue cargando, y las ventanas no se cierran". The app now terminates SbieCtrl.exe by process name every second while it runs, independent of the window title, and falls back to the elevated helper when it cannot. Verified on the host: SbieCtrl was stopped within three seconds, and a Sandboxie detonation without SbieCtrl still reported `Executed yes`. 214 core tests (2 ignored) and 6 app tests passed; fmt and clippy clean. Released as v0.7.11 (tag `v0.7.11`, commit 859c49f), CI run 47825435378 passed; `vcd.exe` SHA-256 `bdfe341b81e59bf468724bd70362ef81ad9f41bfffd55505e83dfd58dd5e3e56` (18,718,720 bytes) and `virus-check-desktop.exe` SHA-256 `da8946ea232c8e13be8d8eff9aef57a8f85e78f6b0336bbceab6d04cfcf145d6` (28,947,968 bytes).
+
+L17. User: "¿funciona con otros tipos de Malware? He probado con Stuxnet y no me ha descrito nada". The behavior engine is generic, but Stuxnet-class evidence was unclassified. Added service/driver registry keys (T1543.003), `.tmp` DLL drops under the Windows directories (T1105), `.sys`/`.drv` driver drops (T1014), `sc.exe create/config` (T1543.003), and `rundll32` from user-writable paths (T1218.011); the sandbox's own SbieSvc/SbieDrv keys are excluded. A synthetic Stuxnet-like `.cmd` then produced 10 findings, including persistence, rundll32, the `.tmp` drop and the driver. 217 core tests (2 ignored) and 6 app tests passed; fmt and clippy clean. Released as v0.7.12.
 
