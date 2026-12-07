@@ -109,4 +109,9 @@ accepts `\AppData\` as well as `\Users\`. The negative probe now reports zero
 findings, and a regression test covers both cases.
 
 L4. Verification: 223 core tests (2 ignored), 7 app tests, `fmt` and `clippy`
-clean.
+clean. Released as v0.7.13 (tag `v0.7.13`, commit c17c83d), CI run 47891958253
+passed; `vcd.exe` SHA-256
+`7d73bd4ef8aad917a38056a64eed7f5bd93b72623a0d8c36a2e4d6ecd50433b6` (18,734,080
+bytes) and `virus-check-desktop.exe` SHA-256
+`651eac5a6f6f0258697ff8e60545a9f87b076e7d2d674e43aeba534c5187b16a` (28,965,888
+bytes).
