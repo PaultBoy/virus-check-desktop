@@ -692,6 +692,25 @@ fn command_lines(
         }
 
         // Defense evasion.
+        let exclusion = is_powershell(&name)
+            && (lower.contains("add-mppreference") || lower.contains("set-mppreference"))
+            && (lower.contains("exclusionprocess")
+                || lower.contains("exclusionextension")
+                || lower.contains("exclusionipaddress")
+                || (lower.contains("exclusionpath")
+                    && (is_user_writable_path(&lower)
+                        || lower.contains("env:temp")
+                        || lower.contains("env:appdata")
+                        || lower.contains("env:userprofile"))));
+        if exclusion {
+            push(
+                findings,
+                seen,
+                "T1562.001",
+                "Defender exclusion",
+                detail.clone(),
+            );
+        }
         let defense_evasion = lower.contains("amsiutils")
             || lower.contains("amsiinitfailed")
             || (lower.contains("set-mppreference")
@@ -708,6 +727,45 @@ fn command_lines(
                 && (lower.contains(" stop") || lower.contains(" config")))
             || lower.contains("disableantispyware");
         if defense_evasion {
+            push(
+                findings,
+                seen,
+                "T1562.001",
+                "Impair defenses",
+                detail.clone(),
+            );
+        }
+        if name == "netsh.exe"
+            && (lower.contains("advfirewall") || lower.contains("firewall"))
+            && (lower.contains("state off") || lower.contains("opmode disable"))
+        {
+            push(
+                findings,
+                seen,
+                "T1562.004",
+                "Firewall disabled",
+                detail.clone(),
+            );
+        }
+        if name == "auditpol.exe" && lower.contains("/clear") {
+            push(
+                findings,
+                seen,
+                "T1562.002",
+                "Event logging disabled",
+                detail.clone(),
+            );
+        }
+        if name == "wevtutil.exe" && lower.contains(" sl ") && lower.contains("/e:false") {
+            push(
+                findings,
+                seen,
+                "T1562.002",
+                "Event logging disabled",
+                detail.clone(),
+            );
+        }
+        if name == "net.exe" && lower.contains("stop") && lower.contains("windefend") {
             push(
                 findings,
                 seen,
@@ -2653,6 +2711,69 @@ mod tests {
         ];
 
         let findings = analyze(&processes, Some(100), &events, &[], &[], &[]);
+
+        assert!(findings.is_empty(), "{findings:?}");
+    }
+
+    #[test]
+    fn defense_evasion_commands_are_described() {
+        let processes = vec![
+            process(100, 0, "sample.exe", None),
+            process(
+                101,
+                100,
+                "powershell.exe",
+                Some(r"powershell -c Add-MpPreference -ExclusionPath $env:TEMP"),
+            ),
+            process(
+                102,
+                100,
+                "netsh.exe",
+                Some("netsh advfirewall set allprofiles state off"),
+            ),
+            process(103, 100, "auditpol.exe", Some("auditpol /clear /y")),
+            process(
+                104,
+                100,
+                "wevtutil.exe",
+                Some("wevtutil sl Security /e:false"),
+            ),
+            process(105, 100, "net.exe", Some("net stop WinDefend")),
+        ];
+
+        let findings = analyze(&processes, Some(100), &[], &[], &[], &[]);
+        let techniques = techniques(&findings);
+
+        for technique in ["T1562.001", "T1562.002", "T1562.004"] {
+            assert!(
+                techniques.contains(&technique),
+                "{technique} missing: {findings:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn benign_defense_commands_stay_silent() {
+        let processes = vec![
+            process(100, 0, "sample.exe", None),
+            process(
+                101,
+                100,
+                "powershell.exe",
+                Some(r"powershell -c Set-MpPreference -ExclusionPath C:\Tools"),
+            ),
+            process(
+                102,
+                100,
+                "netsh.exe",
+                Some("netsh advfirewall show allprofiles"),
+            ),
+            process(103, 100, "auditpol.exe", Some("auditpol /get /category:*")),
+            process(104, 100, "wevtutil.exe", Some("wevtutil qe Security")),
+            process(105, 100, "net.exe", Some("net start WinDefend")),
+        ];
+
+        let findings = analyze(&processes, Some(100), &[], &[], &[], &[]);
 
         assert!(findings.is_empty(), "{findings:?}");
     }

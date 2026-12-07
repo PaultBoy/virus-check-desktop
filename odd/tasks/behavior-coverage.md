@@ -68,7 +68,9 @@ S9. Sandboxie silences its MSI notification (SBIE2194) without enabling
 | Persistence | T1546.003 | WMI subscription snapshot | snapshot | not attributed | behavior tests | yes |
 | Defense evasion | T1014 | `.sys`/`.drv` drop | ETW file-create | ETW file-create | behavior tests | yes |
 | Defense evasion | T1036.005 | system process name outside the system directories | process-start ETW | process-start ETW | behavior tests | yes |
-| Defense evasion | T1562.001 | Defender disable keys | ETW | ETW | behavior tests | yes |
+| Defense evasion | T1562.001 | Defender disable keys, exclusions, stopped service | ETW | ETW | behavior tests | yes |
+| Defense evasion | T1562.002 | audit policy clear, event log disable | command line | command line | behavior tests | yes |
+| Defense evasion | T1562.004 | firewall off | command line | command line | behavior tests | yes |
 | Defense evasion | T1490 | recovery inhibition | command line/snapshot | command line | behavior tests | yes |
 | Defense evasion | T1070.001 | event log clear | command line | command line | behavior tests | yes |
 | Credential access | T1003.001 | LSASS dump | command line | command line | behavior tests | yes |
@@ -212,3 +214,16 @@ passed; `vcd.exe` SHA-256
 bytes) and `virus-check-desktop.exe` SHA-256
 `22c3fed8b0cdaf72124ab4439b7e7b0779e4aafa34beaea16fc30e62569bdabe` (28,980,224
 bytes).
+
+L9. Phase 2, defense evasion (0.7.19). Defender exclusions (`Add-MpPreference` or
+`Set-MpPreference` with a user-writable `-ExclusionPath`, `%TEMP%`/`%APPDATA%`
+variables, or `-ExclusionProcess`/`-ExclusionExtension`/`-ExclusionIpAddress`)
+map to T1562.001, and `net stop WinDefend` joins the service stop. `netsh
+advfirewall`/`firewall` with `state off`/`opmode disable` maps to T1562.004;
+`auditpol /clear` and `wevtutil sl ... /e:false` map to T1562.002. The existing
+benign `Set-MpPreference -ExclusionPath C:\Tools` stays silent. The probe
+exercises the exclusion end to end and also shows the AppInit write taking
+effect: a later `netsh` process loaded the DLL and T1129 reported it. `netsh`,
+`auditpol`, `wevtutil` and `net` finish under the 250 ms sampling floor, so the
+probe may omit those findings; their rules are unit-tested. 229 core tests (2
+ignored), 9 app tests, fmt and clippy clean. Released as v0.7.19.

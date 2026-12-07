@@ -19,7 +19,11 @@ vcd detonate probes\benign-probe.cmd --backend sandboxie --json
 | T1014 | dropped `vcd-probe.sys` |
 | T1059.001 | encoded PowerShell command line |
 | T1059.005 | `wscript.exe` running a script from `%TEMP%` |
+| T1562.001 | `Add-MpPreference -ExclusionPath $env:TEMP` and `net stop WinDefend` |
+| T1562.002 | `auditpol /clear` and `wevtutil sl Security /e:false` (short-lived) |
+| T1562.004 | `netsh advfirewall set allprofiles state off` (short-lived) |
 | T1546.010 | `AppInit_DLLs` under `CurrentVersion\Windows` |
+| T1129 | a later process loads the DLL registered as AppInit |
 | T1546.007 | a value under `HKLM\SOFTWARE\Microsoft\NetSh` |
 | T1036.005 | `whoami.exe` copied as `svchost.exe` and run from `%TEMP%` |
 
@@ -28,7 +32,9 @@ values, `msiexec` and `rundll32` have unit tests only. The probe does not
 overwrite LSA settings; Sandboxie answers an MSI start with the SBIE2194
 notification, so the shared probe does not run it; and a DLL without the
 requested export opens a modal RunDLL error, so `rundll32` and the image-load
-rule are verified with a real DLL instead. The box sets `NotifyMsiInstaller=n` to
+rule are verified with a real DLL instead. `netsh`, `auditpol`, `wevtutil` and
+`net` finish under the 250 ms sampling floor, so the probe may omit those
+findings; their rules are unit-tested. The box sets `NotifyMsiInstaller=n` to
 silence that notice without enabling the isolation-weakening exemption.
 
 Not every family appears in every backend: Sandboxie does not attribute

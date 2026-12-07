@@ -379,6 +379,14 @@ impl Strings {
                 "tried to disable security protections",
                 "intentó desactivar protecciones de seguridad",
             ),
+            "T1562.002" => (
+                "tried to disable Windows event logging",
+                "intentó desactivar el registro de eventos de Windows",
+            ),
+            "T1562.004" => (
+                "tried to disable the Windows firewall",
+                "intentó desactivar el firewall de Windows",
+            ),
             "T1490" => (
                 "tried to block system recovery",
                 "intentó impedir la recuperación del sistema",
@@ -741,6 +749,8 @@ mod tests {
             "T1003.002",
             "T1003.003",
             "T1562.001",
+            "T1562.002",
+            "T1562.004",
             "T1490",
             "T1070.001",
             "T1105",
