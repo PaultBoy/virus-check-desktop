@@ -245,4 +245,8 @@ T1562.001, so a sample that writes the key directly is still described; the
 benign fixture no longer treats an exclusion key as a boundary case. Verified:
 the probe reports T1562.001 from `net stop WinDefend` and T1562.004 from
 `netsh`; 230 core tests (2 ignored), 9 app tests, fmt and clippy clean. Released
-as v0.7.20.
+as v0.7.20 (tag `v0.7.20`, commit 5f14006), CI run 47945676458 passed; `vcd.exe`
+SHA-256 `f465bd96324c09158ef24f40ca29dd51b48775b5dcc28516c4e7a9a725a74f3d`
+(18,751,488 bytes) and `virus-check-desktop.exe` SHA-256
+`e0467a8c3825100a9e3d2d5c140209cacf0d109fc926a575d0e0cc2b4dd984ce` (28,986,368
+bytes).
