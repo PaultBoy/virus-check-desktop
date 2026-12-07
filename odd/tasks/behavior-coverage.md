@@ -29,6 +29,14 @@ malware.
 S6. Phase 1 evidence: Windows Sandbox reports image/driver load, service, task
 and WMI activity in enough detail for the rules; every new event is bounded,
 attributed and tested. Sandboxie only gains what it can attribute safely.
+S7. Phase 2 execution: msiexec, InstallUtil, Regasm/Regsvcs and Windows Script
+Host running user-supplied content are described; mshta, regsvr32 and rundll32
+get their own specific description instead of the generic proxy one.
+S8. Phase 2 persistence and masquerading: AppInit, Netsh helper DLLs and LSA
+security packages are described; a core Windows process name running outside the
+system directories maps to T1036.005.
+S9. Sandboxie silences its MSI notification (SBIE2194) without enabling
+`MsiInstallerExemptions`, which weakens the token model.
 
 ## Tasks
 
@@ -37,7 +45,10 @@ attributed and tested. Sandboxie only gains what it can attribute safely.
 - T3 Synthetic probe set and runner. S5. Done (0.7.13): `probes/behavior-probe.cmd`, `probes/benign-probe.cmd`, `probes/README.md`.
 - T4 Windows Sandbox evidence expansion (image/driver/service/task/WMI). S6. Image load done (0.7.13); service/task/WMI keep the unattributed snapshot route.
 - T5 Backend capability matrix in docs/UI. S4. Done (0.7.13): README observability table; Sandboxie caveats already in the report.
-- T6 Tests, docs, release. S1-S6. In progress (0.7.13).
+- T6 Tests, docs, release. S1-S6. Done (0.7.13).
+- T7 Execution rules and specific proxy descriptions. S7. Done (0.7.15).
+- T8 Persistence and masquerading rules. S8. Done (0.7.15).
+- T9 Probe, docs, tests, release. S5, S7-S9. Done (0.7.15).
 
 ## Coverage matrix
 
@@ -49,10 +60,14 @@ attributed and tested. Sandboxie only gains what it can attribute safely.
 | Persistence | T1547.004 | Winlogon Userinit/Shell/Taskman | ETW | ETW | behavior tests | yes |
 | Persistence | T1546.012 | IFEO Debugger | ETW | ETW | behavior tests | yes |
 | Persistence | T1546.015 | COM InprocServer32 | ETW | ETW | behavior tests | yes |
+| Persistence | T1546.010 | AppInit_DLLs | ETW (guest) | ETW; Sandboxie can block the write | behavior tests | yes |
+| Persistence | T1546.007 | Netsh helper DLL | ETW | ETW | behavior tests | yes |
+| Persistence | T1547.005 | LSA security packages | ETW + snapshot | ETW | behavior tests | yes |
 | Persistence | T1543.003 | service/driver keys, `sc.exe`, service snapshot | ETW + snapshot | ETW (service config values; mirror keys and `SBIE_*` values excluded), host-level snapshot excluded | behavior tests | yes |
 | Persistence | T1053.005 | scheduled task snapshot | snapshot | not attributed | behavior tests | yes |
 | Persistence | T1546.003 | WMI subscription snapshot | snapshot | not attributed | behavior tests | yes |
 | Defense evasion | T1014 | `.sys`/`.drv` drop | ETW file-create | ETW file-create | behavior tests | yes |
+| Defense evasion | T1036.005 | system process name outside the system directories | process-start ETW | process-start ETW | behavior tests | yes |
 | Defense evasion | T1562.001 | Defender disable keys | ETW | ETW | behavior tests | yes |
 | Defense evasion | T1490 | recovery inhibition | command line/snapshot | command line | behavior tests | yes |
 | Defense evasion | T1070.001 | event log clear | command line | command line | behavior tests | yes |
@@ -63,6 +78,10 @@ attributed and tested. Sandboxie only gains what it can attribute safely.
 | Execution | T1218.005 | mshta | command line | command line | behavior tests | yes |
 | Execution | T1218.010 | regsvr32 | command line | command line | behavior tests | yes |
 | Execution | T1218.011 | rundll32 | command line | command line | behavior tests | yes |
+| Execution | T1059.005 | Windows Script Host script | command line | command line | behavior tests | yes |
+| Execution | T1218.004 | InstallUtil | command line | command line | behavior tests | yes |
+| Execution | T1218.007 | msiexec package | command line | command line | behavior tests | yes |
+| Execution | T1218.009 | Regasm/Regsvcs | command line | command line | behavior tests | yes |
 | Execution | T1047 | WMI process creation | command line | command line | behavior tests | yes |
 | Execution | T1204.002 | Office child shell | process tree | process tree | behavior tests | yes |
 | Execution | T1129 | image load from a user-writable folder | ETW image load | ETW image load | behavior tests | yes |
@@ -115,3 +134,20 @@ passed; `vcd.exe` SHA-256
 bytes) and `virus-check-desktop.exe` SHA-256
 `651eac5a6f6f0258697ff8e60545a9f87b076e7d2d674e43aeba534c5187b16a` (28,965,888
 bytes).
+
+L5. Phase 2, first slice (0.7.15). Execution: msiexec with a URL or user-folder
+package (T1218.007), InstallUtil (T1218.004), Regasm/Regsvcs (T1218.009) and
+Windows Script Host (T1059.005). The stricter description test showed that
+mshta, regsvr32 and rundll32 only had the generic proxy text; each now has its
+own description. Persistence: AppInit_DLLs (T1546.010), Netsh helper DLLs
+(T1546.007) and LSA security packages (T1547.005), plus masquerading of a core
+system process name outside the system directories (T1036.005). The probe keeps
+PowerShell and wscript alive for two seconds so the 250 ms sampler sees them. It
+no longer runs msiexec: Sandboxie answered with SBIE2194, and the box now sets
+`NotifyMsiInstaller=n` while `MsiInstallerExemptions` stays off. AppInit is
+reported in Windows Sandbox; Sandboxie blocks the write, so the rule stays silent
+there. Verified: Sandboxie probe 21 findings across 10 families; Windows Sandbox
+probe 17 findings including AppInit, where wscript exited in 14 ms because the
+guest's Defender stayed on and removed the script (the report states that
+caveat); benign probe 0. 225 core tests (2 ignored), 9 app tests, fmt and clippy
+clean. Released as v0.7.15.

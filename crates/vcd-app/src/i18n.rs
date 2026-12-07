@@ -279,6 +279,7 @@ impl Strings {
             || technique.starts_with("T1490")
             || technique.starts_with("T1070")
             || technique.starts_with("T1014")
+            || technique.starts_with("T1036")
         {
             ("Defense evasion", "Evasión de defensas")
         } else if technique.starts_with("T1071") || technique.starts_with("T1568") {
@@ -329,6 +330,22 @@ impl Strings {
             "T1546.015" => (
                 "registered a COM component to load code",
                 "registró un componente COM para cargar código",
+            ),
+            "T1546.010" => (
+                "configured AppInit to load a DLL into every process",
+                "configuró AppInit para cargar una DLL en todos los procesos",
+            ),
+            "T1546.007" => (
+                "registered a Netsh helper DLL",
+                "registró una DLL auxiliar de Netsh",
+            ),
+            "T1547.005" => (
+                "registered a security support provider",
+                "registró un proveedor de seguridad",
+            ),
+            "T1036.005" => (
+                "ran a binary with a Windows system name from another folder",
+                "ejecutó un binario con nombre de sistema de Windows desde otra carpeta",
             ),
             "T1543.003" => (
                 "created or changed a Windows service or driver",
@@ -385,6 +402,34 @@ impl Strings {
                 "creó un proceso mediante WMI",
             ),
             "T1059.001" => ("ran encoded PowerShell", "ejecutó PowerShell codificado"),
+            "T1059.005" => (
+                "ran a script with Windows Script Host",
+                "ejecutó un script con Windows Script Host",
+            ),
+            "T1218.004" => (
+                "loaded code through InstallUtil",
+                "cargó código mediante InstallUtil",
+            ),
+            "T1218.005" => (
+                "ran an HTML application through mshta",
+                "ejecutó una aplicación HTML mediante mshta",
+            ),
+            "T1218.010" => (
+                "ran a script through regsvr32",
+                "ejecutó un script mediante regsvr32",
+            ),
+            "T1218.011" => (
+                "ran a DLL through rundll32",
+                "ejecutó una DLL mediante rundll32",
+            ),
+            "T1218.007" => (
+                "ran an installer through msiexec, including a remote or user-folder package",
+                "ejecutó un instalador mediante msiexec, incluso un paquete remoto o de una carpeta del usuario",
+            ),
+            "T1218.009" => (
+                "registered a .NET assembly with Regasm or Regsvcs",
+                "registró un ensamblado .NET con Regasm o Regsvcs",
+            ),
             "T1204.002" => (
                 "an Office application opened a shell",
                 "una aplicación de Office abrió una shell",
@@ -679,6 +724,8 @@ mod tests {
     fn every_behavior_technique_has_a_specific_description() {
         let strings = Strings { lang: Lang::En };
         let fallback = strings.behavior_description("T9999");
+        let credential_fallback = strings.behavior_description("T1003.999");
+        let proxy_fallback = strings.behavior_description("T1218.999");
         for technique in [
             "T1486",
             "T1485",
@@ -702,16 +749,26 @@ mod tests {
             "T1197",
             "T1047",
             "T1059.001",
+            "T1059.005",
             "T1204.002",
             "T1568.002",
             "T1071",
+            "T1218.004",
             "T1218.005",
+            "T1218.007",
+            "T1218.009",
             "T1218.010",
             "T1218.011",
+            "T1546.007",
+            "T1546.010",
+            "T1547.005",
+            "T1036.005",
         ] {
-            assert_ne!(
-                strings.behavior_description(technique),
-                fallback,
+            let description = strings.behavior_description(technique);
+            assert!(
+                description != fallback
+                    && description != credential_fallback
+                    && description != proxy_fallback,
                 "{technique} lacks a specific description"
             );
         }

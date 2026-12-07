@@ -171,12 +171,13 @@ bound UDP socket is not proof of traffic.
 
 Observed behavior maps direct, attributed evidence (Run keys, Startup folder,
 Winlogon, IFEO, COM and Defender keys, services, scheduled tasks and WMI
-subscriptions, an Office application spawning a shell, encoded PowerShell, known
-proxy-execution and download command lines, direct-IP connections and DGA-like
-NXDOMAIN bursts, credential dumping, defense evasion, recovery inhibition, log
-clearing, mass file changes, ransomware extensions or notes, dropped executables
-or scripts, and libraries loaded from user-writable folders) to ATT&CK
-techniques. It is an observation list with a
+subscriptions, AppInit, Netsh helpers and LSA packages, an Office application
+spawning a shell, encoded PowerShell and Windows Script Host, installer and
+proxy-execution command lines, system names running outside the system folders,
+direct-IP connections and DGA-like NXDOMAIN bursts, credential dumping, defense
+evasion, recovery inhibition, log clearing, mass file changes, ransomware
+extensions or notes, dropped executables or scripts, and libraries loaded from
+user-writable folders) to ATT&CK techniques. It is an observation list with a
 technique for orientation, not a verdict and not a score: benign software can
 trigger the same rules, and a generic connection or DNS lookup is left as
 evidence instead of being dressed as a technique. Findings are capped at 50, and
@@ -194,7 +195,10 @@ observed behaviour is not proof of benign behaviour. The Sandboxie ETW session
 needs one UAC approval per run; the report states when it was not available.
 When Sandboxie-Plus is detected or installed, the app switches off SandMan's
 first-run setup and software-compatibility notices by updating only its
-`[Options]` keys. In Windows Sandbox the guest tries to turn off its real-time
+`[Options]` keys. The detonation box also sets `NotifyMsiInstaller=n`, which
+silences Sandboxie's SBIE2194 notice for an MSI start without enabling
+`MsiInstallerExemptions`; that exemption would weaken the box's token model and
+stays off. In Windows Sandbox the guest tries to turn off its real-time
 protection for the run; the report states whether that succeeded, and with
 tamper protection it can remain on and block or remove the sample before it
 acts. A sample that exits immediately is reported with its exit code and what

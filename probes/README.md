@@ -20,6 +20,16 @@ vcd detonate probes\benign-probe.cmd --backend sandboxie --json
 | T1218.011 | `rundll32.exe` loading the copied DLL from `%TEMP%` |
 | T1129 | image load of that DLL from the user-writable folder |
 | T1059.001 | encoded PowerShell command line |
+| T1059.005 | `wscript.exe` running a script from `%TEMP%` |
+| T1546.010 | `AppInit_DLLs` under `CurrentVersion\Windows` |
+| T1546.007 | a value under `HKLM\SOFTWARE\Microsoft\NetSh` |
+| T1036.005 | `whoami.exe` copied as `svchost.exe` and run from `%TEMP%` |
+
+The .NET registration tools (`installutil`, `regasm`, `regsvcs`), the LSA package
+values and `msiexec` have unit tests only. The probe does not overwrite LSA
+settings, and Sandboxie answers an MSI start with the SBIE2194 notification, so
+the shared probe does not run it; the box sets `NotifyMsiInstaller=n` to silence
+that notice without enabling the isolation-weakening exemption.
 
 Not every family appears in every backend: Sandboxie does not attribute
 host-level services, scheduled tasks or WMI subscriptions, and the network is off

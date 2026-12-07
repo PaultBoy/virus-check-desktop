@@ -596,12 +596,14 @@ fn configure_box(paths: &Sandboxie, network: bool) -> Result<(), SandboxError> {
 /// The box's own policy. `RecoverFolder` is removed on purpose: the watcher
 /// copies dropped files out of the box, and leaving the default recovery
 /// folders makes Sandboxie offer a recovery window for every sample that
-/// writes to the Desktop or Documents.
-fn box_settings(network: bool) -> [(&'static str, Option<&'static str>); 3] {
+/// writes to the Desktop or Documents. The MSI notification is silenced at the
+/// source, but the exemption that weakens the token model is left off.
+fn box_settings(network: bool) -> [(&'static str, Option<&'static str>); 4] {
     [
         ("Enabled", Some("y")),
         ("AllowNetworkAccess", Some(if network { "y" } else { "n" })),
         ("RecoverFolder", None),
+        ("NotifyMsiInstaller", Some("n")),
     ]
 }
 
@@ -929,6 +931,16 @@ mod tests {
             "a recovery folder makes Sandboxie offer a recovery window"
         );
         assert!(settings.contains(&("AllowNetworkAccess", Some("n"))));
+        assert!(
+            settings.contains(&("NotifyMsiInstaller", Some("n"))),
+            "the MSI warning would open a Sandboxie notice"
+        );
+        assert!(
+            !settings
+                .iter()
+                .any(|(key, _)| key.eq_ignore_ascii_case("MsiInstallerExemptions")),
+            "the exemption weakens the token model and stays off"
+        );
     }
 
     #[test]
