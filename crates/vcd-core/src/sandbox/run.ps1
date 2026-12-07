@@ -231,12 +231,12 @@ function Start-EtwTrace {
     @(
         '{22FB2CD6-0E7B-422B-A0C7-2FAD1FD0E716} 0x50 0x4',
         '{EDD08927-9CC4-4E65-B970-C2560FB5C289} 0x1C10 0x4',
-        '{70EB4F03-C1DE-4F73-A051-33D13D5413BD} 0x7100 0x4',
+        '{70EB4F03-C1DE-4F73-A051-33D13D5413BD} 0x5100 0x4',
         '{1C95126E-7EEA-49A9-A3FE-A378B03DDB4D} 0x8000000000000000 0x4'
     ) | Set-Content -LiteralPath $etwProviders -Encoding ascii
 
     & "$env:WINDIR\System32\logman.exe" stop $etwSession -ets 2>$null | Out-Null
-    & "$env:WINDIR\System32\logman.exe" create trace $etwSession -pf $etwProviders -o $etwFile -f bincirc -max 256 -ets 2>$null | Out-Null
+    & "$env:WINDIR\System32\logman.exe" create trace $etwSession -pf $etwProviders -o $etwFile -f bincirc -max 128 -ets 2>$null | Out-Null
     if ($LASTEXITCODE -eq 0) { return $true }
     $state.etw_error = 'logman could not start the ETW session'
     Remove-Item -LiteralPath $etwProviders -Force -ErrorAction SilentlyContinue
@@ -357,26 +357,17 @@ function Parse-EtwTrace([string]$xmlPath) {
                     # An open only feeds the path map; a create is the evidence.
                     # OpenKey is enabled to resolve sets on keys that already
                     # existed before the run, which otherwise arrive without a path.
-                    if ([int]$event.System.Opcode -eq 32) {
+                    if (-not $event.System.Opcode -or [int]$event.System.Opcode -eq 32) {
                         $kind = 'registry-create'
                         $detail = $path
                     }
                 }
-            } elseif ($id -eq 2) {
-                # OpenKey only feeds the handle map: a later SetValueKey on a key
-                # that already existed before the run arrives without a path.
-                if ($data.KeyObject -and [string]$data.KeyObject -ne '0x0') {
-                    $path = [string]$data.RelativeName
-                    if (-not [string]::IsNullOrEmpty($data.BaseName)) {
-                        $path = [string]$data.BaseName
-                    } elseif (-not ([string]$path).Contains('\') -and $data.BaseObject -and $keyPaths.ContainsKey([string]$data.BaseObject)) {
-                        $path = "$($keyPaths[[string]$data.BaseObject])\$($data.RelativeName)"
-                    }
-                    $keyPaths[[string]$data.KeyObject] = $path
-                }
             } elseif ($id -eq 5) {
                 $key = $keyPaths[[string]$data.KeyObject]
                 if ($key) { $kind = 'registry-set'; $detail = "$key\$($data.ValueName)" }
+                elseif ($data.ValueName) {
+                    $kind = 'registry-set-unmapped'; $detail = [string]$data.ValueName
+                }
             } elseif ($id -eq 3) {
                 $key = $keyPaths[[string]$data.KeyObject]
                 if ($key) { $kind = 'registry-delete'; $detail = $key }

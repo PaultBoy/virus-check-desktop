@@ -60,7 +60,7 @@ S9. Sandboxie silences its MSI notification (SBIE2194) without enabling
 | Persistence | T1547.004 | Winlogon Userinit/Shell/Taskman | ETW | ETW | behavior tests | yes |
 | Persistence | T1546.012 | IFEO Debugger | ETW | ETW | behavior tests | yes |
 | Persistence | T1546.015 | COM InprocServer32 | ETW | ETW | behavior tests | yes |
-| Persistence | T1546.010 | AppInit_DLLs | ETW | ETW (open handles resolved) | behavior tests | yes |
+| Persistence | T1546.010 | AppInit_DLLs | ETW | ETW (unresolved value fallback) | behavior tests | yes |
 | Persistence | T1546.007 | Netsh helper DLL | ETW | ETW | behavior tests | yes |
 | Persistence | T1547.005 | LSA security packages | ETW + snapshot | ETW | behavior tests | yes |
 | Persistence | T1543.003 | service/driver keys, `sc.exe`, service snapshot | ETW + snapshot | ETW (service config values; mirror keys and `SBIE_*` values excluded), host-level snapshot excluded | behavior tests | yes |
@@ -193,3 +193,17 @@ Released as v0.7.17 (tag `v0.7.17`, commit bc5abd1), CI run 47913235648 passed;
 bytes) and `virus-check-desktop.exe` SHA-256
 `ef906d5a253a90db956709ce29e9eab22b7d0a64697ba9bbb91fce944eb89252` (28,979,712
 bytes).
+
+L8. Review of 74e3f27..HEAD found a critical regression in the L6 fix: enabling
+OpenKey made the XML trace about four times larger, and a default 30 s run
+produced a 303 MB trace. The watcher refuses traces above 256 MB, so the run
+reported `etw_error` and lost **every** ETW event (behaviors dropped to zero).
+The keyword set is back to `0x5100` with the 128 MB ring in both backends, and
+the OpenKey branch is gone. The AppInit gap is closed with a bounded fallback:
+a `SetValueKey` whose key handle predates the trace becomes
+`registry-set-unmapped` with the value name, and the behavior layer names
+`AppInit_DLLs` from that value alone. Windows Sandbox never needed the extra
+keyword, so it stays on the smaller trace. Verified: a 30 s run now reports the
+Run key and AppInit from 15 ETW events with no error; the standard probe
+reports 9 families; 227 core tests (2 ignored), 9 app tests, fmt and clippy
+clean. Released as v0.7.18.

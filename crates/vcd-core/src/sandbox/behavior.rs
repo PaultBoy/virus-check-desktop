@@ -108,6 +108,7 @@ pub(super) fn analyze_with_connections(
         registry_changed,
         &scope,
     );
+    unmapped_registry_sets(&mut findings, &mut seen, etw_events, &scope);
     startup_folder(&mut findings, &mut seen, etw_events, file_events, &scope);
     office_children(&mut findings, &mut seen, processes, &scope);
     encoded_powershell(&mut findings, &mut seen, processes, &scope);
@@ -253,6 +254,36 @@ fn persistence_keys(
             let key = persistence_key(technique, &detail);
             push_with_key(findings, seen, technique, title, detail, key);
         }
+    }
+}
+
+/// A SetValueKey whose key handle was opened before the trace started arrives
+/// with only a value name. `AppInit_DLLs` is distinctive enough to name the
+/// technique; other values wait for a resolvable key.
+fn unmapped_registry_sets(
+    findings: &mut Vec<BehaviorFinding>,
+    seen: &mut HashSet<String>,
+    etw_events: &[SandboxEtwEvent],
+    scope: &HashSet<u32>,
+) {
+    for event in etw_events {
+        if !event_in_scope(event, scope)
+            || event.kind != "registry-set-unmapped"
+            || !event.detail.eq_ignore_ascii_case("AppInit_DLLs")
+        {
+            continue;
+        }
+        let pid = event
+            .pid
+            .map(|pid| format!(" (pid {pid})"))
+            .unwrap_or_default();
+        push(
+            findings,
+            seen,
+            "T1546.010",
+            "AppInit DLL persistence",
+            format!("AppInit_DLLs (unresolved key){pid}"),
+        );
     }
 }
 
@@ -2624,6 +2655,19 @@ mod tests {
         let findings = analyze(&processes, Some(100), &events, &[], &[], &[]);
 
         assert!(findings.is_empty(), "{findings:?}");
+    }
+
+    #[test]
+    fn an_unresolved_appinit_value_is_still_described() {
+        let processes = vec![process(100, 0, "sample.exe", None)];
+        let events = vec![
+            etw("registry-set-unmapped", 100, "AppInit_DLLs"),
+            etw("registry-set-unmapped", 100, "SomeOtherValue"),
+        ];
+
+        let findings = analyze(&processes, Some(100), &events, &[], &[], &[]);
+
+        assert_eq!(techniques(&findings), vec!["T1546.010"]);
     }
 
     #[test]

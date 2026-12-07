@@ -719,9 +719,9 @@ mod tests {
     }
 
     #[test]
-    fn the_watch_script_resolves_existing_key_opens() {
-        assert!(WATCH_SCRIPT.contains("0x7100"));
-        assert!(WATCH_SCRIPT.contains("$id -eq 2"));
+    fn the_watch_script_names_an_unresolved_appinit_set() {
+        assert!(WATCH_SCRIPT.contains("0x5100"));
+        assert!(WATCH_SCRIPT.contains("registry-set-unmapped"));
     }
 
     #[test]
