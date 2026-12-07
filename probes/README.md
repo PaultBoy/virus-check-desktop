@@ -19,7 +19,7 @@ vcd detonate probes\benign-probe.cmd --backend sandboxie --json
 | T1014 | dropped `vcd-probe.sys` |
 | T1059.001 | encoded PowerShell command line |
 | T1059.005 | `wscript.exe` running a script from `%TEMP%` |
-| T1562.001 | `Add-MpPreference -ExclusionPath $env:TEMP` and `net stop WinDefend` |
+| T1562.001 | `net stop WinDefend`; the Defender `Exclusions\Paths` key may be blocked |
 | T1562.002 | `auditpol /clear` and `wevtutil sl Security /e:false` (short-lived) |
 | T1562.004 | `netsh advfirewall set allprofiles state off` (short-lived) |
 | T1546.010 | `AppInit_DLLs` under `CurrentVersion\Windows` |

@@ -68,7 +68,7 @@ S9. Sandboxie silences its MSI notification (SBIE2194) without enabling
 | Persistence | T1546.003 | WMI subscription snapshot | snapshot | not attributed | behavior tests | yes |
 | Defense evasion | T1014 | `.sys`/`.drv` drop | ETW file-create | ETW file-create | behavior tests | yes |
 | Defense evasion | T1036.005 | system process name outside the system directories | process-start ETW | process-start ETW | behavior tests | yes |
-| Defense evasion | T1562.001 | Defender disable keys, exclusions, stopped service | ETW | ETW | behavior tests | yes |
+| Defense evasion | T1562.001 | Defender disable keys, exclusion keys, exclusions on the command line, stopped service | ETW | ETW | behavior tests | yes |
 | Defense evasion | T1562.002 | audit policy clear, event log disable | command line | command line | behavior tests | yes |
 | Defense evasion | T1562.004 | firewall off | command line | command line | behavior tests | yes |
 | Defense evasion | T1490 | recovery inhibition | command line/snapshot | command line | behavior tests | yes |
@@ -232,3 +232,17 @@ commit af3ea8d), CI run 47922700757 passed; `vcd.exe` SHA-256
 bytes) and `virus-check-desktop.exe` SHA-256
 `65bad3ace8bb8d612873edb5427a980bafbda00dac8341e60964386a4eebd881` (28,985,856
 bytes).
+
+L10. User report: a Sandboxie SBIE2205 notice ("Service not implemented: WMI
+IWbemServices") appears during some tests. The probe's `Add-MpPreference` runs
+through the Defender WMI provider, which Sandboxie does not implement; the
+documented notification settings have no per-message toggle for SBIE2205. The
+probe no longer calls the Defender WMI provider: it writes the
+`Exclusions\Paths` registry key (Sandboxie blocks that write) and uses `net stop
+WinDefend` as the end-to-end T1562.001 case. The behavior layer now maps Defender
+exclusion registry keys (`Exclusions\Paths|Processes|Extensions|IpAddresses`) to
+T1562.001, so a sample that writes the key directly is still described; the
+benign fixture no longer treats an exclusion key as a boundary case. Verified:
+the probe reports T1562.001 from `net stop WinDefend` and T1562.004 from
+`netsh`; 230 core tests (2 ignored), 9 app tests, fmt and clippy clean. Released
+as v0.7.20.

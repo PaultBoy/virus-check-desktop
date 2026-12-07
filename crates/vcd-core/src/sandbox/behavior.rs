@@ -334,6 +334,13 @@ fn classify_persistence_key(detail: &str) -> Option<(&'static str, &'static str)
         }
         return Some(("T1543.003", "Windows service or driver key"));
     }
+    let defender_exclusion = lower.contains("\\windows defender\\exclusions\\")
+        && ["\\paths", "\\processes", "\\extensions", "\\ipaddresses"]
+            .iter()
+            .any(|suffix| lower.contains(suffix));
+    if defender_exclusion {
+        return Some(("T1562.001", "Defender exclusion key"));
+    }
     let defender = lower.contains("\\windows defender")
         && [
             "\\disableantispyware",
@@ -1736,11 +1743,6 @@ mod tests {
             etw(
                 "registry-set",
                 1,
-                "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows Defender\\Exclusions\\Paths\\C:\\Tools",
-            ),
-            etw(
-                "registry-set",
-                1,
                 "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows Defender\\DisableAntiSpywareBackup",
             ),
             etw(
@@ -2713,6 +2715,27 @@ mod tests {
         let findings = analyze(&processes, Some(100), &events, &[], &[], &[]);
 
         assert!(findings.is_empty(), "{findings:?}");
+    }
+
+    #[test]
+    fn defender_exclusion_registry_keys_are_described() {
+        let events = vec![
+            etw(
+                "registry-set",
+                100,
+                r"HKLM\SOFTWARE\Microsoft\Windows Defender\Exclusions\Paths\C:\Users\a\AppData\Local\Temp",
+            ),
+            etw(
+                "registry-set",
+                100,
+                r"HKLM\SOFTWARE\Microsoft\Windows Defender\ExclusionsBackup\Paths\x",
+            ),
+        ];
+
+        let findings = analyze(&[], None, &events, &[], &[], &[]);
+
+        assert_eq!(techniques(&findings), vec!["T1562.001"]);
+        assert_eq!(findings[0].title, "Defender exclusion key");
     }
 
     #[test]
