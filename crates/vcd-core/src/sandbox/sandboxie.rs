@@ -719,6 +719,12 @@ mod tests {
     }
 
     #[test]
+    fn the_watch_script_resolves_existing_key_opens() {
+        assert!(WATCH_SCRIPT.contains("0x7100"));
+        assert!(WATCH_SCRIPT.contains("$id -eq 2"));
+    }
+
+    #[test]
     fn the_watch_script_ignores_the_boxes_own_root_files() {
         assert!(WATCH_SCRIPT.contains("[IO.Path]::GetDirectoryName($path) -eq $BoxRoot"));
         assert!(WATCH_SCRIPT.contains("$name -like 'RegHive*'"));

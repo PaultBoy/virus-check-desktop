@@ -2210,6 +2210,8 @@ mod tests {
 
     #[test]
     fn the_guest_script_reports_relative_times_and_file_details() {
+        assert!(RUN_SCRIPT.contains("0x7100"));
+        assert!(RUN_SCRIPT.contains("$id -eq 2"));
         assert!(RUN_SCRIPT.contains("first_seen_ms"));
         assert!(RUN_SCRIPT.contains("file_events"));
         assert!(RUN_SCRIPT.contains("sha256"));

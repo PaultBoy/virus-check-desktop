@@ -133,7 +133,7 @@ What each backend can attribute to the sample:
 | process tree and command lines | guest snapshot + ETW | host snapshot + ETW |
 | image loaded from a user-writable folder | ETW | ETW (elevated helper) |
 | files created, modified and deleted | guest snapshot + ETW | box diff + ETW |
-| registry keys (Run, services, Defender) | ETW + snapshot | ETW (box hive mapped back) |
+| registry keys (Run, services, Defender, AppInit, LSA) | ETW + snapshot | ETW (box hive mapped back) |
 | services, scheduled tasks, WMI subscriptions | guest snapshots | host-level, not attributed |
 | kernel driver load | guest snapshot and ETW drop | shared kernel, not attributed |
 | per-process DNS and connections | ETW + guest snapshot | ETW + host snapshot (network on) |

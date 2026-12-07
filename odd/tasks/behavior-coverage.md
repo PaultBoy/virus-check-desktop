@@ -60,7 +60,7 @@ S9. Sandboxie silences its MSI notification (SBIE2194) without enabling
 | Persistence | T1547.004 | Winlogon Userinit/Shell/Taskman | ETW | ETW | behavior tests | yes |
 | Persistence | T1546.012 | IFEO Debugger | ETW | ETW | behavior tests | yes |
 | Persistence | T1546.015 | COM InprocServer32 | ETW | ETW | behavior tests | yes |
-| Persistence | T1546.010 | AppInit_DLLs | ETW (guest) | ETW; Sandboxie can block the write | behavior tests | yes |
+| Persistence | T1546.010 | AppInit_DLLs | ETW | ETW (open handles resolved) | behavior tests | yes |
 | Persistence | T1546.007 | Netsh helper DLL | ETW | ETW | behavior tests | yes |
 | Persistence | T1547.005 | LSA security packages | ETW + snapshot | ETW | behavior tests | yes |
 | Persistence | T1543.003 | service/driver keys, `sc.exe`, service snapshot | ETW + snapshot | ETW (service config values; mirror keys and `SBIE_*` values excluded), host-level snapshot excluded | behavior tests | yes |
@@ -158,3 +158,16 @@ tagged commit; `vcd.exe` SHA-256
 bytes) and `virus-check-desktop.exe` SHA-256
 `8fd7cd1eee7b526b9873bb28538e9955fa88191bfe543be08cb8ba07f772ad92` (28,976,640
 bytes).
+
+L6. User: "¿Estás seguro de la limitación de AppInit de Sandboxie?". No: the
+claim in L5 was wrong. A probe that writes AppInit and reads it back inside the
+box showed `ADD=0` and `QUERY=0`; Sandboxie does not block the write. The raw ETW
+XML showed the `SetValueKey` event carrying only a `KeyObject`, and the key's
+`OpenKey` event (ID 2) was never parsed, so the path map had no entry and the
+event was dropped. The provider keywords now include `0x2000` (OpenKey) and the
+parser maps event 2 handles without emitting them as evidence; `CreateKey` is
+still the only event reported as a key creation. The trace ring grew to 256 MB
+because the extra opens make the XML roughly four times larger. Verified: the
+Sandboxie probe now reports T1546.010 with the box path; the Windows Sandbox
+probe still reports it; the benign probe stays at zero; 226 core tests (2
+ignored), 9 app tests, fmt and clippy clean. Released as v0.7.16.
