@@ -1486,7 +1486,7 @@ fn human_size(bytes: u64) -> String {
     }
 }
 
-const WM_CLOSE: u32 = 0x0010;
+const PROCESS_TERMINATE: u32 = 0x0001;
 const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
 
 unsafe extern "system" {
@@ -1497,13 +1497,8 @@ unsafe extern "system" {
     fn GetWindowTextW(window: *mut std::ffi::c_void, text: *mut u16, max: i32) -> i32;
     fn IsWindowVisible(window: *mut std::ffi::c_void) -> i32;
     fn GetWindowThreadProcessId(window: *mut std::ffi::c_void, pid: *mut u32) -> u32;
-    fn PostMessageW(
-        window: *mut std::ffi::c_void,
-        message: u32,
-        wparam: usize,
-        lparam: isize,
-    ) -> i32;
     fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut std::ffi::c_void;
+    fn TerminateProcess(process: *mut std::ffi::c_void, exit_code: u32) -> i32;
     fn QueryFullProcessImageNameW(
         process: *mut std::ffi::c_void,
         flags: u32,
@@ -1542,14 +1537,7 @@ unsafe extern "system" fn close_notice_window(window: *mut std::ffi::c_void, lpa
     }
     let mut pid = 0u32;
     unsafe { GetWindowThreadProcessId(window, &mut pid) };
-    let Some(path) = process_path(pid) else {
-        *blocked = true;
-        return 1;
-    };
-    if !is_sandboxie_path(&path) {
-        return 1;
-    }
-    if unsafe { PostMessageW(window, WM_CLOSE, 0, 0) } == 0 {
+    if terminate_sandboxie_process(pid).is_none() {
         *blocked = true;
     }
     1
@@ -1571,21 +1559,34 @@ fn is_sandboxie_path(path: &str) -> bool {
     path.ends_with("sandman.exe") || path.ends_with("sbicctrl.exe")
 }
 
-fn process_path(pid: u32) -> Option<String> {
+/// `Some(false)` means the window belongs to another process; `None` means the
+/// process could not be opened or terminated, so the caller may try elevation.
+fn terminate_sandboxie_process(pid: u32) -> Option<bool> {
     let mut buffer = [0u16; 1024];
     let mut size = buffer.len() as u32;
     unsafe {
-        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        let process = OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE,
+            0,
+            pid,
+        );
         if process.is_null() {
             return None;
         }
         let ok = QueryFullProcessImageNameW(process, 0, buffer.as_mut_ptr(), &mut size);
-        CloseHandle(process);
         if ok == 0 {
-            return None;
+            CloseHandle(process);
+            return Some(false);
         }
+        let path = String::from_utf16_lossy(&buffer[..size as usize]);
+        if !is_sandboxie_path(&path) {
+            CloseHandle(process);
+            return Some(false);
+        }
+        let terminated = TerminateProcess(process, 1) != 0;
+        CloseHandle(process);
+        if terminated { Some(true) } else { None }
     }
-    Some(String::from_utf16_lossy(&buffer[..size as usize]))
 }
 
 fn is_windows_sandbox_user() -> bool {
