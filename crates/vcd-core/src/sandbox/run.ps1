@@ -229,7 +229,7 @@ $etwDnsCap = 1000
 
 function Start-EtwTrace {
     @(
-        '{22FB2CD6-0E7B-422B-A0C7-2FAD1FD0E716} 0x10 0x4',
+        '{22FB2CD6-0E7B-422B-A0C7-2FAD1FD0E716} 0x50 0x4',
         '{EDD08927-9CC4-4E65-B970-C2560FB5C289} 0x1C10 0x4',
         '{70EB4F03-C1DE-4F73-A051-33D13D5413BD} 0x5100 0x4',
         '{1C95126E-7EEA-49A9-A3FE-A378B03DDB4D} 0x8000000000000000 0x4'
@@ -246,6 +246,16 @@ function Start-EtwTrace {
 function Convert-EtwPath([string]$path) {
     if ($path -match '^\\Device\\HarddiskVolume\d+(.*)$') { return "C:$($matches[1])" }
     return $path
+}
+
+# Image loads are frequent; only a library loaded from a user-writable folder is
+# evidence, and the filter keeps system DLLs out before the event budget fills.
+function Test-UserWritableImage([string]$path) {
+    if ([string]::IsNullOrEmpty($path)) { return $false }
+    foreach ($marker in @('\Users\', '\AppData\', '\ProgramData\', '\Windows\Temp\')) {
+        if ($path.IndexOf($marker, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
+    }
+    return $false
 }
 
 function Get-EtwData($event) {
@@ -317,6 +327,13 @@ function Parse-EtwTrace([string]$xmlPath) {
             if ($data.ProcessID) { $eventPid = [int]$data.ProcessID.Trim() }
             if ($id -eq 1) { $kind = 'process-start'; $detail = Convert-EtwPath ([string]$data.ImageName) }
             elseif ($id -eq 2) { $kind = 'process-stop'; $detail = "exit code $($data.ExitCode.Trim())" }
+            elseif ($id -eq 5) {
+                $image = Convert-EtwPath ([string]$data.ImageName)
+                if (-not ($image -like "$out*" -or $image -like "$payload*") -and (Test-UserWritableImage $image)) {
+                    $kind = 'image-load'
+                    $detail = $image
+                }
+            }
         } elseif ($provider -eq 'Microsoft-Windows-Kernel-File') {
             $path = [string]$data.FileName
             if ([string]::IsNullOrEmpty($path)) { $path = [string]$data.FilePath }

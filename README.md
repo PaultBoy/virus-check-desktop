@@ -126,6 +126,18 @@ Two backends, chosen explicitly or by what the machine can run:
 | Windows Sandbox | Pro / Enterprise / Education | virtual machine |
 | Sandboxie-Plus | any, including Home | shared kernel (driver-level) |
 
+What each backend can attribute to the sample:
+
+| Evidence | Windows Sandbox | Sandboxie-Plus |
+| --- | --- | --- |
+| process tree and command lines | guest snapshot + ETW | host snapshot + ETW |
+| image loaded from a user-writable folder | ETW | ETW (elevated helper) |
+| files created, modified and deleted | guest snapshot + ETW | box diff + ETW |
+| registry keys (Run, services, Defender) | ETW + snapshot | ETW (box hive mapped back) |
+| services, scheduled tasks, WMI subscriptions | guest snapshots | host-level, not attributed |
+| kernel driver load | guest snapshot and ETW drop | shared kernel, not attributed |
+| per-process DNS and connections | ETW + guest snapshot | ETW + host snapshot (network on) |
+
 `vcd sandbox status` reports the edition and which backend is installed.
 `vcd sandbox enable` offers to turn on Windows Sandbox on Pro/Enterprise
 (administrator prompt, then a reboot). The desktop app opens a modal to choose the backend when a sample is detonated,
@@ -162,8 +174,9 @@ Winlogon, IFEO, COM and Defender keys, services, scheduled tasks and WMI
 subscriptions, an Office application spawning a shell, encoded PowerShell, known
 proxy-execution and download command lines, direct-IP connections and DGA-like
 NXDOMAIN bursts, credential dumping, defense evasion, recovery inhibition, log
-clearing, mass file changes, ransomware extensions or notes, and dropped
-executables or scripts) to ATT&CK techniques. It is an observation list with a
+clearing, mass file changes, ransomware extensions or notes, dropped executables
+or scripts, and libraries loaded from user-writable folders) to ATT&CK
+techniques. It is an observation list with a
 technique for orientation, not a verdict and not a score: benign software can
 trigger the same rules, and a generic connection or DNS lookup is left as
 evidence instead of being dressed as a technique. Findings are capped at 50, and

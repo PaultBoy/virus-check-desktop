@@ -1,0 +1,112 @@
+# Behavior coverage
+
+Phase 0-1 of the behavior expansion: a measured coverage matrix, attribution of
+evidence to the sample tree, and the first Windows Sandbox evidence additions.
+The behavior layer stays observation-only: a rule fires on direct evidence, and
+absence of a finding is not a verdict.
+
+Branch: `main`. Delivery: work-unit commits on main, tag release. Runner:
+`cargo test --workspace`.
+
+## Specs
+
+S1. A coverage matrix lists every current behavior rule with its tactic,
+technique, evidence source, backend support, test and plain-language status, plus
+the known gaps. The matrix is the prioritization source for new rules.
+S2. Behavior rules that consume ETW events only use events attributed to the
+sample process tree. Harness events (watcher, Sandboxie UI/service, `SbieSvc`,
+`SbieDrv`) are not reported as sample behavior. Snapshot evidence without a PID
+is still reported, but the sandbox's own service/driver keys are excluded.
+S3. Every technique the engine emits has a specific plain-language description
+in English and Spanish; a test fails when a rule technique falls back to
+"observed activity".
+S4. The app/docs state what each backend can observe. Sandboxie keeps its
+host-kernel and host-level-service limits explicit; Windows Sandbox is the
+deeper backend.
+S5. A synthetic probe set covers the current rules: one positive and one
+negative probe per rule or rule family, usable from the CLI/UI without real
+malware.
+S6. Phase 1 evidence: Windows Sandbox reports image/driver load, service, task
+and WMI activity in enough detail for the rules; every new event is bounded,
+attributed and tested. Sandboxie only gains what it can attribute safely.
+
+## Tasks
+
+- T1 Coverage matrix and description test. S1, S3. Done (0.7.13).
+- T2 Sample-tree attribution and harness exclusions. S2. Done (0.7.13).
+- T3 Synthetic probe set and runner. S5. Done (0.7.13): `probes/behavior-probe.cmd`, `probes/benign-probe.cmd`, `probes/README.md`.
+- T4 Windows Sandbox evidence expansion (image/driver/service/task/WMI). S6. Image load done (0.7.13); service/task/WMI keep the unattributed snapshot route.
+- T5 Backend capability matrix in docs/UI. S4. Done (0.7.13): README observability table; Sandboxie caveats already in the report.
+- T6 Tests, docs, release. S1-S6. In progress (0.7.13).
+
+## Coverage matrix
+
+| Tactic | Technique | Rule/evidence | Windows Sandbox | Sandboxie | Test | Description |
+|---|---|---|---|---|---|---|
+| Impact | T1486 | ransomware note/extension, mass file changes | file snapshot | box diff | behavior tests | yes |
+| Impact | T1485 | file deletions | ETW/file snapshot | box diff | behavior tests | yes |
+| Persistence | T1547.001 | Run/RunOnce keys, Startup folder | ETW + snapshot | ETW + box diff | behavior tests | yes |
+| Persistence | T1547.004 | Winlogon Userinit/Shell/Taskman | ETW | ETW | behavior tests | yes |
+| Persistence | T1546.012 | IFEO Debugger | ETW | ETW | behavior tests | yes |
+| Persistence | T1546.015 | COM InprocServer32 | ETW | ETW | behavior tests | yes |
+| Persistence | T1543.003 | service/driver keys, `sc.exe`, service snapshot | ETW + snapshot | ETW (service config values; mirror keys and `SBIE_*` values excluded), host-level snapshot excluded | behavior tests | yes |
+| Persistence | T1053.005 | scheduled task snapshot | snapshot | not attributed | behavior tests | yes |
+| Persistence | T1546.003 | WMI subscription snapshot | snapshot | not attributed | behavior tests | yes |
+| Defense evasion | T1014 | `.sys`/`.drv` drop | ETW file-create | ETW file-create | behavior tests | yes |
+| Defense evasion | T1562.001 | Defender disable keys | ETW | ETW | behavior tests | yes |
+| Defense evasion | T1490 | recovery inhibition | command line/snapshot | command line | behavior tests | yes |
+| Defense evasion | T1070.001 | event log clear | command line | command line | behavior tests | yes |
+| Credential access | T1003.001 | LSASS dump | command line | command line | behavior tests | yes |
+| Credential access | T1003.002 | SAM/registry hive | command line | command line | behavior tests | yes |
+| Credential access | T1003.003 | NTDS extraction | command line | command line | behavior tests | yes |
+| Execution | T1059.001 | encoded PowerShell | command line | command line | behavior tests | yes |
+| Execution | T1218.005 | mshta | command line | command line | behavior tests | yes |
+| Execution | T1218.010 | regsvr32 | command line | command line | behavior tests | yes |
+| Execution | T1218.011 | rundll32 | command line | command line | behavior tests | yes |
+| Execution | T1047 | WMI process creation | command line | command line | behavior tests | yes |
+| Execution | T1204.002 | Office child shell | process tree | process tree | behavior tests | yes |
+| Execution | T1129 | image load from a user-writable folder | ETW image load | ETW image load | behavior tests | yes |
+| Ingress | T1105 | certutil/BITS/curl/iwr, drops | command line + ETW | command line + ETW | behavior tests | yes |
+| Ingress | T1197 | BITS job | command line | command line | behavior tests | yes |
+| Ingress | T1140 | decode content | command line | command line | behavior tests | yes |
+| Network | T1071 | direct IP without DNS | TCP + DNS | TCP + DNS (network on) | behavior tests | yes |
+| Network | T1568.002 | DGA burst | DNS ETW | DNS ETW (network on) | behavior tests | yes |
+
+Known gaps (not yet rules): worm propagation (SMB/RPC scanning, USB/removable),
+file-infecting viruses, process injection/hollowing, DLL sideloading, AppInit,
+bootkits/firmware, LOTL beyond the covered binaries, HTTP/HTTPS C2 reputation,
+DNS tunneling, anti-analysis and VM checks, host-level services/tasks/WMI in
+Sandboxie. These are candidates, not promises.
+
+## Log
+
+L1. User request: "De acuerdo, gracias por la aclaración. Empecemos con las fases
+0 y 1". The plan is Phase 0 (matrix, synthetic corpus, metrics) and Phase 1
+(evidence and attribution expansion for Windows Sandbox).
+
+L2. T1-T5 implemented for 0.7.13. Behavior rules read ETW events only from the
+sample tree: process PIDs from the report plus any process-start the trace itself
+recorded, because short-lived `sc.exe`/`reg.exe` are missing from the 250 ms
+snapshot; an empty process list keeps the permissive path. Image-load events
+(kernel-process keyword `0x40`, event 5, `ProcessID` + `ImageName`) are collected
+by both backends, filtered to images under a user-writable folder so system DLLs
+never spend the event budget, and mapped to T1129 with a bilingual description.
+`probes/behavior-probe.cmd` produced 14 findings and 7 technique families in
+Sandboxie (T1014, T1059.001, T1105, T1129, T1218.011, T1543.003, T1547.001) and
+10 findings with the same families in Windows Sandbox. The first Windows Sandbox
+attempt timed out because another container was already open; the retry
+completed with `executed=true`.
+
+L3. The negative probe found two false positives, both fixed. Sandboxie
+materializes host service keys (`cryptsvc`, `crypt32`) in the box hive and writes
+`SBIE_*` state values when a process touches a service, so the service rule now
+requires a config value (`ImagePath`, `ServiceDll`, `Start`, `Type`,
+`ErrorControl`, `ObjectName`, `FailureCommand`) instead of a bare key. Defender's
+AMSI platform DLLs load from `ProgramData\Microsoft\Windows Defender` into the
+sample's PowerShell child, so the image rule excludes that platform. Image loads
+of files created inside the box carry `C:\Sandbox\...\AppData\...`, so the filter
+accepts `\AppData\` as well as `\Users\`. The negative probe now reports zero
+findings, and a regression test covers both cases.
+
+L4. Verification: 223 core tests (2 ignored), 7 app tests, `fmt` and `clippy`
+clean.

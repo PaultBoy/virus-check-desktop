@@ -77,14 +77,38 @@ pub(super) fn analyze_with_connections(
 ) -> Vec<BehaviorFinding> {
     let mut findings = Vec::new();
     let mut seen = HashSet::new();
-    let scope = process_scope(processes, sample_pid);
+    // Short-lived children (sc.exe, reg.exe) can be missing from the polled
+    // process list while their trace still starts them under the sample; the
+    // event's own process-start is attribution enough. An empty list keeps the
+    // permissive behavior above instead of filtering everything out.
+    let mut scope = process_scope(processes, sample_pid);
+    if !scope.is_empty() {
+        scope.extend(
+            etw_events
+                .iter()
+                .filter(|event| event.kind == "process-start")
+                .filter_map(|event| event.pid),
+        );
+    }
 
     ransomware(&mut findings, &mut seen, file_events);
-    mass_file_changes(&mut findings, &mut seen, etw_events, file_events);
-    run_keys(&mut findings, &mut seen, etw_events, registry_changed);
+    mass_file_changes(&mut findings, &mut seen, etw_events, file_events, &scope);
+    run_keys(
+        &mut findings,
+        &mut seen,
+        etw_events,
+        registry_changed,
+        &scope,
+    );
     persistence_entries(&mut findings, &mut seen, persistence);
-    persistence_keys(&mut findings, &mut seen, etw_events, registry_changed);
-    startup_folder(&mut findings, &mut seen, etw_events, file_events);
+    persistence_keys(
+        &mut findings,
+        &mut seen,
+        etw_events,
+        registry_changed,
+        &scope,
+    );
+    startup_folder(&mut findings, &mut seen, etw_events, file_events, &scope);
     office_children(&mut findings, &mut seen, processes, &scope);
     encoded_powershell(&mut findings, &mut seen, processes, &scope);
     command_lines(&mut findings, &mut seen, processes, &scope);
@@ -96,14 +120,26 @@ pub(super) fn analyze_with_connections(
         &scope,
         network.dns_telemetry,
     );
-    dropped_executables(&mut findings, &mut seen, etw_events);
-    dropped_drivers(&mut findings, &mut seen, etw_events);
+    dropped_executables(&mut findings, &mut seen, etw_events, &scope);
+    dropped_drivers(&mut findings, &mut seen, etw_events, &scope);
+    image_loads(&mut findings, &mut seen, etw_events, &scope);
 
     findings
 }
 
 /// The sample tree, used for the process-based rules: a process started during
 /// the run but outside the sample's lineage is not the sample's behavior.
+/// An ETW event belongs to the sample when its PID is in the sample tree. An
+/// empty scope means the report had no process list at all; keep the event
+/// rather than silently dropping all evidence. Snapshot events without a PID
+/// are handled by the rule that reads them.
+fn event_in_scope(event: &SandboxEtwEvent, scope: &HashSet<u32>) -> bool {
+    if scope.is_empty() {
+        return true;
+    }
+    event.pid.is_none_or(|pid| scope.contains(&pid))
+}
+
 fn process_scope(processes: &[SandboxProcess], sample_pid: Option<u32>) -> HashSet<u32> {
     let Some(root) = sample_pid else {
         return processes.iter().map(|process| process.pid).collect();
@@ -128,9 +164,12 @@ fn run_keys(
     seen: &mut HashSet<String>,
     etw_events: &[SandboxEtwEvent],
     registry_changed: &[String],
+    scope: &HashSet<u32>,
 ) {
     for event in etw_events {
-        if !matches!(event.kind.as_str(), "registry-set" | "registry-create") {
+        if !event_in_scope(event, scope)
+            || !matches!(event.kind.as_str(), "registry-set" | "registry-create")
+        {
             continue;
         }
         if !is_run_key(&event.detail) {
@@ -187,9 +226,12 @@ fn persistence_keys(
     seen: &mut HashSet<String>,
     etw_events: &[SandboxEtwEvent],
     registry_changed: &[String],
+    scope: &HashSet<u32>,
 ) {
     for event in etw_events {
-        if !matches!(event.kind.as_str(), "registry-set" | "registry-create") {
+        if !event_in_scope(event, scope)
+            || !matches!(event.kind.as_str(), "registry-set" | "registry-create")
+        {
             continue;
         }
         let Some((technique, title)) = classify_persistence_key(&event.detail) else {
@@ -239,6 +281,12 @@ fn classify_persistence_key(detail: &str) -> Option<(&'static str, &'static str)
         if lower.contains("\\services\\sbiesvc") || lower.contains("\\services\\sbiedrv") {
             return None;
         }
+        // A service key alone is weak: Sandboxie materializes host service keys
+        // in the box hive on first access. The values that point Windows at the
+        // binary are what an install writes.
+        if !is_service_config_value(detail) {
+            return None;
+        }
         return Some(("T1543.003", "Windows service or driver key"));
     }
     let defender = lower.contains("\\windows defender")
@@ -262,9 +310,11 @@ fn startup_folder(
     seen: &mut HashSet<String>,
     etw_events: &[SandboxEtwEvent],
     file_events: &[SandboxFileEvent],
+    scope: &HashSet<u32>,
 ) {
     for event in etw_events {
-        if event.kind != "file-create"
+        if !event_in_scope(event, scope)
+            || event.kind != "file-create"
             || !is_startup_path(&event.detail)
             || !has_startup_extension(&event.detail)
         {
@@ -442,11 +492,7 @@ fn command_lines(
                 detail.clone(),
             );
         }
-        if name == "rundll32.exe"
-            && (lower.contains("\\temp\\")
-                || lower.contains("\\appdata\\")
-                || lower.contains("\\users\\public\\"))
-        {
+        if name == "rundll32.exe" && is_user_writable_path(&lower) {
             push(
                 findings,
                 seen,
@@ -685,6 +731,8 @@ fn network_behavior(
     if !dns_telemetry {
         return;
     }
+    // DNS events come from the resolver, not from the sample PID; keep them
+    // and tie the direct-IP rule to the connection's process scope instead.
     dga_queries(findings, seen, etw_events);
     direct_ip_connections(findings, seen, connections, etw_events, scope);
 }
@@ -836,9 +884,10 @@ fn dropped_executables(
     findings: &mut Vec<BehaviorFinding>,
     seen: &mut HashSet<String>,
     etw_events: &[SandboxEtwEvent],
+    scope: &HashSet<u32>,
 ) {
     for event in etw_events {
-        if event.kind != "file-create" {
+        if !event_in_scope(event, scope) || event.kind != "file-create" {
             continue;
         }
         // Stuxnet-class droppers write their DLLs as `*.tmp` inside the
@@ -992,6 +1041,7 @@ fn mass_file_changes(
     seen: &mut HashSet<String>,
     etw_events: &[SandboxEtwEvent],
     file_events: &[SandboxFileEvent],
+    scope: &HashSet<u32>,
 ) {
     const MODIFIED_THRESHOLD: usize = 30;
     const CREATED_THRESHOLD: usize = 100;
@@ -1031,7 +1081,8 @@ fn mass_file_changes(
     let mut deletions = 0usize;
     let mut example: Option<String> = None;
     for event in etw_events {
-        if event.kind != "file-delete"
+        if !event_in_scope(event, scope)
+            || event.kind != "file-delete"
             || is_powershell_policy_test(&event.detail)
             || is_cache_path(&event.detail)
         {
@@ -1146,9 +1197,13 @@ fn dropped_drivers(
     findings: &mut Vec<BehaviorFinding>,
     seen: &mut HashSet<String>,
     etw_events: &[SandboxEtwEvent],
+    scope: &HashSet<u32>,
 ) {
     for event in etw_events {
-        if event.kind != "file-create" || !has_driver_extension(&event.detail) {
+        if !event_in_scope(event, scope)
+            || event.kind != "file-create"
+            || !has_driver_extension(&event.detail)
+        {
             continue;
         }
         let pid = event
@@ -1170,6 +1225,80 @@ fn has_extension(path: &str, expected: &str) -> bool {
         .extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| extension.eq_ignore_ascii_case(expected))
+}
+
+/// A shared module loaded from a user-writable folder means the process ran code
+/// it placed there. Windows' own libraries never match this filter.
+fn image_loads(
+    findings: &mut Vec<BehaviorFinding>,
+    seen: &mut HashSet<String>,
+    etw_events: &[SandboxEtwEvent],
+    scope: &HashSet<u32>,
+) {
+    for event in etw_events {
+        if !event_in_scope(event, scope)
+            || event.kind != "image-load"
+            || is_cache_path(&event.detail)
+            || is_platform_image(&event.detail)
+            || !is_user_writable_path(&event.detail)
+        {
+            continue;
+        }
+        let pid = event
+            .pid
+            .map(|pid| format!(" (pid {pid})"))
+            .unwrap_or_default();
+        push(
+            findings,
+            seen,
+            "T1129",
+            "Shared module from a user folder",
+            format!("{}{pid}", event.detail),
+        );
+    }
+}
+
+/// Paths a standard user can write to: the profile, ProgramData, the Windows
+/// temp folder and any temp folder. Used where the path alone is the evidence.
+fn is_user_writable_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    [
+        r"\users\",
+        r"\appdata\",
+        r"\programdata\",
+        r"\windows\temp\",
+        r"\temp\",
+    ]
+    .iter()
+    .any(|fragment| lower.contains(fragment))
+}
+
+/// The Defender platform lives under ProgramData and its AMSI provider loads
+/// into a scanning process; that load is the harness reacting to the sample, not
+/// the sample's own library.
+fn is_platform_image(path: &str) -> bool {
+    path.to_ascii_lowercase()
+        .contains(r"\programdata\microsoft\windows defender\")
+}
+
+/// A service install writes the values that point Windows at the binary; the
+/// Sandboxie driver's `SBIE_*` state values and a bare key are not evidence.
+fn is_service_config_value(detail: &str) -> bool {
+    const VALUES: &[&str] = &[
+        "imagepath",
+        "servicedll",
+        "servicedllunloadonstop",
+        "failurecommand",
+        "start",
+        "type",
+        "errorcontrol",
+        "objectname",
+    ];
+    detail.rsplit('\\').next().is_some_and(|value| {
+        VALUES
+            .iter()
+            .any(|expected| value.eq_ignore_ascii_case(expected))
+    })
 }
 
 fn is_system_path(path: &str) -> bool {
@@ -2238,6 +2367,56 @@ mod tests {
     }
 
     #[test]
+    fn events_outside_the_sample_tree_are_ignored() {
+        let processes = vec![
+            process(100, 0, "sample.exe", None),
+            process(101, 100, "child.exe", None),
+        ];
+        let events = vec![
+            etw(
+                "registry-set",
+                999,
+                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run\evil",
+            ),
+            etw(
+                "registry-set",
+                999,
+                r"HKLM\SYSTEM\CurrentControlSet\Services\Evil",
+            ),
+            etw("file-create", 999, r"C:\Windows\System32\~WTR4141.tmp"),
+            etw("file-create", 999, r"C:\Windows\System32\drivers\Evil.sys"),
+        ];
+
+        let findings = analyze(&processes, Some(100), &events, &[], &[], &[]);
+
+        assert!(findings.is_empty(), "{findings:?}");
+    }
+
+    #[test]
+    fn events_inside_the_sample_tree_are_kept() {
+        let processes = vec![
+            process(100, 0, "sample.exe", None),
+            process(101, 100, "child.exe", None),
+        ];
+        let events = vec![
+            etw(
+                "registry-set",
+                101,
+                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run\evil",
+            ),
+            etw("file-create", 101, r"C:\Windows\System32\~WTR4141.tmp"),
+            etw("file-create", 101, r"C:\Windows\System32\drivers\Evil.sys"),
+        ];
+
+        let findings = analyze(&processes, Some(100), &events, &[], &[], &[]);
+        let techniques = techniques(&findings);
+
+        assert!(techniques.contains(&"T1547.001"), "{findings:?}");
+        assert!(techniques.contains(&"T1105"), "{findings:?}");
+        assert!(techniques.contains(&"T1014"), "{findings:?}");
+    }
+
+    #[test]
     fn sandboxie_service_keys_are_not_sample_persistence() {
         let events = vec![
             etw(
@@ -2280,5 +2459,89 @@ mod tests {
 
         assert!(techniques.contains(&"T1543.003"), "{findings:?}");
         assert!(techniques.contains(&"T1218.011"), "{findings:?}");
+    }
+
+    #[test]
+    fn a_trace_started_child_is_in_scope_without_a_process_entry() {
+        let processes = vec![process(100, 0, "sample.exe", None)];
+        let events = vec![
+            etw("process-start", 200, r"C:\Windows\System32\sc.exe"),
+            etw(
+                "registry-set",
+                200,
+                r"HKLM\SYSTEM\CurrentControlSet\Services\Evil\ImagePath",
+            ),
+        ];
+
+        let findings = analyze(&processes, Some(100), &events, &[], &[], &[]);
+
+        assert!(techniques(&findings).contains(&"T1543.003"), "{findings:?}");
+    }
+
+    #[test]
+    fn service_mirror_and_defender_image_loads_are_not_behavior() {
+        let processes = vec![
+            process(100, 0, "sample.exe", None),
+            process(101, 100, "powershell.exe", None),
+        ];
+        let events = vec![
+            etw(
+                "registry-create",
+                101,
+                r"HKCU\MACHINE\SYSTEM\CurrentControlSet\Services\cryptsvc",
+            ),
+            etw(
+                "registry-set",
+                101,
+                r"HKCU\MACHINE\SYSTEM\CurrentControlSet\Services\cryptsvc\SBIE_CurrentState",
+            ),
+            etw(
+                "registry-set",
+                101,
+                r"HKCU\MACHINE\SYSTEM\CurrentControlSet\Services\cryptsvc\SBIE_Win32ExitCode",
+            ),
+            etw(
+                "image-load",
+                101,
+                r"C:\ProgramData\Microsoft\Windows Defender\Platform\4.18.26100.4-0\MpOAV.dll",
+            ),
+        ];
+
+        let findings = analyze(&processes, Some(100), &events, &[], &[], &[]);
+
+        assert!(findings.is_empty(), "{findings:?}");
+    }
+
+    #[test]
+    fn image_load_from_a_user_folder_is_observed() {
+        let processes = vec![process(100, 0, "sample.exe", None)];
+        let events = vec![
+            etw(
+                "image-load",
+                100,
+                r"C:\Users\a\AppData\Local\Temp\payload.dll",
+            ),
+            etw("image-load", 100, r"C:\Windows\System32\ntdll.dll"),
+            etw("image-load", 999, r"C:\Users\a\Desktop\foreign.dll"),
+        ];
+
+        let findings = analyze(&processes, Some(100), &events, &[], &[], &[]);
+
+        assert_eq!(techniques(&findings), vec!["T1129"]);
+        assert!(findings[0].detail.contains("payload.dll"), "{findings:?}");
+    }
+
+    #[test]
+    fn sandboxie_box_path_image_load_is_observed() {
+        let processes = vec![process(100, 0, "sample.exe", None)];
+        let events = vec![etw(
+            "image-load",
+            100,
+            r"C:\Sandbox\a\Box\user\current\AppData\Local\Temp\vcd-probe\probe.dll",
+        )];
+
+        let findings = analyze(&processes, Some(100), &events, &[], &[], &[]);
+
+        assert_eq!(techniques(&findings), vec!["T1129"]);
     }
 }

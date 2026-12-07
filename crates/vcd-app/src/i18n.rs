@@ -289,6 +289,7 @@ impl Strings {
             || technique.starts_with("T1059")
             || technique.starts_with("T1218")
             || technique.starts_with("T1105")
+            || technique.starts_with("T1129")
             || technique.starts_with("T1140")
             || technique.starts_with("T1197")
             || technique.starts_with("T1047")
@@ -369,6 +370,10 @@ impl Strings {
             "T1105" => (
                 "downloaded or dropped an executable or script",
                 "descargó o dejó un ejecutable o script",
+            ),
+            "T1129" => (
+                "loaded a library it placed in a user-writable folder",
+                "cargó una biblioteca que dejó en una carpeta escribible por el usuario",
             ),
             "T1140" => (
                 "decoded content to hide it",
@@ -668,6 +673,48 @@ mod tests {
             en.behavior_description("T1547.001"),
             es.behavior_description("T1547.001")
         );
+    }
+
+    #[test]
+    fn every_behavior_technique_has_a_specific_description() {
+        let strings = Strings { lang: Lang::En };
+        let fallback = strings.behavior_description("T9999");
+        for technique in [
+            "T1486",
+            "T1485",
+            "T1547.001",
+            "T1547.004",
+            "T1546.012",
+            "T1546.015",
+            "T1543.003",
+            "T1014",
+            "T1053.005",
+            "T1546.003",
+            "T1003.001",
+            "T1003.002",
+            "T1003.003",
+            "T1562.001",
+            "T1490",
+            "T1070.001",
+            "T1105",
+            "T1129",
+            "T1140",
+            "T1197",
+            "T1047",
+            "T1059.001",
+            "T1204.002",
+            "T1568.002",
+            "T1071",
+            "T1218.005",
+            "T1218.010",
+            "T1218.011",
+        ] {
+            assert_ne!(
+                strings.behavior_description(technique),
+                fallback,
+                "{technique} lacks a specific description"
+            );
+        }
     }
 
     #[test]
