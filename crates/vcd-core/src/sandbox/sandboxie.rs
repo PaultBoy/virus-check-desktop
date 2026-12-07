@@ -73,7 +73,7 @@ pub fn suppress_startup_notices() -> io::Result<()> {
         restart_sandman(&paths);
     }
     if classic_changed {
-        restart_sbicctrl(&paths);
+        stop_sbicctrl(&paths);
     }
     Ok(())
 }
@@ -139,9 +139,11 @@ fn process_id(image: &str) -> Option<u32> {
 /// section. A missing file, section or service is not an error: the classic
 /// control is optional and this must never block a scan.
 fn suppress_classic_notices(paths: &Sandboxie) -> bool {
-    let section = read_classic_ini(Path::new(CLASSIC_INI))
-        .and_then(|text| classic_user_section(&text))
-        .or_else(|| service_user_section(paths));
+    // Prefer the service's current user section: the file can still contain a
+    // stale section from the guest image.
+    let section = service_user_section(paths).or_else(|| {
+        read_classic_ini(Path::new(CLASSIC_INI)).and_then(|text| classic_user_section(&text))
+    });
     let Some(section) = section else {
         return false;
     };
@@ -161,9 +163,10 @@ fn suppress_classic_notices(paths: &Sandboxie) -> bool {
         .is_ok_and(|output| output.status.success())
 }
 
-/// The classic control reads its compatibility key at startup. If it was
-/// already open when the app set the key, restart it so the window closes.
-fn restart_sbicctrl(paths: &Sandboxie) {
+/// The classic control reads its compatibility key at startup. It is only the
+/// tray UI; the sandbox is SbieSvc plus the driver and Start.exe, so stop it
+/// instead of respawning it. The next manual launch reads the key.
+fn stop_sbicctrl(paths: &Sandboxie) {
     let sbie = paths.start.with_file_name("SbieCtrl.exe");
     if !sbie.is_file() || process_id("SbieCtrl.exe").is_none() {
         return;
@@ -171,7 +174,6 @@ fn restart_sbicctrl(paths: &Sandboxie) {
     let _ = crate::download::hidden_command(crate::download::system32("taskkill.exe"))
         .args(["/IM", "SbieCtrl.exe", "/F"])
         .output();
-    let _ = Command::new(&sbie).spawn();
 }
 
 /// A fresh guest may not have the classic user section in the file yet. The
