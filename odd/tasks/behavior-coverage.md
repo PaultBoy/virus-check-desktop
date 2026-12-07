@@ -226,4 +226,9 @@ exercises the exclusion end to end and also shows the AppInit write taking
 effect: a later `netsh` process loaded the DLL and T1129 reported it. `netsh`,
 `auditpol`, `wevtutil` and `net` finish under the 250 ms sampling floor, so the
 probe may omit those findings; their rules are unit-tested. 229 core tests (2
-ignored), 9 app tests, fmt and clippy clean. Released as v0.7.19.
+ignored), 9 app tests, fmt and clippy clean. Released as v0.7.19 (tag `v0.7.19`,
+commit af3ea8d), CI run 47922700757 passed; `vcd.exe` SHA-256
+`d6fa9fda46155f3a36d0e43d87401303119d388e577ad6fae10beead9e11d61e` (18,751,488
+bytes) and `virus-check-desktop.exe` SHA-256
+`65bad3ace8bb8d612873edb5427a980bafbda00dac8341e60964386a4eebd881` (28,985,856
+bytes).
