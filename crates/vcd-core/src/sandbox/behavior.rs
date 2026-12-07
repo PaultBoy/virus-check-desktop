@@ -1344,6 +1344,7 @@ fn image_loads(
     for event in etw_events {
         if !event_in_scope(event, scope)
             || event.kind != "image-load"
+            || !is_shared_module(&event.detail)
             || is_cache_path(&event.detail)
             || is_platform_image(&event.detail)
             || !is_user_writable_path(&event.detail)
@@ -1362,6 +1363,13 @@ fn image_loads(
             format!("{}{pid}", event.detail),
         );
     }
+}
+
+/// A shared module is a library the process loaded, not its own executable
+/// image: a sample running from a user folder is T1036/T1105 evidence, not a
+/// shared module.
+fn is_shared_module(path: &str) -> bool {
+    has_extension(path, "dll") || has_extension(path, "ocx")
 }
 
 /// Paths a standard user can write to: the profile, ProgramData, the Windows
@@ -2740,6 +2748,11 @@ mod tests {
                 "image-load",
                 100,
                 r"C:\Users\a\AppData\Local\Temp\payload.dll",
+            ),
+            etw(
+                "image-load",
+                100,
+                r"C:\Users\a\AppData\Local\Temp\sample.exe",
             ),
             etw("image-load", 100, r"C:\Windows\System32\ntdll.dll"),
             etw("image-load", 999, r"C:\Users\a\Desktop\foreign.dll"),

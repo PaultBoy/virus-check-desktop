@@ -17,8 +17,6 @@ vcd detonate probes\benign-probe.cmd --backend sandboxie --json
 | T1543.003 | `sc.exe create` command line and the service key the box hive received |
 | T1105 | dropped `probe.cmd`, `downloaded.exe` and the `.tmp` under `System32` |
 | T1014 | dropped `vcd-probe.sys` |
-| T1218.011 | `rundll32.exe` loading the copied DLL from `%TEMP%` |
-| T1129 | image load of that DLL from the user-writable folder |
 | T1059.001 | encoded PowerShell command line |
 | T1059.005 | `wscript.exe` running a script from `%TEMP%` |
 | T1546.010 | `AppInit_DLLs` under `CurrentVersion\Windows` |
@@ -26,10 +24,12 @@ vcd detonate probes\benign-probe.cmd --backend sandboxie --json
 | T1036.005 | `whoami.exe` copied as `svchost.exe` and run from `%TEMP%` |
 
 The .NET registration tools (`installutil`, `regasm`, `regsvcs`), the LSA package
-values and `msiexec` have unit tests only. The probe does not overwrite LSA
-settings, and Sandboxie answers an MSI start with the SBIE2194 notification, so
-the shared probe does not run it; the box sets `NotifyMsiInstaller=n` to silence
-that notice without enabling the isolation-weakening exemption.
+values, `msiexec` and `rundll32` have unit tests only. The probe does not
+overwrite LSA settings; Sandboxie answers an MSI start with the SBIE2194
+notification, so the shared probe does not run it; and a DLL without the
+requested export opens a modal RunDLL error, so `rundll32` and the image-load
+rule are verified with a real DLL instead. The box sets `NotifyMsiInstaller=n` to
+silence that notice without enabling the isolation-weakening exemption.
 
 Not every family appears in every backend: Sandboxie does not attribute
 host-level services, scheduled tasks or WMI subscriptions, and the network is off

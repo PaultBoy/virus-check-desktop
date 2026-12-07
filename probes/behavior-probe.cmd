@@ -40,7 +40,7 @@ rem Masquerading: a system binary name running from the user folder.
 copy /y "%WINDIR%\System32\whoami.exe" "%PROBE%\svchost.exe" >nul 2>&1
 "%PROBE%\svchost.exe" >nul 2>&1
 
-rem Last: rundll32 loads the DLL from the user temp folder. It blocks on the
-rem missing entry point, which is fine: the run duration ends the sample.
-rundll32.exe "%PROBE%\probe.dll",Start
+rem No rundll32 here: a DLL without the requested export opens a modal RunDLL
+rem error and blocks the sample. The rundll32 and image-load rules are covered
+rem by unit tests; a real DLL with a matching export verifies them manually.
 endlocal

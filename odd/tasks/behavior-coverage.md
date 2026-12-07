@@ -84,7 +84,7 @@ S9. Sandboxie silences its MSI notification (SBIE2194) without enabling
 | Execution | T1218.009 | Regasm/Regsvcs | command line | command line | behavior tests | yes |
 | Execution | T1047 | WMI process creation | command line | command line | behavior tests | yes |
 | Execution | T1204.002 | Office child shell | process tree | process tree | behavior tests | yes |
-| Execution | T1129 | image load from a user-writable folder | ETW image load | ETW image load | behavior tests | yes |
+| Execution | T1129 | DLL/OCX image load from a user-writable folder | ETW image load | ETW image load | behavior tests | yes |
 | Ingress | T1105 | certutil/BITS/curl/iwr, drops | command line + ETW | command line + ETW | behavior tests | yes |
 | Ingress | T1197 | BITS job | command line | command line | behavior tests | yes |
 | Ingress | T1140 | decode content | command line | command line | behavior tests | yes |
@@ -176,3 +176,15 @@ ignored), 9 app tests, fmt and clippy clean. Released as v0.7.16 (tag
 bytes) and `virus-check-desktop.exe` SHA-256
 `467fb8aa1916056aa2c1b341883faec7bc500cc4ed892e892c767931578f3255` (28,979,712
 bytes).
+
+L7. User report: a modal RunDLL window ("Falta entrada: Start") appears in some
+tests in both backends, for `vcd-probe\probe.dll`. The probe's own `rundll32`
+call loaded a DLL without that export, so Windows showed the error and blocked
+the sample; the probe no longer calls rundll32 and the rundll32/image-load rules
+stay unit-tested. The same run exposed a real defect: the image-load rule also
+matched a `.exe` image, so T1129 would fire with "loaded a library" for the
+process's own executable (any `.exe` sample running from a user folder). It now
+accepts only `.dll`/`.ocx` shared modules. Verified: the probe without rundll32
+leaves no dialog and reports 21 findings across 9 families, the benign probe
+stays at zero, 226 core tests (2 ignored), 9 app tests, fmt and clippy clean.
+Released as v0.7.17.
