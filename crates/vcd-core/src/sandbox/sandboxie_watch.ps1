@@ -773,7 +773,7 @@ function Save-State([bool]$final) {
 }
 
 $memoryTotalCap = 128MB
-$memoryPerProcessCap = 32MB
+$memoryPerProcessCap = 64MB
 $memoryDir = Join-Path (Split-Path -Parent $Out) 'memory'
 function Save-MemoryDumps {
     if (-not $Memory) { return }
@@ -844,10 +844,11 @@ public static class VcdWatcherDump {
             }
             $size = [int64]0
             if (Test-Path -LiteralPath $path) { $size = (Get-Item -LiteralPath $path).Length }
-            if ($size -le 0 -or ($total + $size) -gt $memoryTotalCap) {
+            if ($size -le 0 -or $size -gt $memoryPerProcessCap -or ($total + $size) -gt $memoryTotalCap) {
                 Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
-                $state.collection_errors += "memory: pid $pidValue exceeded the total cap"
-                break
+                $state.collection_errors += "memory: pid $pidValue exceeded the per-process or total cap"
+                if (($total + $size) -gt $memoryTotalCap) { break }
+                continue
             }
             $total += $size
             $state.memory += [ordered]@{ pid = [int]$pidValue; name = $name; file = $file; size = $size }

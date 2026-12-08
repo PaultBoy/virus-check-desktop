@@ -195,7 +195,7 @@ its result arrives.
 
 Memory capture is opt-in: `vcd detonate --memory`, or the checkbox in the app.
 While the sample is still running, the guest dumps the sample tree with full
-memory, at most 32 MB per process and 128 MB per run, into the run workspace;
+memory, at most 64 MB per process and 128 MB per run, into the run workspace;
 the host validates the file names and scans the dumps with the same engines,
 YARA-X included. The dumps can contain sensitive data and stay in the workspace.
 In Sandboxie the host watcher dumps the tree before the box is terminated; a

@@ -43,7 +43,7 @@ fallback limited to what it can attribute safely (processes, files, registry,
 memory). Kernel and controlled-network depth are Windows Sandbox capabilities;
 Sandboxie keeps its network off by default.
 S11. Memory capture is opt-in (`--memory` or the UI checkbox): full-memory
-dumps of the still-running sample tree, at most 32 MB per process and 128 MB per
+dumps of the still-running sample tree, at most 64 MB per process and 128 MB per
 run, written to the run workspace and scanned with the local engines. Windows
 Sandbox dumps from the guest; Sandboxie dumps from the host watcher before the
 box is terminated. The host validates names, sizes and reparse points; a blocked
@@ -139,7 +139,7 @@ keeps only what it can attribute safely.
 
 | Capability | Windows Sandbox (primary) | Sandboxie (fallback) | State |
 |---|---|---|---|
-| Bounded memory dump + YARA-X | guest script over the tree: implemented, 32/128 MB caps, scanned | host watcher over boxed PIDs: implemented, same caps and scan | done both |
+| Bounded memory dump + YARA-X | guest script over the tree: implemented, 64/128 MB caps, scanned | host watcher over boxed PIDs: implemented, same caps and scan | done both |
 | Guest network jail + DNS/SNI sink | guest firewall plus a local sink, no host egress | not planned: the box shares the host network | pending |
 | Driver load ETW | Kernel-PnP/CodeIntegrity inside the guest | not planned: a boxed driver is a host driver | pending |
 | Box RegHive snapshot | not needed: the guest snapshot covers it | elevated helper loads the box hive | pending |
@@ -481,3 +481,12 @@ clippy clean. Released as v0.9.0 (tag `v0.9.0`, commit a25e836), CI run
 bytes) and `virus-check-desktop.exe` SHA-256
 `b9864020f82988002f44530049790e3ec634428ad2502d5e8bebd834435ff47d` (29,068,288
 bytes).
+
+L25. Review of 3fe0a3c..HEAD (T11b). The manual review found that the 32 MB
+per-process cap checked private memory, not the dump size, and the live
+Sandboxie dump was 40.4 MB, above the documented 32 MB. The cap is now 64 MB per
+process (128 MB per run) and the written file size is checked; an oversized dump
+is deleted with a collection warning. Windows Sandbox and Sandboxie share the
+rule. Verified: the same Sandboxie run collects 33.6 MB and 40.4 MB dumps,
+scanned, with no warnings; 244 core tests (2 ignored), 9 app tests, fmt and
+clippy clean. Released as v0.9.1.

@@ -749,6 +749,7 @@ mod tests {
         assert!(WATCH_SCRIPT.contains("[switch]$Memory"));
         assert!(WATCH_SCRIPT.contains("Save-MemoryDumps"));
         assert!(WATCH_SCRIPT.contains("VcdWatcherDump"));
+        assert!(WATCH_SCRIPT.contains("$memoryPerProcessCap = 64MB"));
     }
 
     #[test]

@@ -40,7 +40,7 @@ if (Test-Path $memoryFlag) {
     $memoryCapture = ((Get-Content $memoryFlag -Raw).Trim() -eq '1')
 }
 $memoryTotalCap = 128MB
-$memoryPerProcessCap = 32MB
+$memoryPerProcessCap = 64MB
 $memoryDir = Join-Path $out 'memory'
 
 $state = [ordered]@{
@@ -134,9 +134,9 @@ public static class VcdMemDump {
         }
         $size = [int64]0
         if (Test-Path -LiteralPath $path) { $size = (Get-Item -LiteralPath $path).Length }
-        if ($size -le 0 -or ($total + $size) -gt $memoryTotalCap) {
+        if ($size -le 0 -or $size -gt $memoryPerProcessCap -or ($total + $size) -gt $memoryTotalCap) {
             Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
-            Add-CollectionError "memory: pid $pidValue exceeded the total cap"
+            Add-CollectionError "memory: pid $pidValue exceeded the per-process or total cap"
             if (($total + $size) -gt $memoryTotalCap) { break }
             continue
         }

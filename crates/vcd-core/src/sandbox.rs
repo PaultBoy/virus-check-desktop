@@ -1768,6 +1768,7 @@ mod tests {
         assert!(RUN_SCRIPT.contains("memory.txt"));
         assert!(RUN_SCRIPT.contains("Save-MemoryDumps"));
         assert!(RUN_SCRIPT.contains("memoryPerProcessCap"));
+        assert!(RUN_SCRIPT.contains("$memoryPerProcessCap = 64MB"));
         assert!(RUN_SCRIPT.contains("memoryTotalCap"));
     }
 
