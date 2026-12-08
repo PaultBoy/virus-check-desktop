@@ -631,4 +631,8 @@ bad charset dropped, truncated and zero-length records, recovery with a valid
 ClientHello) and the bind-failure path (null plus the collection error, then a
 live listener on a free port). 254 core tests (2 ignored), 2 jail integration
 tests, 3 SNI integration tests, 9 app tests, fmt and clippy clean. Released as
-v0.9.7.
+v0.9.7 (tag `v0.9.7`, commit fe348ae), CI run 48179271672 passed; `vcd.exe`
+SHA-256 `53142589da30e56c0d324f3f58af3c92c89103eee956902f729206afae1ef4a0`
+(18,849,280 bytes) and `virus-check-desktop.exe` SHA-256
+`3ac56740958842c5a5b9c0ba1f0abb55e5788bb7a460ebc4891561a18bf5237e` (29,097,984
+bytes).
