@@ -377,3 +377,10 @@ Released as v0.7.28 (tag `v0.7.28`, commit 4d7e410), CI run 48108525323 passed;
 bytes) and `virus-check-desktop.exe` SHA-256
 `38e27b2db79dbb3e87fa2e72ea4478e671c8fdc888aa016742707bbb2a19910e` (29,023,744
 bytes).
+
+L20. Review of eb83711..HEAD (C2 and impact) found a false positive in the DNS
+tunneling rule: it counted occurrences, so three retries of one long name
+triggered it. It now counts distinct names per parent and lowercases them
+(DNS 0x20 case variance); the example stays in the detail. A public suffix such
+as co.uk still groups under the last two labels, a documented limitation. 240
+core tests (2 ignored), 9 app tests, fmt and clippy clean. Released as v0.7.29.

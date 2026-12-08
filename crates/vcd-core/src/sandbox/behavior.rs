@@ -1196,8 +1196,9 @@ fn network_behavior(
 }
 
 /// DNS tunneling pushes encoded data in long labels under one parent domain.
-/// Three long-label queries to the same parent are enough for a signal; the
-/// report still says "compatible", not a verdict.
+/// Three distinct long-label queries to the same parent are enough for a
+/// signal; the report still says "compatible", not a verdict. Repetitions of
+/// one name (a resolver retry) do not count.
 fn dns_tunneling(
     findings: &mut Vec<BehaviorFinding>,
     seen: &mut HashSet<String>,
@@ -1205,7 +1206,7 @@ fn dns_tunneling(
 ) {
     const MIN_LABEL: usize = 40;
     const MIN_QUERIES: usize = 3;
-    let mut by_parent: HashMap<String, (usize, String)> = HashMap::new();
+    let mut by_parent: HashMap<String, (HashSet<String>, String)> = HashMap::new();
     for event in etw_events {
         if event.kind != "dns-query" {
             continue;
@@ -1215,7 +1216,8 @@ fn dns_tunneling(
             .split_whitespace()
             .next()
             .unwrap_or("")
-            .trim_end_matches('.');
+            .trim_end_matches('.')
+            .to_ascii_lowercase();
         let labels: Vec<&str> = name.split('.').collect();
         if labels.len() < 3 {
             continue;
@@ -1224,15 +1226,17 @@ fn dns_tunneling(
             continue;
         }
         let parent = labels[labels.len() - 2..].join(".");
-        let entry = by_parent.entry(parent).or_insert((0, name.to_string()));
-        entry.0 += 1;
+        let entry = by_parent
+            .entry(parent)
+            .or_insert((HashSet::new(), name.clone()));
+        entry.0.insert(name.clone());
         if name.len() > entry.1.len() {
-            entry.1 = name.to_string();
+            entry.1 = name;
         }
     }
     let mut parents: Vec<(String, usize, String)> = by_parent
         .into_iter()
-        .map(|(parent, (count, example))| (parent, count, example))
+        .map(|(parent, (names, example))| (parent, names.len(), example))
         .collect();
     parents.sort_by(|left, right| left.0.cmp(&right.0));
     for (parent, count, example) in parents {
@@ -1243,7 +1247,7 @@ fn dns_tunneling(
                 "T1071.004",
                 "DNS tunneling signal",
                 format!(
-                    "{count} long queries to {parent}, e.g. {}",
+                    "{count} distinct long queries to {parent}, e.g. {}",
                     snippet(&example, 80)
                 ),
             );
@@ -2331,7 +2335,21 @@ mod tests {
         let findings = analyze_network(&events, &[], true);
 
         assert_eq!(techniques(&findings), vec!["T1071.004"]);
-        assert!(findings[0].detail.contains("3 long queries"));
+        assert!(findings[0].detail.contains("3 distinct long queries"));
+    }
+
+    #[test]
+    fn repeated_long_queries_are_not_tunneling() {
+        let name = format!("{}.tunnel.example.com (status 0)", "a".repeat(48));
+        let events = vec![
+            etw("dns-query", 5, &name),
+            etw("dns-query", 5, &name),
+            etw("dns-query", 5, &name),
+        ];
+
+        let findings = analyze_network(&events, &[], true);
+
+        assert!(findings.is_empty(), "{findings:?}");
     }
 
     #[test]
