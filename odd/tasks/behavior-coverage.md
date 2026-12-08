@@ -37,6 +37,17 @@ security packages are described; a core Windows process name running outside the
 system directories maps to T1036.005.
 S9. Sandboxie silences its MSI notification (SBIE2194) without enabling
 `MsiInstallerExemptions`, which weakens the token model.
+S10. Phase 3 target: deepen evidence per backend. The app runs on the host and
+uses Windows Sandbox as the primary backend; Sandboxie stays a first-class
+fallback limited to what it can attribute safely (processes, files, registry,
+memory). Kernel and controlled-network depth are Windows Sandbox capabilities;
+Sandboxie keeps its network off by default.
+S11. Memory spike: a bounded `MiniDumpNormal` of a synthetic sample-tree process
+is created inside each backend and collected; the run records time and size, and
+the existing engines scan the dump when the collection cap (5 MB) allows it.
+S12. Controlled network is opt-in and Windows Sandbox first: a guest-side
+firewall jail plus a DNS/SNI sink, with no host egress. Sandboxie does not gain
+a network jail.
 
 ## Tasks
 
@@ -49,6 +60,9 @@ S9. Sandboxie silences its MSI notification (SBIE2194) without enabling
 - T7 Execution rules and specific proxy descriptions. S7. Done (0.7.15).
 - T8 Persistence and masquerading rules. S8. Done (0.7.15).
 - T9 Probe, docs, tests, release. S5, S7-S9. Done (0.7.15).
+- T10 Phase 3 matrix and memory spike on both backends. S10-S12. Done: Windows Sandbox full dump 14.5 MB/102 ms (Normal 36 KB, too small to scan); Sandboxie in-box dump blocked by ERROR_PARTIAL_COPY, so the host helper must dump boxed PIDs.
+- T11 Productize bounded memory dumps and scanning. S11. Pending (dedicated dump path, cap, consent, YARA-X).
+- T12 Guest network jail and DNS/SNI sink. S12. Pending.
 
 ## Coverage matrix
 
@@ -112,7 +126,21 @@ Known gaps (not yet rules): worm propagation (SMB/RPC scanning, USB/removable),
 file-infecting viruses, process injection/hollowing, DLL sideloading,
 bootkits/firmware, LOTL beyond the covered binaries, HTTP/HTTPS C2 reputation
 and beaconing (need a controlled network), anti-analysis and VM checks,
-host-level services/tasks/WMI in Sandboxie. These are candidates, not promises.
+host-level services/tasks/WMI in Sandboxie.
+
+## Phase 3 target
+
+Deeper evidence, not more rules. Windows Sandbox is the primary backend; Sandboxie
+keeps only what it can attribute safely.
+
+| Capability | Windows Sandbox (primary) | Sandboxie (fallback) | State |
+|---|---|---|---|
+| Bounded memory dump + YARA-X | guest script/agent over the sample tree: full dump works (14.5 MB/102 ms) | in-box dump blocked (ERROR_PARTIAL_COPY); host helper required | spike |
+| Guest network jail + DNS/SNI sink | guest firewall plus a local sink, no host egress | not planned: the box shares the host network | pending |
+| Driver load ETW | Kernel-PnP/CodeIntegrity inside the guest | not planned: a boxed driver is a host driver | pending |
+| Box RegHive snapshot | not needed: the guest snapshot covers it | elevated helper loads the box hive | pending |
+| ADS and reparse points | file snapshot and collection | box diff | pending |
+| Multiple runs and anti-evasion profiles | host orchestration | host orchestration | later | These are candidates, not promises.
 
 ## Log
 
@@ -389,3 +417,17 @@ core tests (2 ignored), 9 app tests, fmt and clippy clean. Released as v0.7.29
 bytes) and `virus-check-desktop.exe` SHA-256
 `05ee488c30b2f7db926b312aca97261ec4b4640d2a8ab34de49880b0d9ce19d0` (29,024,768
 bytes).
+
+L21. Phase 3.0: matrix and memory spike. Deployment decided: the app runs on
+the host with Windows Sandbox as the primary backend; Sandboxie is the Home
+fallback with process, file, registry and memory depth and no kernel or network
+depth. The spike (`probes/memory-spike.ps1`) dumps a synthetic tree process.
+Windows Sandbox: `MiniDumpNormal` 36,571 bytes/123 ms, collected and scanned
+(YARA 0 matches: no rule targets a dump); `MiniDumpWithFullMemory` 14,506,715
+bytes/102 ms, not collected because the generic dropped-file cap is 5 MB.
+Sandboxie: the in-box `MiniDumpWriteDump` fails with `ERROR_PARTIAL_COPY` (299);
+the elevated host helper must dump the boxed process. Conclusions: Normal omits
+heap memory and is useless for fileless payloads; productizing memory needs a
+dedicated artifact path instead of the dropped-file copy, a cap (64-256 MB per
+run), explicit consent and YARA-X on the dump. T11 designs that path; T12 the
+network jail. No binary changed.

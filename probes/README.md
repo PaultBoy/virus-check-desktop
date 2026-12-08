@@ -46,6 +46,18 @@ rule are verified with a real DLL instead. `netsh`, `auditpol`, `wevtutil` and
 findings; their rules are unit-tested. The box sets `NotifyMsiInstaller=n` to
 silence that notice without enabling the isolation-weakening exemption.
 
+## Memory spike
+
+`memory-spike.ps1` starts a small process, dumps it with
+`MiniDumpWithFullMemory`, and writes the dump and a one-line log to `%TEMP%`.
+The generic dropped-file collection caps at 5 MB, so the full dump is measured
+through the log instead of being copied. Windows Sandbox produced 14,506,715
+bytes in 102 ms; `MiniDumpNormal` produced 36,571 bytes, too small to scan for
+fileless payloads. In Sandboxie the in-box dump fails with
+`ERROR_PARTIAL_COPY` (299); the elevated host helper must dump the boxed
+process. Productizing this needs the dedicated memory path in the matrix, not
+the generic dropped-file copy.
+
 Not every family appears in every backend: Sandboxie does not attribute
 host-level services, scheduled tasks or WMI subscriptions, and the network is off
 by default, so a download command line is still evidence but no file arrives.
