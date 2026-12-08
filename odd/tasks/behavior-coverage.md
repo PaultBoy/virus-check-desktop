@@ -49,8 +49,11 @@ Sandbox dumps from the guest; Sandboxie dumps from the host watcher before the
 box is terminated. The host validates names, sizes and reparse points; a blocked
 dump is a collection warning.
 S12. Controlled network is opt-in and Windows Sandbox first: a guest-side
-firewall jail plus a DNS/SNI sink, with no host egress. Sandboxie does not gain
-a network jail.
+firewall jail plus a local DNS sink that answers every name with 127.0.0.1. The
+sink must be listening before the outbound block goes up; the guest points the
+resolver at it through adapter DNS and an NRPT rule, so lookups finish fast and
+attempted connections fail immediately, with no host egress. Sandboxie does not
+gain a network jail. SNI capture at the sink is T12b.
 
 ## Tasks
 
@@ -66,7 +69,8 @@ a network jail.
 - T10 Phase 3 matrix and memory spike on both backends. S10-S12. Done: Windows Sandbox full dump 14.5 MB/102 ms (Normal 36 KB, too small to scan); Sandboxie in-box dump blocked by ERROR_PARTIAL_COPY, so the host helper must dump boxed PIDs.
 - T11 Productize bounded memory dumps and scanning. S11. Done (0.9.0): Windows Sandbox from the guest, Sandboxie from the host watcher; caps, host validation, local engine scan.
 - T11b Sandboxie host dump. S11. Done (0.9.0): the unelevated watcher dumps boxed PIDs before the box is terminated; verified live.
-- T12 Guest network jail and DNS/SNI sink. S12. Pending.
+- T12 Guest network jail and DNS sink. S12. Done (0.9.2): the sink binds, the resolver is pointed at it (adapter + NRPT), then outbound is blocked; a live run resolved through the sink and blocked egress in 45 s.
+- T12b SNI capture at the sink. S12. Pending: parse the TLS ClientHello server name at the sink listener.
 
 ## Coverage matrix
 
@@ -140,7 +144,7 @@ keeps only what it can attribute safely.
 | Capability | Windows Sandbox (primary) | Sandboxie (fallback) | State |
 |---|---|---|---|
 | Bounded memory dump + YARA-X | guest script over the tree: implemented, 64/128 MB caps, scanned | host watcher over boxed PIDs: implemented, same caps and scan | done both |
-| Guest network jail + DNS/SNI sink | guest firewall plus a local sink, no host egress | not planned: the box shares the host network | pending |
+| Guest network jail + DNS sink | guest firewall plus a local DNS sink after readiness, no host egress | not planned: the box shares the host network | T12 done / T12b SNI pending |
 | Driver load ETW | Kernel-PnP/CodeIntegrity inside the guest | not planned: a boxed driver is a host driver | pending |
 | Box RegHive snapshot | not needed: the guest snapshot covers it | elevated helper loads the box hive | pending |
 | ADS and reparse points | file snapshot and collection | box diff | pending |
@@ -495,3 +499,19 @@ clippy clean. Released as v0.9.1 (tag `v0.9.1`, commit ce41132), CI run
 bytes) and `virus-check-desktop.exe` SHA-256
 `a75d6ac2e88ef21b4563a4ee6c4120ddc50d2351a9219cef49d6b5290eee58e4` (29,068,800
 bytes).
+
+L26. Phase 3.2, controlled network (0.9.2). The guest network jail now waits for
+a local DNS sink to bind before it blocks outbound; the resolver is pointed at
+the sink with adapter DNS plus an NRPT rule for `.`, so every name resolves to
+127.0.0.1 and attempted connections fail in milliseconds instead of waiting out
+the resolver. The first attempts hung because the sink lost a race with a port
+probe and silently never bound; an isolated `.wsb` spike with milestones proved
+the firewall and DNS operations complete in seconds, and that the missing pieces
+were readiness and NRPT. Live product run of a probe that resolves
+`example.com` and connects to 1.1.1.1: 45.3 s total, `executed=true`,
+`network_jailed=true`, sample exit 3,751 ms, sink answered `wpad.mshome.net`
+(system) and `example.com`, no collection warnings. The DNS cache caveat is
+suppressed in a jailed run because the cache is not read; the sink caveat now
+states that every name maps to 127.0.0.1 and the list can include system
+queries. Sandboxie keeps its network policy and says so. 245 core tests
+(2 ignored), 9 app tests, fmt and clippy clean. Released as v0.9.2.

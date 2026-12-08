@@ -194,6 +194,7 @@ struct App {
     notice_check: Option<std::time::Instant>,
     elevated_setup_launched: bool,
     memory_capture: bool,
+    network_jail: bool,
 }
 
 impl App {
@@ -262,6 +263,7 @@ impl App {
             notice_check: None,
             elevated_setup_launched: false,
             memory_capture: false,
+            network_jail: false,
         };
 
         app.show_clamav_prompt = !app.clamav.available();
@@ -466,6 +468,7 @@ impl App {
         self.detonating = true;
         let options = DetonateOptions {
             memory: self.memory_capture,
+            network_jail: self.network_jail,
             ..Default::default()
         };
         self.worker.send(Command::Detonate(path, options, backend));
@@ -505,6 +508,7 @@ impl App {
         let mut enable = false;
         let mut install = false;
         let mut memory = self.memory_capture;
+        let mut jail = self.network_jail;
 
         egui::Modal::new(egui::Id::new("sandbox_prompt")).show(ctx, |ui| {
             ui.set_max_width(520.0);
@@ -533,6 +537,9 @@ impl App {
             } else {
                 ui.checkbox(&mut memory, self.strings.memory_capture());
                 ui.label(RichText::new(self.strings.memory_hint()).weak());
+                ui.add_space(4.0);
+                ui.checkbox(&mut jail, self.strings.network_jail_capture());
+                ui.label(RichText::new(self.strings.network_jail_hint()).weak());
                 ui.add_space(6.0);
                 if backends.is_empty() {
                     let message = if supports_vm {
@@ -588,6 +595,7 @@ impl App {
         });
 
         self.memory_capture = memory;
+        self.network_jail = jail;
 
         if !detonating && !installing && ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
             close = true;
@@ -1333,6 +1341,9 @@ fn render_detonation(
 
     if !detonation.dns.is_empty() {
         ui.label(format!("dns: {}", detonation.dns.join(", ")));
+    }
+    if !detonation.network_dns.is_empty() {
+        ui.label(format!("dns sink: {}", detonation.network_dns.join(", ")));
     }
 
     if !detonation.file_events.is_empty() {

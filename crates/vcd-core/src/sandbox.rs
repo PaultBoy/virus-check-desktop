@@ -83,6 +83,9 @@ pub struct DetonateOptions {
     /// Capture bounded full-memory dumps of the still-running sample tree.
     /// Off by default: the dumps are large and can contain sensitive data.
     pub memory: bool,
+    /// Windows Sandbox only: enable networking but block all outbound traffic,
+    /// so the report shows attempted DNS and connections without host egress.
+    pub network_jail: bool,
 }
 
 impl Default for DetonateOptions {
@@ -92,6 +95,7 @@ impl Default for DetonateOptions {
             timeout: Duration::from_secs(120),
             network: false,
             memory: false,
+            network_jail: false,
         }
     }
 }
@@ -325,6 +329,11 @@ pub(crate) struct SandboxReport {
     pub(crate) defender_disabled: Option<bool>,
     #[serde(default)]
     pub(crate) memory: TolerantList<GuestMemory>,
+    /// True only when the guest confirmed the outbound block rule.
+    #[serde(default)]
+    pub(crate) network_jailed: bool,
+    #[serde(default)]
+    pub(crate) network_dns: TolerantList<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -424,6 +433,12 @@ pub struct Detonation {
     pub memory_scan: Option<DirectoryReport>,
     #[serde(default)]
     pub memory_scan_error: Option<String>,
+    /// True when the Windows Sandbox guest blocked outbound traffic for the run.
+    #[serde(default)]
+    pub network_jailed: bool,
+    /// DNS names answered by the guest's local sink, in query order.
+    #[serde(default)]
+    pub network_dns: Vec<String>,
     #[serde(default)]
     pub sample_pid: Option<u32>,
     #[serde(default)]
@@ -738,7 +753,9 @@ pub fn detonate_with(
     add_behavior_caveats(&mut detonation);
     add_collection_caveats(&mut detonation);
     detonation.caveats.push(FILE_SNAPSHOT_CAVEAT.to_string());
-    detonation.caveats.push(DNS_CAVEAT.to_string());
+    if !(options.network_jail && detonation.network_jailed) {
+        detonation.caveats.push(DNS_CAVEAT.to_string());
+    }
     if !detonation.udp.is_empty() {
         detonation.caveats.push(UDP_CAVEAT.to_string());
     }
@@ -1046,10 +1063,21 @@ fn detonate_windows(sample: &Path, options: &DetonateOptions) -> Result<Detonati
     if options.memory {
         fs::write(out.join("memory.txt"), "1")?;
     }
+    if options.network_jail {
+        fs::write(out.join("net-jail.txt"), "1")?;
+    }
     fs::write(harness.join("run.ps1"), RUN_SCRIPT)?;
 
     let wsb = workspace.join("detonation.wsb");
-    fs::write(&wsb, wsb_config(&payload, &harness, &out, options.network))?;
+    fs::write(
+        &wsb,
+        wsb_config(
+            &payload,
+            &harness,
+            &out,
+            options.network || options.network_jail,
+        ),
+    )?;
 
     let known_sessions = sandbox_processes();
     Command::new(crate::download::windows_dir("explorer.exe"))
@@ -1114,12 +1142,25 @@ fn detonate_windows(sample: &Path, options: &DetonateOptions) -> Result<Detonati
 
     let mut caveats = vec![format!(
         "networking {}",
-        if options.network {
+        if options.network || options.network_jail {
             "enabled"
         } else {
             "disabled"
         }
     )];
+    if options.network_jail {
+        caveats.push(if report.network_jailed {
+            "network jailed: outbound is blocked; the report shows attempted DNS and connections, not responses".to_string()
+        } else {
+            "the guest could not confirm the outbound block; treat the network as reachable".to_string()
+        });
+        if report.network_jailed {
+            caveats.push(
+                "DNS was answered by a local sink that maps every name to 127.0.0.1; the list can include system queries, not only the sample's"
+                    .to_string(),
+            );
+        }
+    }
     caveats.push(
         "telemetry is written from inside the sandbox; a sample that targets the harness can tamper with it".to_string(),
     );
@@ -1162,7 +1203,7 @@ fn detonate_windows(sample: &Path, options: &DetonateOptions) -> Result<Detonati
         sample: sample.to_path_buf(),
         workspace,
         backend: Backend::WindowsSandbox,
-        network_enabled: options.network,
+        network_enabled: options.network || options.network_jail,
         executed: report.executed,
         unsupported: report.unsupported.clone(),
         error: report.error.clone(),
@@ -1198,6 +1239,8 @@ fn detonate_windows(sample: &Path, options: &DetonateOptions) -> Result<Detonati
         memory_dumps,
         memory_scan: None,
         memory_scan_error: None,
+        network_jailed: report.network_jailed,
+        network_dns: report.network_dns.items,
         sample_pid: report.sample_pid,
         sample_exit_ms: report.sample_exit_ms,
         sample_exit_code: report.sample_exit_code,
@@ -1301,6 +1344,7 @@ pub(crate) fn read_report(path: &Path) -> Option<SandboxReport> {
     report.hash_errors.items.truncate(MAX_REPORT_ENTRIES);
     report.registry_changed.items.truncate(MAX_REPORT_ENTRIES);
     report.memory.items.truncate(MAX_REPORT_ENTRIES);
+    report.network_dns.items.truncate(MAX_REPORT_ENTRIES);
     report.etw_events.items.truncate(MAX_REPORT_ENTRIES);
     Some(report)
 }
@@ -1726,6 +1770,16 @@ mod tests {
     #[test]
     fn memory_capture_is_off_by_default() {
         assert!(!DetonateOptions::default().memory);
+        assert!(!DetonateOptions::default().network_jail);
+    }
+
+    #[test]
+    fn the_guest_script_jails_the_network_when_asked() {
+        assert!(RUN_SCRIPT.contains("net-jail.txt"));
+        assert!(RUN_SCRIPT.contains("VCD-NetJail"));
+        assert!(RUN_SCRIPT.contains("Add-DnsClientNrptRule"));
+        assert!(RUN_SCRIPT.contains("sink-bind"));
+        assert!(RUN_SCRIPT.contains("network_jailed"));
     }
 
     #[test]
@@ -1963,6 +2017,8 @@ mod tests {
             memory_dumps: Vec::new(),
             memory_scan: None,
             memory_scan_error: None,
+            network_jailed: false,
+            network_dns: Vec::new(),
             sample_pid: None,
             sample_exit_ms: None,
             sample_exit_code: None,

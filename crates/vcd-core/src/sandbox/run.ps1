@@ -43,6 +43,15 @@ $memoryTotalCap = 128MB
 $memoryPerProcessCap = 64MB
 $memoryDir = Join-Path $out 'memory'
 
+$networkJail = $false
+$jailFlag = Join-Path $out 'net-jail.txt'
+if (Test-Path $jailFlag) {
+    $networkJail = ((Get-Content $jailFlag -Raw).Trim() -eq '1')
+}
+$dnsSinkScript = Join-Path $out 'dns-sink.ps1'
+$dnsSinkLog = Join-Path $out 'dns-sink.log'
+$sinkProcess = $null
+
 $state = [ordered]@{
     executed         = $false
     unsupported      = $null
@@ -70,6 +79,8 @@ $state = [ordered]@{
     registry_changed = @()
     persistence      = @()
     memory           = @()
+    network_jailed   = $false
+    network_dns      = @()
     collection_errors = @()
     etw_events       = @()
     etw_error        = $null
@@ -551,7 +562,80 @@ $state.sample = $sample.Name
 $extension = $sample.Extension.ToLowerInvariant()
 $sampleProcess = $null
 $etwStarted = Start-EtwTrace
+function Start-DnsSink {
+    $script = @'
+param([string]$LogPath)
+function L([string]$m) { Add-Content -LiteralPath $LogPath -Value $m }
+$ErrorActionPreference = 'Stop'
+try {
+    L 'sink-start'
+    $udp = New-Object System.Net.Sockets.UdpClient 53
+    L 'sink-bind'
+    while ($true) {
+        $remote = New-Object System.Net.IPEndPoint([System.Net.IPAddress]::Any, 0)
+        $data = $udp.Receive([ref]$remote)
+        if ($null -eq $data -or $data.Length -lt 12) { continue }
+        $labels = @()
+        $i = 12
+        while ($i -lt $data.Length -and $data[$i] -ne 0) {
+            $len = [int]$data[$i]
+            if ($len -le 0 -or ($i + 1 + $len) -gt $data.Length) { break }
+            $labels += [Text.Encoding]::ASCII.GetString($data, $i + 1, $len)
+            $i += 1 + $len
+        }
+        $name = ($labels -join '.')
+        if ($name) { L "query $name" }
+        $qtype = 1
+        if (($i + 4) -lt $data.Length) { $qtype = [int]$data[$i + 1] * 256 + [int]$data[$i + 2] }
+        $qend = [Math]::Min($data.Length, $i + 5)
+        $resp = New-Object System.Collections.Generic.List[byte]
+        $resp.AddRange([byte[]]$data[0..($qend - 1)])
+        $resp[2] = 0x81
+        $resp[3] = 0x80
+        $resp[6] = 0
+        $resp[7] = 0
+        if ($qtype -eq 1) {
+            $resp[7] = 1
+            $answer = [byte[]](0xC0, 0x0C, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x3C, 0x00, 0x04, 127, 0, 0, 1)
+            $resp.AddRange($answer)
+        }
+        $udp.Send($resp.ToArray(), $resp.Count, $remote) | Out-Null
+        L "answered $name"
+    }
+} catch {
+    L "sink-error $($_.Exception.Message)"
+}
+'@
+    Set-Content -LiteralPath $dnsSinkScript -Value $script -Encoding UTF8
+    $powershell = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+    $process = Start-Process -FilePath $powershell -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$dnsSinkScript`"", '-LogPath', "`"$dnsSinkLog`"" -PassThru -WindowStyle Hidden
+    $deadline = (Get-Date).AddSeconds(10)
+    while ((Get-Date) -lt $deadline) {
+        if ($process.HasExited) { break }
+        if ((Test-Path -LiteralPath $dnsSinkLog) -and (Select-String -LiteralPath $dnsSinkLog -Pattern '^sink-bind$' -Quiet)) {
+            return $process
+        }
+        Start-Sleep -Milliseconds 250
+    }
+    Add-CollectionError 'network jail: the DNS sink did not start'
+    return $process
+}
+
 if ($etwStarted) { Start-Sleep -Milliseconds 500 }
+if ($networkJail) {
+    $sinkProcess = Start-DnsSink
+    try {
+        Get-NetAdapter -ErrorAction Stop | Where-Object { $_.Status -eq 'Up' -and $_.InterfaceDescription -notlike '*Loopback*' } | ForEach-Object {
+            Set-DnsClientServerAddress -InterfaceIndex $_.ifIndex -ServerAddresses 127.0.0.1 -ErrorAction Stop
+        }
+        Add-DnsClientNrptRule -Namespace '.' -NameServers '127.0.0.1' -ErrorAction Stop
+        Clear-DnsClientCache
+        New-NetFirewallRule -DisplayName 'VCD-NetJail' -Direction Outbound -Action Block -Profile Any -ErrorAction Stop | Out-Null
+        $state.network_jailed = $true
+    } catch {
+        Add-CollectionError "network jail: $($_.Exception.Message)"
+    }
+}
 $sampleStarted = Get-Date
 
 try {
@@ -719,8 +803,23 @@ if ($null -ne $state.sample_pid) {
 Save-MemoryDumps
 Stop-EtwTrace
 
-$state.dns = @(Get-DnsClientCache -ErrorAction SilentlyContinue |
-    Select-Object -ExpandProperty Entry -Unique | Select-Object -First 50)
+if ($null -ne $sinkProcess -and -not $sinkProcess.HasExited) {
+    Stop-Process -Id $sinkProcess.Id -Force -ErrorAction SilentlyContinue
+}
+if (Test-Path -LiteralPath $dnsSinkLog) {
+    $state.network_dns = @(Get-Content -LiteralPath $dnsSinkLog -ErrorAction SilentlyContinue |
+        Where-Object { $_ -like 'query *' } |
+        ForEach-Object { $_.Substring(6) } |
+        Where-Object { $_ } | Select-Object -Unique | Select-Object -First 200)
+}
+
+if ($networkJail) {
+    # The sink log is the DNS evidence; the system cache read can block while
+    # the resolver points at the sink, so it is skipped in a jailed run.
+} else {
+    $state.dns = @(Get-DnsClientCache -ErrorAction SilentlyContinue |
+        Select-Object -ExpandProperty Entry -Unique | Select-Object -First 50)
+}
 
 $afterFiles = Snapshot-Files
 $copied = 0

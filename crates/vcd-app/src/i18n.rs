@@ -667,6 +667,20 @@ impl Strings {
         )
     }
 
+    pub fn network_jail_capture(&self) -> &'static str {
+        self.pick(
+            "Controlled network (block outbound)",
+            "Red controlada (bloquear salida)",
+        )
+    }
+
+    pub fn network_jail_hint(&self) -> &'static str {
+        self.pick(
+            "The guest can resolve names but cannot reach the internet; attempted DNS and connections are reported.",
+            "El invitado puede resolver nombres pero no alcanza internet; se reportan los intentos de DNS y conexión.",
+        )
+    }
+
     pub fn backend_sandboxie(&self) -> &'static str {
         self.pick(
             "shared kernel: works on any Windows edition, weaker boundary; it asks for administrator once per run for ETW",

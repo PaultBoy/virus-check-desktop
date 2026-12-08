@@ -535,6 +535,12 @@ pub(crate) fn detonate(
             );
         }
     }
+    if options.network_jail {
+        caveats.push(
+            "network jail is a Windows Sandbox capability; Sandboxie keeps its network policy unchanged"
+                .to_string(),
+        );
+    }
     if let Some(exit_ms) = report.sample_exit_ms {
         caveats.push(super::describe_exit(exit_ms, report.sample_exit_code));
         if super::exited_before_acting(&report) {
@@ -588,6 +594,8 @@ pub(crate) fn detonate(
         memory_dumps,
         memory_scan: None,
         memory_scan_error: None,
+        network_jailed: false,
+        network_dns: Vec::new(),
         sample_pid: report.sample_pid,
         sample_exit_ms: report.sample_exit_ms,
         sample_exit_code: report.sample_exit_code,

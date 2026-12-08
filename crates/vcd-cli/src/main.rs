@@ -164,6 +164,7 @@ fn detonate_command(args: &[String]) -> ExitCode {
             "--json" => json = true,
             "--network" => options.network = true,
             "--memory" => options.memory = true,
+            "--net-jail" => options.network_jail = true,
             "--backend" => {
                 index += 1;
                 backend = match args.get(index).map(String::as_str) {
@@ -761,7 +762,7 @@ vcd - local malware triage. No upload, no size cap of its own.
 
 Usage:
   vcd scan <path> [--json]   Analyze a file or a directory tree
-  vcd detonate <path> [--duration N] [--timeout N] [--backend windows|sandboxie] [--network] [--memory] [--json]
+  vcd detonate <path> [--duration N] [--timeout N] [--backend windows|sandboxie] [--network] [--memory] [--net-jail] [--json]
                              Run the sample in a sandbox
   vcd sandbox status         Show which backends this machine can use
   vcd sandbox enable         Enable Windows Sandbox (Pro/Enterprise, needs admin + reboot)
