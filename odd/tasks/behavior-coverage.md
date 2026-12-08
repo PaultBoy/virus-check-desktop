@@ -584,4 +584,9 @@ jailed=false with no firewall rule, plus the host caveat and the malformed DNS
 entry. 253 core tests (2 ignored), 1 integration test, 9 app tests, fmt and
 clippy clean with --locked. Advisories left documented: fail-open when a setup
 cmdlet throws, rule creation is not runtime enforcement, bind-only sink health,
-process-list noise and the silent 200-name cap. Released as v0.9.5.
+process-list noise and the silent 200-name cap. Released as v0.9.5 (tag
+`v0.9.5`, commit eddffd2), CI run 48172139773 passed; `vcd.exe` SHA-256
+`a952464b57e1e4bde222c601b4c77500fb1af4003e7dd8ea61d764e91ccf2063` (18,840,064
+bytes) and `virus-check-desktop.exe` SHA-256
+`94b42b8d12819ba43c9ab99397dcc0312603d18b7a0fc69b059a928e316f0756` (29,087,744
+bytes).
