@@ -371,4 +371,9 @@ queries and fewer than three stay silent. Impact: `wmic shadowcopy delete` and
 delete catalog` and `bcdedit recoveryenabled no` under T1490. Beaconing and
 HTTP(S) C2 need connection timestamps and a controlled network, so they stay
 documented gaps. 239 core tests (2 ignored), 9 app tests, fmt and clippy clean.
-Released as v0.7.28.
+Released as v0.7.28 (tag `v0.7.28`, commit 4d7e410), CI run 48108525323 passed;
+`vcd.exe` SHA-256
+`f18db1b7119a3cd76c54c1fdfefcccddb629dc14d8cf721de2c2f14934f31694` (18,788,352
+bytes) and `virus-check-desktop.exe` SHA-256
+`38e27b2db79dbb3e87fa2e72ea4478e671c8fdc888aa016742707bbb2a19910e` (29,023,744
+bytes).
