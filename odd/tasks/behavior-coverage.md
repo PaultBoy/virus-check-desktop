@@ -74,8 +74,8 @@ S9. Sandboxie silences its MSI notification (SBIE2194) without enabling
 | Defense evasion | T1490 | recovery inhibition | command line/snapshot | command line | behavior tests | yes |
 | Defense evasion | T1070.001 | event log clear | command line | command line | behavior tests | yes |
 | Credential access | T1003.001 | LSASS dump | command line | command line | behavior tests | yes |
-| Credential access | T1003.002 | SAM/registry hive | command line | command line | behavior tests | yes |
-| Credential access | T1003.003 | NTDS extraction | command line | command line | behavior tests | yes |
+| Credential access | T1003.002 | SAM/registry hive, `esentutl`/copies of the config hives | command line | command line | behavior tests | yes |
+| Credential access | T1003.003 | NTDS extraction, `ntds.dit` copies | command line | command line | behavior tests | yes |
 | Credential access | T1555.003 | browser profile path + password artifact | command line | command line | behavior tests | yes |
 | Credential access | T1555.004 | `vaultcmd /listcreds` | command line | command line | behavior tests | yes |
 | Execution | T1059.001 | encoded PowerShell | command line | command line | behavior tests | yes |
@@ -278,3 +278,10 @@ clippy clean. Released as v0.7.22 (tag `v0.7.22`, commit 74b0667), CI run
 bytes) and `virus-check-desktop.exe` SHA-256
 `a3be8759cad4a4f34eeb35e102576ded59330151c5fe433f6968d443947d16d9` (28,988,928
 bytes).
+
+L13. Review of 8c150fd..HEAD (credentials) found that `esentutl` or a plain copy
+of `config\SAM|SYSTEM|SECURITY` and `NTDS\ntds.dit` were not described; only
+`reg save` and `ntdsutil` were. A path-boundary rule now names the hive copies,
+and `config\systemprofile` stays silent. Chrome/Edge Beta and Dev, Chromium and
+Firefox `key3.db` were added to the browser stores. 232 core tests (2 ignored),
+9 app tests, fmt and clippy clean. Released as v0.7.23.

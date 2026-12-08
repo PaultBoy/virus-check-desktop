@@ -426,6 +426,15 @@ fn has_key_path(detail: &str, key: &str) -> bool {
     })
 }
 
+/// A file path in a command line ends at a delimiter, so `\config\system` does
+/// not match `\config\systemprofile`.
+fn command_mentions_path(command: &str, path: &str) -> bool {
+    command.match_indices(path).any(|(index, _)| {
+        let rest = &command[index + path.len()..];
+        rest.is_empty() || rest.starts_with([' ', '"', '\'', '/', '\\', '=', ',', ';'])
+    })
+}
+
 fn office_children(
     findings: &mut Vec<BehaviorFinding>,
     seen: &mut HashSet<String>,
@@ -699,7 +708,12 @@ fn command_lines(
         }
         let browser_store = [
             "\\google\\chrome\\user data\\",
+            "\\google\\chrome beta\\user data\\",
+            "\\google\\chrome dev\\user data\\",
+            "\\chromium\\user data\\",
             "\\microsoft\\edge\\user data\\",
+            "\\microsoft\\edge beta\\user data\\",
+            "\\microsoft\\edge dev\\user data\\",
             "\\bravesoftware\\brave-browser\\user data\\",
             "\\mozilla\\firefox\\profiles\\",
             "\\opera software\\",
@@ -713,6 +727,7 @@ fn command_lines(
             "web data",
             "local state",
             "logins.json",
+            "key3.db",
             "key4.db",
             "places.sqlite",
         ]
@@ -733,6 +748,26 @@ fn command_lines(
                 seen,
                 "T1555.004",
                 "Credential Manager enumeration",
+                detail.clone(),
+            );
+        }
+        if command_mentions_path(&lower, "\\ntds\\ntds.dit") {
+            push(
+                findings,
+                seen,
+                "T1003.003",
+                "NTDS credential dump",
+                detail.clone(),
+            );
+        } else if command_mentions_path(&lower, "\\config\\sam")
+            || command_mentions_path(&lower, "\\config\\security")
+            || command_mentions_path(&lower, "\\config\\system")
+        {
+            push(
+                findings,
+                seen,
+                "T1003.002",
+                "SAM or registry hive dump",
                 detail.clone(),
             );
         }
@@ -2807,6 +2842,30 @@ mod tests {
                 "vaultcmd.exe",
                 Some(r#"vaultcmd /listcreds:"Windows Credentials""#),
             ),
+            process(
+                103,
+                100,
+                "esentutl.exe",
+                Some(
+                    r"esentutl /y C:\Windows\System32\config\SAM /d C:\Users\a\AppData\Local\Temp\sam",
+                ),
+            ),
+            process(
+                104,
+                100,
+                "cmd.exe",
+                Some(
+                    r"cmd /c copy C:\Windows\NTDS\ntds.dit C:\Users\a\AppData\Local\Temp\ntds.dit",
+                ),
+            ),
+            process(
+                105,
+                100,
+                "powershell.exe",
+                Some(
+                    r#"powershell -c Copy-Item "$env:LOCALAPPDATA\Google\Chrome Beta\User Data\Default\Login Data" C:\Users\a\AppData\Local\Temp\ld2"#,
+                ),
+            ),
         ];
 
         let findings = analyze(&processes, Some(100), &[], &[], &[], &[]);
@@ -2814,6 +2873,8 @@ mod tests {
 
         assert!(techniques.contains(&"T1555.003"), "{findings:?}");
         assert!(techniques.contains(&"T1555.004"), "{findings:?}");
+        assert!(techniques.contains(&"T1003.002"), "{findings:?}");
+        assert!(techniques.contains(&"T1003.003"), "{findings:?}");
     }
 
     #[test]
@@ -2829,6 +2890,12 @@ mod tests {
                 ),
             ),
             process(102, 100, "vaultcmd.exe", Some("vaultcmd /?")),
+            process(
+                103,
+                100,
+                "cmd.exe",
+                Some(r"cmd /c dir C:\Windows\System32\config\systemprofile"),
+            ),
         ];
 
         let findings = analyze(&processes, Some(100), &[], &[], &[], &[]);
