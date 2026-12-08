@@ -661,4 +661,9 @@ C:\Users\WDAGUtilityAccount\AppData\Local\Temp\vcd-beep.sys, findings T1014
 error. The first attempt showed no driver events because the parser required a
 PID in the sample tree; the tree filter now exempts driver-* kinds. 256 core
 tests (2 ignored), 2 jail + 3 SNI integration tests, 9 app tests, fmt and clippy
-clean. Released as v0.9.8.
+clean. Released as v0.9.8 (tag `v0.9.8`, commit 21cf2ee), CI run 48185335711
+passed; `vcd.exe` SHA-256
+`3f7f041398494d20808cd92b5a6c7c805ed763d7cdb8ccbd8328d6224b948807` (18,853,376
+bytes) and `virus-check-desktop.exe` SHA-256
+`dbe045614a466b801415141bc5a10723d7870128d254b3256d32ca466a98e4b0` (29,101,568
+bytes).
