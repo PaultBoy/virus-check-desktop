@@ -346,4 +346,9 @@ paths `\\?\C:\...` and device paths `\\.\` contain `\\` and were treated as UNC
 shares. A real UNC check now accepts `\\?\UNC\` and rejects the other extended
 prefixes; the SMB, PsExec, remote service and lateral copy rules use it. The test
 covers both the extended UNC and the extended local path. 236 core tests (2
-ignored), 9 app tests, fmt and clippy clean. Released as v0.7.27.
+ignored), 9 app tests, fmt and clippy clean. Released as v0.7.27 (tag `v0.7.27`,
+commit 1cfb103), CI run 48097253761 passed; `vcd.exe` SHA-256
+`eb08f96e35c76f258df7a5ee03301f8ccd88d05412a78319d919ad9beb766104` (18,772,480
+bytes) and `virus-check-desktop.exe` SHA-256
+`2582cdcf49cd908b7c9e73f97c1c21c5213d839f9940fb742761cf2a42b7947f` (29,008,896
+bytes).
