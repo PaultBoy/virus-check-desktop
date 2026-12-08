@@ -1778,6 +1778,8 @@ mod tests {
         assert!(RUN_SCRIPT.contains("net-jail.txt"));
         assert!(RUN_SCRIPT.contains("VCD-NetJail"));
         assert!(RUN_SCRIPT.contains("Add-DnsClientNrptRule"));
+        assert!(RUN_SCRIPT.contains("NotifyOnListen"));
+        assert!(RUN_SCRIPT.contains("IPAddress]::Loopback"));
         assert!(RUN_SCRIPT.contains("sink-bind"));
         assert!(RUN_SCRIPT.contains("network_jailed"));
     }

@@ -569,7 +569,8 @@ function L([string]$m) { Add-Content -LiteralPath $LogPath -Value $m }
 $ErrorActionPreference = 'Stop'
 try {
     L 'sink-start'
-    $udp = New-Object System.Net.Sockets.UdpClient 53
+    $endpoint = New-Object System.Net.IPEndPoint([System.Net.IPAddress]::Loopback, 53)
+    $udp = New-Object System.Net.Sockets.UdpClient -ArgumentList $endpoint
     L 'sink-bind'
     while ($true) {
         $remote = New-Object System.Net.IPEndPoint([System.Net.IPAddress]::Any, 0)
@@ -623,6 +624,11 @@ try {
 
 if ($etwStarted) { Start-Sleep -Milliseconds 500 }
 if ($networkJail) {
+    try {
+        Set-NetFirewallProfile -Profile Domain, Private, Public -NotifyOnListen False -ErrorAction Stop
+    } catch {
+        Add-CollectionError "network jail: could not silence listen prompts: $($_.Exception.Message)"
+    }
     $sinkProcess = Start-DnsSink
     try {
         Get-NetAdapter -ErrorAction Stop | Where-Object { $_.Status -eq 'Up' -and $_.InterfaceDescription -notlike '*Loopback*' } | ForEach-Object {

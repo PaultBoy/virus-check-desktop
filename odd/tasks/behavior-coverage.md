@@ -52,8 +52,10 @@ S12. Controlled network is opt-in and Windows Sandbox first: a guest-side
 firewall jail plus a local DNS sink that answers every name with 127.0.0.1. The
 sink must be listening before the outbound block goes up; the guest points the
 resolver at it through adapter DNS and an NRPT rule, so lookups finish fast and
-attempted connections fail immediately, with no host egress. Sandboxie does not
-gain a network jail. SNI capture at the sink is T12b.
+attempted connections fail immediately, with no host egress. The sink binds to
+127.0.0.1 only and listen notifications are turned off, so Windows shows no
+firewall allow dialog. Sandboxie does not gain a network jail. SNI capture at the
+sink is T12b.
 
 ## Tasks
 
@@ -520,3 +522,13 @@ queries. Sandboxie keeps its network policy and says so. 245 core tests
 bytes) and `virus-check-desktop.exe` SHA-256
 `a10e399a6c3c741aa387565185a5bcb10fa482533bfb4f3d15d319ee227d0513` (29,085,696
 bytes).
+
+L27. T12 firewall prompt (0.9.3). The 0.9.2 jail made Windows show the "allow
+this app" dialog in the sandbox on every run: the sink bound UDP 53 on 0.0.0.0
+and the guest never silenced listen notifications. The sink now binds 127.0.0.1
+only and the guest sets NotifyOnListen=False for all profiles before starting
+it, so no dialog appears; a sample that listens is covered by the same setting.
+Live run with the same probe: 50.6 s, executed=true, jailed=true, sample exit
+4,090 ms, sink answered wpad.mshome.net and example.com, no collection
+warnings. 245 core tests (2 ignored), 9 app tests, fmt and clippy clean.
+Released as v0.9.3.

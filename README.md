@@ -206,9 +206,11 @@ checkbox in the app, and Windows Sandbox only. The guest starts a local DNS sink
 that answers every name with 127.0.0.1, points the resolver at it (adapter and
 NRPT rule), and then blocks all outbound traffic; the block only goes up once
 the sink is listening, so the sample resolves fast and its connections fail
-immediately. The report lists the names the sink answered and whether the jail
-was confirmed; the list can include system queries, and no host egress happens.
-Sandboxie does not gain a jail and states that in its caveats.
+immediately. The sink listens on 127.0.0.1 only and the guest turns off listen
+notifications, so Windows does not show the firewall allow dialog. The report
+lists the names the sink answered and whether the jail was confirmed; the list
+can include system queries, and no host egress happens. Sandboxie does not gain
+a jail and states that in its caveats.
 
 Caveats the report states for itself: Sandboxie shares the kernel, its process
 list is polling-based so very short-lived processes can be missed, and no
