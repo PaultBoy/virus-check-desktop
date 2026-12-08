@@ -352,3 +352,12 @@ commit 1cfb103), CI run 48097253761 passed; `vcd.exe` SHA-256
 bytes) and `virus-check-desktop.exe` SHA-256
 `2582cdcf49cd908b7c9e73f97c1c21c5213d839f9940fb742761cf2a42b7947f` (29,008,896
 bytes).
+
+L18. User report: Sandboxie shows the SBIE2205 notice "Service not implemented:
+NetUseAdd" during the tests. The lateral probe ran `net use
+\\probe.invalid\share`, which calls NetUseAdd; Sandboxie's network service stubs
+answer with SBIE2205 and no per-message setting exists. The shared probe no
+longer performs lateral network operations; the T1021/T1570 rules stay
+unit-tested. Real samples using SMB will still show SBIE2205 in Sandboxie, which
+means the operation was blocked. No binary changed; the probe and README change
+is committed without a release.
