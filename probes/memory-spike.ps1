@@ -36,5 +36,10 @@ try {
 }
 $watch.Stop()
 $size = if (Test-Path -LiteralPath $dump) { (Get-Item -LiteralPath $dump).Length } else { 0 }
-"ok=$ok pid=$($p.Id) size=$size ms=$($watch.ElapsedMilliseconds) win32=$win32" | Set-Content -LiteralPath $log
+# GetLastWin32Error is only meaningful after a failure; a stale value confuses
+# the log on success.
+$win32Text = if ($ok) { 'n/a' } else { [string]$win32 }
+"ok=$ok pid=$($p.Id) size=$size ms=$($watch.ElapsedMilliseconds) win32=$win32Text" | Set-Content -LiteralPath $log
+# A failed dump leaves a zero-byte file that the collection would copy and scan.
+if (-not $ok -and (Test-Path -LiteralPath $dump)) { Remove-Item -LiteralPath $dump -Force }
 if (-not $p.HasExited) { $p.Kill() }

@@ -135,7 +135,7 @@ keeps only what it can attribute safely.
 
 | Capability | Windows Sandbox (primary) | Sandboxie (fallback) | State |
 |---|---|---|---|
-| Bounded memory dump + YARA-X | guest script/agent over the sample tree: full dump works (14.5 MB/102 ms) | in-box dump blocked (ERROR_PARTIAL_COPY); host helper required | spike |
+| Bounded memory dump + YARA-X | guest script/agent over the sample tree: full dump works (14.5 MB/102 ms); a full-dump scan needs the dedicated path | in-box dump blocked (ERROR_PARTIAL_COPY); host helper required | spike |
 | Guest network jail + DNS/SNI sink | guest firewall plus a local sink, no host egress | not planned: the box shares the host network | pending |
 | Driver load ETW | Kernel-PnP/CodeIntegrity inside the guest | not planned: a boxed driver is a host driver | pending |
 | Box RegHive snapshot | not needed: the guest snapshot covers it | elevated helper loads the box hive | pending |
