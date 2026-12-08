@@ -531,4 +531,5 @@ it, so no dialog appears; a sample that listens is covered by the same setting.
 Live run with the same probe: 50.6 s, executed=true, jailed=true, sample exit
 4,090 ms, sink answered wpad.mshome.net and example.com, no collection
 warnings. 245 core tests (2 ignored), 9 app tests, fmt and clippy clean.
-Released as v0.9.3.
+Released as v0.9.3. Confirmed by the operator: no allow dialog appeared in the
+jailed run after the fix.
