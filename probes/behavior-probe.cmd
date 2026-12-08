@@ -37,6 +37,12 @@ powershell.exe -NoProfile -Command "Copy-Item '$env:LOCALAPPDATA\Google\Chrome\U
 vaultcmd.exe /listcreds:"Windows Credentials" >nul 2>&1
 esentutl.exe /y "%WINDIR%\System32\config\SAM" /d "%PROBE%\sam" >nul 2>&1
 
+rem Discovery: current user, accounts, trusts and connections.
+whoami.exe /all >nul 2>&1
+net.exe user >nul 2>&1
+nltest.exe /domain_trusts >nul 2>&1
+netstat.exe -ano >nul 2>&1
+
 rem Defense evasion: an exclusion, the firewall, audit policy and an event log.
 reg add "HKLM\SOFTWARE\Microsoft\Windows Defender\Exclusions\Paths" /v "%TEMP%" /d 0 /f >nul 2>&1
 netsh.exe advfirewall set allprofiles state off >nul 2>&1
@@ -55,4 +61,8 @@ copy /y "%WINDIR%\System32\whoami.exe" "%PROBE%\svchost.exe" >nul 2>&1
 rem No rundll32 here: a DLL without the requested export opens a modal RunDLL
 rem error and blocks the sample. The rundll32 and image-load rules are covered
 rem by unit tests; a real DLL with a matching export verifies them manually.
+
+rem Discovery: slow enough to be sampled reliably; it runs last so a long
+rem systeminfo cannot delay the other evidence.
+systeminfo.exe >nul 2>&1
 endlocal

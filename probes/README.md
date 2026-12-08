@@ -22,6 +22,11 @@ vcd detonate probes\benign-probe.cmd --backend sandboxie --json
 | T1555.003 | `Copy-Item` of a Chrome `Login Data` store |
 | T1555.004 | `vaultcmd /listcreds` (short-lived) |
 | T1003.002 | `esentutl /y` of the config SAM (short-lived) |
+| T1033 | `whoami /all` (short-lived) |
+| T1087 | `net user` (short-lived) |
+| T1482 | `nltest /domain_trusts` (short-lived) |
+| T1049 | `netstat -ano` (short-lived) |
+| T1082 | `systeminfo` at the end of the probe |
 | T1562.001 | `net stop WinDefend`; the Defender `Exclusions\Paths` key may be blocked |
 | T1562.002 | `auditpol /clear` and `wevtutil sl Security /e:false` (short-lived) |
 | T1562.004 | `netsh advfirewall set allprofiles state off` (short-lived) |

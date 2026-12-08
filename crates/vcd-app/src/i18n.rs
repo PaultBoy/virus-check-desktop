@@ -284,6 +284,16 @@ impl Strings {
             ("Defense evasion", "Evasión de defensas")
         } else if technique.starts_with("T1071") || technique.starts_with("T1568") {
             ("Network", "Red")
+        } else if technique.starts_with("T1033")
+            || technique.starts_with("T1087")
+            || technique.starts_with("T1018")
+            || technique.starts_with("T1482")
+            || technique.starts_with("T1082")
+            || technique.starts_with("T1057")
+            || technique.starts_with("T1049")
+            || technique.starts_with("T1016")
+        {
+            ("Discovery", "Descubrimiento")
         } else if technique.starts_with("T1486") || technique.starts_with("T1485") {
             ("Impact", "Impacto")
         } else if technique.starts_with("T1204")
@@ -382,6 +392,32 @@ impl Strings {
             "T1555.004" => (
                 "enumerated Windows Credential Manager",
                 "enumeró el Administrador de credenciales de Windows",
+            ),
+            "T1033" => ("queried the current user", "consultó el usuario actual"),
+            "T1087" => (
+                "enumerated local or domain accounts",
+                "enumeró cuentas locales o de dominio",
+            ),
+            "T1018" => (
+                "enumerated remote systems or shares",
+                "enumeró sistemas remotos o recursos compartidos",
+            ),
+            "T1482" => (
+                "enumerated domain trusts",
+                "enumeró relaciones de confianza del dominio",
+            ),
+            "T1082" => (
+                "queried system information",
+                "consultó información del sistema",
+            ),
+            "T1057" => (
+                "listed running processes",
+                "listó los procesos en ejecución",
+            ),
+            "T1049" => ("listed network connections", "listó las conexiones de red"),
+            "T1016" => (
+                "queried the network configuration",
+                "consultó la configuración de red",
             ),
             "T1562.001" => (
                 "tried to disable security protections",
@@ -758,6 +794,14 @@ mod tests {
             "T1003.003",
             "T1555.003",
             "T1555.004",
+            "T1033",
+            "T1087",
+            "T1018",
+            "T1482",
+            "T1082",
+            "T1057",
+            "T1049",
+            "T1016",
             "T1562.001",
             "T1562.002",
             "T1562.004",

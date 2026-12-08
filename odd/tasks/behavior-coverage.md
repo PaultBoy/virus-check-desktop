@@ -94,6 +94,14 @@ S9. Sandboxie silences its MSI notification (SBIE2194) without enabling
 | Ingress | T1140 | decode content | command line | command line | behavior tests | yes |
 | Network | T1071 | direct IP without DNS | TCP + DNS | TCP + DNS (network on) | behavior tests | yes |
 | Network | T1568.002 | DGA burst | DNS ETW | DNS ETW (network on) | behavior tests | yes |
+| Discovery | T1033 | `whoami` | command line | command line | behavior tests | yes |
+| Discovery | T1087 | `net user`/`group`/`localgroup` | command line | command line | behavior tests | yes |
+| Discovery | T1018 | `net view`, `nltest /dclist` | command line | command line | behavior tests | yes |
+| Discovery | T1482 | `nltest /domain_trusts` | command line | command line | behavior tests | yes |
+| Discovery | T1082 | `systeminfo` | command line | command line | behavior tests | yes |
+| Discovery | T1057 | `tasklist` | command line | command line | behavior tests | yes |
+| Discovery | T1049 | `netstat` | command line | command line | behavior tests | yes |
+| Discovery | T1016 | `ipconfig`, `arp -a` | command line | command line | behavior tests | yes |
 
 Known gaps (not yet rules): worm propagation (SMB/RPC scanning, USB/removable),
 file-infecting viruses, process injection/hollowing, DLL sideloading, AppInit,
@@ -290,3 +298,12 @@ f854934), CI run 48057937627 passed; `vcd.exe` SHA-256
 bytes) and `virus-check-desktop.exe` SHA-256
 `e9cd5f3af602ec9f6069d54a0ddb4fbce2b4105e3f92a73151318cf24e8c839c` (28,990,976
 bytes).
+
+L14. Phase 2, discovery (0.7.24). `whoami` maps to T1033; `net
+user/group/localgroup` to T1087; `net view` and `nltest /dclist` to T1018;
+`nltest /domain_trusts` (and `/trusted_domains`, `/all_trusts`) to T1482;
+`systeminfo` to T1082; `tasklist` to T1057; `netstat` to T1049; `ipconfig` and
+`arp -a` to T1016. A new Discovery/Descubrimiento UI category groups them. The
+probe runs whoami, net user, nltest and netstat; the short-lived tools are
+unit-tested. 234 core tests (2 ignored), 9 app tests, fmt and clippy clean.
+Released as v0.7.24.

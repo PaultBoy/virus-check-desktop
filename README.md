@@ -173,11 +173,12 @@ Observed behavior maps direct, attributed evidence (Run keys, Startup folder,
 Winlogon, IFEO, COM and Defender keys, services, scheduled tasks and WMI
 subscriptions, AppInit, Netsh helpers and LSA packages, an Office application
 spawning a shell, encoded PowerShell and Windows Script Host, installer and
-proxy-execution command lines, system names running outside the system folders,
-direct-IP connections and DGA-like NXDOMAIN bursts, credential dumping, defense
-evasion, recovery inhibition, log clearing, mass file changes, ransomware
-extensions or notes, dropped executables or scripts, and libraries loaded from
-user-writable folders) to ATT&CK techniques. It is an observation list with a
+proxy-execution command lines, discovery commands (whoami, net, nltest,
+systeminfo, tasklist, netstat, ipconfig/arp), system names running outside the
+system folders, direct-IP connections and DGA-like NXDOMAIN bursts, credential
+dumping, defense evasion, recovery inhibition, log clearing, mass file changes,
+ransomware extensions or notes, dropped executables or scripts, and libraries
+loaded from user-writable folders) to ATT&CK techniques. It is an observation list with a
 technique for orientation, not a verdict and not a score: benign software can
 trigger the same rules, and a generic connection or DNS lookup is left as
 evidence instead of being dressed as a technique. Findings are capped at 50, and

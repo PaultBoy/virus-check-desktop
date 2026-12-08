@@ -772,6 +772,92 @@ fn command_lines(
             );
         }
 
+        // Discovery: the commands a sample runs to size up the host.
+        if name == "whoami.exe" {
+            push(
+                findings,
+                seen,
+                "T1033",
+                "Current user discovery",
+                detail.clone(),
+            );
+        }
+        if name == "net.exe" {
+            if lower
+                .split_whitespace()
+                .any(|word| matches!(word, "user" | "group" | "localgroup"))
+            {
+                push(findings, seen, "T1087", "Account discovery", detail.clone());
+            }
+            if lower
+                .split_whitespace()
+                .any(|word| word.eq_ignore_ascii_case("view"))
+            {
+                push(
+                    findings,
+                    seen,
+                    "T1018",
+                    "Remote system discovery",
+                    detail.clone(),
+                );
+            }
+        }
+        if name == "nltest.exe" {
+            let trusts = ["/domain_trusts", "/trusted_domains", "/all_trusts"]
+                .iter()
+                .any(|flag| lower.contains(flag));
+            if trusts {
+                push(
+                    findings,
+                    seen,
+                    "T1482",
+                    "Domain trust discovery",
+                    detail.clone(),
+                );
+            } else if ["/dclist", "/dsgetdc"]
+                .iter()
+                .any(|flag| lower.contains(flag))
+            {
+                push(
+                    findings,
+                    seen,
+                    "T1018",
+                    "Remote system discovery",
+                    detail.clone(),
+                );
+            }
+        }
+        if name == "systeminfo.exe" {
+            push(
+                findings,
+                seen,
+                "T1082",
+                "System information discovery",
+                detail.clone(),
+            );
+        }
+        if name == "tasklist.exe" {
+            push(findings, seen, "T1057", "Process discovery", detail.clone());
+        }
+        if name == "netstat.exe" {
+            push(
+                findings,
+                seen,
+                "T1049",
+                "Network connection discovery",
+                detail.clone(),
+            );
+        }
+        if name == "ipconfig.exe" || (name == "arp.exe" && lower.contains("-a")) {
+            push(
+                findings,
+                seen,
+                "T1016",
+                "Network configuration discovery",
+                detail.clone(),
+            );
+        }
+
         // Defense evasion.
         let exclusion = is_powershell(&name)
             && (lower.contains("add-mppreference") || lower.contains("set-mppreference"))
@@ -2822,6 +2908,49 @@ mod tests {
 
         assert_eq!(techniques(&findings), vec!["T1562.001"]);
         assert_eq!(findings[0].title, "Defender exclusion key");
+    }
+
+    #[test]
+    fn discovery_commands_are_described() {
+        let processes = vec![
+            process(100, 0, "sample.exe", None),
+            process(101, 100, "whoami.exe", Some("whoami.exe /all")),
+            process(102, 100, "net.exe", Some("net user /domain")),
+            process(103, 100, "net.exe", Some(r"net view \\host")),
+            process(104, 100, "nltest.exe", Some("nltest /domain_trusts")),
+            process(105, 100, "nltest.exe", Some("nltest /dclist:corp")),
+            process(106, 100, "systeminfo.exe", Some("systeminfo.exe")),
+            process(107, 100, "tasklist.exe", Some("tasklist.exe")),
+            process(108, 100, "netstat.exe", Some("netstat -ano")),
+            process(109, 100, "ipconfig.exe", Some("ipconfig /all")),
+            process(110, 100, "arp.exe", Some("arp -a")),
+        ];
+
+        let findings = analyze(&processes, Some(100), &[], &[], &[], &[]);
+        let techniques = techniques(&findings);
+
+        for technique in [
+            "T1033", "T1087", "T1018", "T1482", "T1082", "T1057", "T1049", "T1016",
+        ] {
+            assert!(
+                techniques.contains(&technique),
+                "{technique} missing: {findings:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn benign_network_commands_are_not_discovery() {
+        let processes = vec![
+            process(100, 0, "sample.exe", None),
+            process(101, 100, "net.exe", Some("net start")),
+            process(102, 100, "nltest.exe", Some("nltest /?")),
+            process(103, 100, "arp.exe", Some("arp -d")),
+        ];
+
+        let findings = analyze(&processes, Some(100), &[], &[], &[], &[]);
+
+        assert!(findings.is_empty(), "{findings:?}");
     }
 
     #[test]
