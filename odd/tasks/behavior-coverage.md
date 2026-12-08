@@ -443,4 +443,9 @@ included). Live Windows Sandbox run: cmd 29,679,986 bytes and PING 14,514,907
 bytes, both scanned and undetected, with the workspace-sensitivity caveat.
 Sandboxie keeps the flag with an explicit "not available yet" caveat; the
 elevated host helper is the next step. 243 core tests (2 ignored), 9 app tests,
-fmt and clippy clean. Released as v0.8.0.
+fmt and clippy clean. Released as v0.8.0 (tag `v0.8.0`, commit cb7ae7a), CI run
+48123605543 passed; `vcd.exe` SHA-256
+`fd1a8d0bc6bea0a0d4e34c5c888475739233554740e9f23880e1ae4d9c2e0ab4` (18,820,608
+bytes) and `virus-check-desktop.exe` SHA-256
+`8757c857c9793804d5dfb30c117795fc6ca9b049d96617773bfecd93ec098576` (29,065,216
+bytes).
