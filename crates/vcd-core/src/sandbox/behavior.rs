@@ -706,9 +706,18 @@ fn command_lines(
                 || lower.contains("exclusionipaddress")
                 || (lower.contains("exclusionpath")
                     && (is_user_writable_path(&lower)
-                        || lower.contains("env:temp")
-                        || lower.contains("env:appdata")
-                        || lower.contains("env:userprofile"))));
+                        || [
+                            "env:temp",
+                            "env:appdata",
+                            "env:localappdata",
+                            "env:userprofile",
+                            "%temp%",
+                            "%appdata%",
+                            "%localappdata%",
+                            "%userprofile%",
+                        ]
+                        .iter()
+                        .any(|variable| lower.contains(variable)))));
         if exclusion {
             push(
                 findings,
@@ -763,7 +772,10 @@ fn command_lines(
                 detail.clone(),
             );
         }
-        if name == "wevtutil.exe" && lower.contains(" sl ") && lower.contains("/e:false") {
+        if name == "wevtutil.exe"
+            && (lower.contains(" sl ") || lower.contains("set-log"))
+            && lower.contains("/e:false")
+        {
             push(
                 findings,
                 seen,
@@ -2762,6 +2774,24 @@ mod tests {
                 Some("wevtutil sl Security /e:false"),
             ),
             process(105, 100, "net.exe", Some("net stop WinDefend")),
+            process(
+                106,
+                100,
+                "powershell.exe",
+                Some(r"powershell -c Add-MpPreference -ExclusionPath %APPDATA%"),
+            ),
+            process(
+                107,
+                100,
+                "powershell.exe",
+                Some(r"powershell -c Add-MpPreference -ExclusionPath $env:LOCALAPPDATA"),
+            ),
+            process(
+                108,
+                100,
+                "wevtutil.exe",
+                Some("wevtutil set-log Security /e:false"),
+            ),
         ];
 
         let findings = analyze(&processes, Some(100), &[], &[], &[], &[]);

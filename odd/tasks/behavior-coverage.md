@@ -250,3 +250,11 @@ SHA-256 `f465bd96324c09158ef24f40ca29dd51b48775b5dcc28516c4e7a9a725a74f3d`
 (18,751,488 bytes) and `virus-check-desktop.exe` SHA-256
 `e0467a8c3825100a9e3d2d5c140209cacf0d109fc926a575d0e0cc2b4dd984ce` (28,986,368
 bytes).
+
+L11. Review of 2861e68..HEAD (defense evasion and the WMI fix) found two coverage
+gaps in the new rules: Defender exclusions were only recognized through
+`$env:TEMP`/`$env:APPDATA`/`$env:USERPROFILE`, so `%APPDATA%`, `%TEMP%`,
+`%LOCALAPPDATA%` and `$env:LOCALAPPDATA` were missed; `wevtutil` only matched the
+`sl` alias, not `set-log`. Both are fixed and tested; the benign `C:\Tools`
+exclusion stays silent. 230 core tests (2 ignored), 9 app tests, fmt and clippy
+clean. Released as v0.7.21.
