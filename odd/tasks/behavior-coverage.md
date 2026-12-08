@@ -57,7 +57,9 @@ attempted connections fail immediately, with no host egress. The sink binds to
 127.0.0.1 only and listen notifications are turned off, so Windows shows no
 firewall allow dialog. The sink zeroes NSCOUNT and ARCOUNT and answers every
 name, so EDNS0 answers are well formed and NXDOMAIN-based scoring cannot fire
-in a jailed run. Sandboxie blocks direct traffic with its own
+in a jailed run. A loopback TLS listener on port 443 parses the ClientHello and
+records SNI names; a client that sends no SNI or uses another port is not
+captured. Sandboxie blocks direct traffic with its own
 `NetworkAccess=*,Block` rule by default (`AllowNetworkAccess=n` alone did not
 stop Winsock on 5.74.1 without WFP) and `--net-jail` adds the BlockDNS template;
 its shared host resolver still answers names, so there is no sink and no name
@@ -78,7 +80,7 @@ containment. SNI capture at the sink is T12b.
 - T11 Productize bounded memory dumps and scanning. S11. Done (0.9.0): Windows Sandbox from the guest, Sandboxie from the host watcher; caps, host validation, local engine scan.
 - T11b Sandboxie host dump. S11. Done (0.9.0): the unelevated watcher dumps boxed PIDs before the box is terminated; verified live.
 - T12 Guest network jail and DNS sink. S12. Done (0.9.2): the sink binds, the resolver is pointed at it (adapter + NRPT), then outbound is blocked; a live run resolved through the sink and blocked egress in 45 s.
-- T12b SNI capture at the sink. S12. Pending: parse the TLS ClientHello server name at the sink listener.
+- T12b SNI capture at the sink. S12. Done (0.9.6): a 127.0.0.1:443 listener parses the ClientHello and logs the SNI; a live run captured example.com with no collection errors.
 - T12c Sandboxie default-deny and DNS block. S12. Done (0.9.4): box-scoped `NetworkAccess=*,Block` by default and the BlockDNS template with `--net-jail`; TCP and direct UDP 53 blocked live, `--network` restores access, host resolver remains a caveat.
 - T12d Review of T12/T12.3 and sink hardening. S12. Done (0.9.5): readiness gate (no block without a listening sink), EDNS0-clean responses, malformed network_dns counted, DGA caveat, connections wording; a direct harness now covers the real sink failure path.
 
@@ -154,7 +156,7 @@ keeps only what it can attribute safely.
 | Capability | Windows Sandbox (primary) | Sandboxie (fallback) | State |
 |---|---|---|---|
 | Bounded memory dump + YARA-X | guest script over the tree: implemented, 64/128 MB caps, scanned | host watcher over boxed PIDs: implemented, same caps and scan | done both |
-| Guest network jail + DNS sink | guest firewall plus a local DNS sink after readiness, no host egress | box-scoped NetworkAccess default-deny and UDP 53 block; no sink (shared host resolver) | T12 and T12c done / T12b SNI pending |
+| Guest network jail + DNS/SNI sink | guest firewall, DNS sink after readiness and a loopback TLS listener on 443, no host egress | box-scoped NetworkAccess default-deny and UDP 53 block; no sink (shared host resolver) | done (T12, T12b, T12c) |
 | Driver load ETW | Kernel-PnP/CodeIntegrity inside the guest | not planned: a boxed driver is a host driver | pending |
 | Box RegHive snapshot | not needed: the guest snapshot covers it | elevated helper loads the box hive | pending |
 | ADS and reparse points | file snapshot and collection | box diff | pending |
@@ -599,3 +601,17 @@ exits in about 0.3 s). The jail-block harness now removes its temporary
 directory in a finally block and fails closed with a clear message when a
 marker disappears (A2/A3). No binary change; 2 integration tests, 253 core
 tests (2 ignored), 9 app tests, fmt and clippy clean.
+
+L31. T12b, SNI capture (0.9.6). The jail now starts a loopback TLS listener on
+127.0.0.1:443 beside the DNS sink. It reads one TLS record up to 16 KB with a
+2 s timeout, walks the ClientHello (session id, cipher suites, compression,
+extensions) and logs the server_name extension; malformed records are dropped
+and the listener continues. A bind failure is a collection warning and does not
+cancel the jail. Live probe that resolves example.com and starts a TLS
+handshake: 63.5 s, executed=true, jailed=true, network_dns=[example.com],
+network_sni=[example.com], no collection warnings. An integration harness
+extracts the listener, sends a dead connection and a real SslStream ClientHello
+and asserts the SNI is logged. The caveat states that a client without SNI or on
+another port is not captured. 253 core tests (2 ignored), 2 jail integration
+tests, 1 SNI integration test, 9 app tests, fmt and clippy clean. Released as
+v0.9.6.

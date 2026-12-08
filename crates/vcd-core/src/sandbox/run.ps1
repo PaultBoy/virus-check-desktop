@@ -51,6 +51,9 @@ if (Test-Path $jailFlag) {
 $dnsSinkScript = Join-Path $out 'dns-sink.ps1'
 $dnsSinkLog = Join-Path $out 'dns-sink.log'
 $sinkProcess = $null
+$sniScript = Join-Path $out 'sni.ps1'
+$sniLog = Join-Path $out 'sni.log'
+$sniProcess = $null
 
 $state = [ordered]@{
     executed         = $false
@@ -81,6 +84,7 @@ $state = [ordered]@{
     memory           = @()
     network_jailed   = $false
     network_dns      = @()
+    network_sni      = @()
     collection_errors = @()
     etw_events       = @()
     etw_error        = $null
@@ -634,6 +638,113 @@ try {
     return $null
 }
 
+function Start-SniListener {
+    $script = @'
+param([string]$LogPath)
+function L([string]$m) { Add-Content -LiteralPath $LogPath -Value $m }
+function Read-Exact([System.IO.Stream]$stream, [byte[]]$buffer, [int]$count) {
+    $offset = 0
+    while ($offset -lt $count) {
+        $read = $stream.Read($buffer, $offset, $count - $offset)
+        if ($read -le 0) { return $false }
+        $offset += $read
+    }
+    return $true
+}
+function Get-SniName([byte[]]$data) {
+    if ($data.Length -lt 4 -or $data[0] -ne 1) { return '' }
+    $length = ([int]$data[1] * 65536) + ([int]$data[2] * 256) + [int]$data[3]
+    $end = [Math]::Min($data.Length, 4 + $length)
+    $i = 4 + 2 + 32
+    if ($i -ge $end) { return '' }
+    $sid = [int]$data[$i]
+    $i += 1 + $sid
+    if (($i + 2) -gt $end) { return '' }
+    $suites = ([int]$data[$i] * 256) + [int]$data[$i + 1]
+    $i += 2 + $suites
+    if (($i + 1) -gt $end) { return '' }
+    $compression = [int]$data[$i]
+    $i += 1 + $compression
+    if (($i + 2) -gt $end) { return '' }
+    $extensions = ([int]$data[$i] * 256) + [int]$data[$i + 1]
+    $i += 2
+    $extensionEnd = [Math]::Min($end, $i + $extensions)
+    while (($i + 4) -le $extensionEnd) {
+        $type = ([int]$data[$i] * 256) + [int]$data[$i + 1]
+        $size = ([int]$data[$i + 2] * 256) + [int]$data[$i + 3]
+        $i += 4
+        if (($i + $size) -gt $extensionEnd) { return '' }
+        if ($type -eq 0) {
+            if ($size -lt 5) { return '' }
+            $listSize = ([int]$data[$i] * 256) + [int]$data[$i + 1]
+            $j = $i + 2
+            $listEnd = [Math]::Min($extensionEnd, $j + $listSize)
+            if (($j + 3) -gt $listEnd) { return '' }
+            $nameType = [int]$data[$j]
+            $nameSize = ([int]$data[$j + 1] * 256) + [int]$data[$j + 2]
+            $j += 3
+            if ($nameType -ne 0 -or $nameSize -le 0 -or $nameSize -gt 255 -or ($j + $nameSize) -gt $listEnd) { return '' }
+            $name = [Text.Encoding]::ASCII.GetString($data, $j, $nameSize)
+            if ($name -match '^[A-Za-z0-9._-]+$') { return $name }
+            return ''
+        }
+        $i += $size
+    }
+    return ''
+}
+$ErrorActionPreference = 'Stop'
+try {
+    L 'sni-start'
+    $listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, 443)
+    $listener.Start()
+    L 'sni-bind'
+    while ($true) {
+        $client = $listener.AcceptTcpClient()
+        try {
+            $client.ReceiveTimeout = 2000
+            $stream = $client.GetStream()
+            $header = New-Object byte[] 5
+            if (-not (Read-Exact $stream $header 5)) { continue }
+            if ($header[0] -ne 22) { continue }
+            $length = ([int]$header[3] * 256) + [int]$header[4]
+            if ($length -le 0 -or $length -gt 16384) { continue }
+            $payload = New-Object byte[] $length
+            if (-not (Read-Exact $stream $payload $length)) { continue }
+            $name = Get-SniName $payload
+            if ($name) { L "sni $name" }
+        } catch {
+            L "sni-error $($_.Exception.Message)"
+        } finally {
+            $client.Close()
+        }
+    }
+} catch {
+    L "sni-error $($_.Exception.Message)"
+}
+'@
+    Set-Content -LiteralPath $sniScript -Value $script -Encoding UTF8
+    $powershell = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+    try {
+        $process = Start-Process -FilePath $powershell -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$sniScript`"", '-LogPath', "`"$sniLog`"" -PassThru -WindowStyle Hidden
+    } catch {
+        Add-CollectionError "sni listener: $($_.Exception.Message)"
+        return $null
+    }
+    $deadline = (Get-Date).AddSeconds(10)
+    while ((Get-Date) -lt $deadline) {
+        if ($process.HasExited) { break }
+        if ((Test-Path -LiteralPath $sniLog) -and (Select-String -LiteralPath $sniLog -Pattern '^sni-bind$' -Quiet)) {
+            return $process
+        }
+        Start-Sleep -Milliseconds 250
+    }
+    Add-CollectionError 'sni listener did not start'
+    if (-not $process.HasExited) {
+        Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+    }
+    return $null
+}
+
 if ($etwStarted) { Start-Sleep -Milliseconds 500 }
 if ($networkJail) {
     try {
@@ -643,6 +754,7 @@ if ($networkJail) {
     }
     $sinkProcess = Start-DnsSink
     if ($null -ne $sinkProcess) {
+        $sniProcess = Start-SniListener
         try {
             Get-NetAdapter -ErrorAction Stop | Where-Object { $_.Status -eq 'Up' -and $_.InterfaceDescription -notlike '*Loopback*' } | ForEach-Object {
                 Set-DnsClientServerAddress -InterfaceIndex $_.ifIndex -ServerAddresses 127.0.0.1 -ErrorAction Stop
@@ -830,6 +942,15 @@ if (Test-Path -LiteralPath $dnsSinkLog) {
     $state.network_dns = @(Get-Content -LiteralPath $dnsSinkLog -ErrorAction SilentlyContinue |
         Where-Object { $_ -like 'query *' } |
         ForEach-Object { $_.Substring(6) } |
+        Where-Object { $_ } | Select-Object -Unique | Select-Object -First 200)
+}
+if ($null -ne $sniProcess -and -not $sniProcess.HasExited) {
+    Stop-Process -Id $sniProcess.Id -Force -ErrorAction SilentlyContinue
+}
+if (Test-Path -LiteralPath $sniLog) {
+    $state.network_sni = @(Get-Content -LiteralPath $sniLog -ErrorAction SilentlyContinue |
+        Where-Object { $_ -like 'sni *' } |
+        ForEach-Object { $_.Substring(4) } |
         Where-Object { $_ } | Select-Object -Unique | Select-Object -First 200)
 }
 

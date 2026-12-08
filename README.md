@@ -208,7 +208,9 @@ rule), and then blocks all outbound traffic; the block only goes up once the
 sink is listening, so the sample resolves fast and its connections fail
 immediately. If the sink does not start, the block is not raised, the run
 continues without the jail, and the report says so; because every name is
-answered, NXDOMAIN-based scoring cannot fire in a jailed run. The sink listens
+answered, NXDOMAIN-based scoring cannot fire in a jailed run. A loopback TLS
+listener on port 443 records the SNI names of connections that reach it; a
+client that sends no SNI or uses another port is not captured. The sink listens
 on 127.0.0.1 only and the guest turns off listen notifications, so Windows does
 not show the firewall allow dialog. The report
 lists the names the sink answered and whether the jail was confirmed; the list

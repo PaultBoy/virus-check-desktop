@@ -335,6 +335,8 @@ pub(crate) struct SandboxReport {
     pub(crate) network_jailed: bool,
     #[serde(default)]
     pub(crate) network_dns: TolerantList<String>,
+    #[serde(default)]
+    pub(crate) network_sni: TolerantList<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -440,6 +442,9 @@ pub struct Detonation {
     /// DNS names answered by the guest's local sink, in query order.
     #[serde(default)]
     pub network_dns: Vec<String>,
+    /// SNI names read by the guest's loopback TLS listener on port 443.
+    #[serde(default)]
+    pub network_sni: Vec<String>,
     #[serde(default)]
     pub sample_pid: Option<u32>,
     #[serde(default)]
@@ -880,6 +885,10 @@ fn add_jail_caveats(caveats: &mut Vec<String>, network_jail: bool, network_jaile
             "the sink answers every name, so NXDOMAIN-based DGA scoring cannot fire in a jailed run"
                 .to_string(),
         );
+        caveats.push(
+            "SNI names come from a loopback TLS listener on port 443; a client that sends no SNI or uses another port is not captured"
+                .to_string(),
+        );
     } else {
         caveats.push(
             "the guest could not confirm the outbound block; treat the network as reachable"
@@ -1160,6 +1169,7 @@ fn detonate_windows(sample: &Path, options: &DetonateOptions) -> Result<Detonati
     let malformed_udp = report.udp.ignored;
     let malformed_list_entries = report.dns.ignored
         + report.network_dns.ignored
+        + report.network_sni.ignored
         + report.files_created.ignored
         + report.files_modified.ignored
         + report.registry_changed.ignored
@@ -1258,6 +1268,7 @@ fn detonate_windows(sample: &Path, options: &DetonateOptions) -> Result<Detonati
         memory_scan_error: None,
         network_jailed: report.network_jailed,
         network_dns: report.network_dns.items,
+        network_sni: report.network_sni.items,
         sample_pid: report.sample_pid,
         sample_exit_ms: report.sample_exit_ms,
         sample_exit_code: report.sample_exit_code,
@@ -1362,6 +1373,7 @@ pub(crate) fn read_report(path: &Path) -> Option<SandboxReport> {
     report.registry_changed.items.truncate(MAX_REPORT_ENTRIES);
     report.memory.items.truncate(MAX_REPORT_ENTRIES);
     report.network_dns.items.truncate(MAX_REPORT_ENTRIES);
+    report.network_sni.items.truncate(MAX_REPORT_ENTRIES);
     report.etw_events.items.truncate(MAX_REPORT_ENTRIES);
     Some(report)
 }
@@ -1805,6 +1817,9 @@ mod tests {
         );
         assert!(RUN_SCRIPT.contains("$resp[8] = 0"));
         assert!(RUN_SCRIPT.contains("$resp[10] = 0"));
+        assert!(RUN_SCRIPT.contains("Start-SniListener"));
+        assert!(RUN_SCRIPT.contains("sni-bind"));
+        assert!(RUN_SCRIPT.contains("network_sni"));
     }
 
     #[test]
@@ -2095,6 +2110,7 @@ mod tests {
             memory_scan_error: None,
             network_jailed: false,
             network_dns: Vec::new(),
+            network_sni: Vec::new(),
             sample_pid: None,
             sample_exit_ms: None,
             sample_exit_code: None,

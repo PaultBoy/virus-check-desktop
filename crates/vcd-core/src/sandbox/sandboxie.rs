@@ -594,6 +594,7 @@ pub(crate) fn detonate(
         memory_scan_error: None,
         network_jailed: false,
         network_dns: Vec::new(),
+        network_sni: Vec::new(),
         sample_pid: report.sample_pid,
         sample_exit_ms: report.sample_exit_ms,
         sample_exit_code: report.sample_exit_code,

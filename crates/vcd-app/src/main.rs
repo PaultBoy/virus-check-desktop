@@ -1345,6 +1345,9 @@ fn render_detonation(
     if !detonation.network_dns.is_empty() {
         ui.label(format!("dns sink: {}", detonation.network_dns.join(", ")));
     }
+    if !detonation.network_sni.is_empty() {
+        ui.label(format!("sni: {}", detonation.network_sni.join(", ")));
+    }
 
     if !detonation.file_events.is_empty() {
         ui.label(strings.file_events(detonation.file_events.len()));
