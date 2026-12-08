@@ -801,6 +801,15 @@ fn command_lines(
                     detail.clone(),
                 );
             }
+            if lower.contains(" use ") && lower.contains("\\\\") {
+                push(
+                    findings,
+                    seen,
+                    "T1021.002",
+                    "Remote SMB execution",
+                    detail.clone(),
+                );
+            }
         }
         if name == "nltest.exe" {
             let trusts = ["/domain_trusts", "/trusted_domains", "/all_trusts"]
@@ -854,6 +863,65 @@ fn command_lines(
                 seen,
                 "T1016",
                 "Network configuration discovery",
+                detail.clone(),
+            );
+        }
+
+        // Lateral movement: remote sessions, shares and service control.
+        if name == "mstsc.exe" && lower.contains("/v:") {
+            push(
+                findings,
+                seen,
+                "T1021.001",
+                "Remote Desktop session",
+                detail.clone(),
+            );
+        }
+        if name == "winrs.exe" && lower.contains("-r:") {
+            push(
+                findings,
+                seen,
+                "T1021.006",
+                "WinRM remote execution",
+                detail.clone(),
+            );
+        }
+        if (name == "psexec.exe" || name == "psexec64.exe") && lower.contains("\\\\") {
+            push(
+                findings,
+                seen,
+                "T1021.002",
+                "PsExec remote execution",
+                detail.clone(),
+            );
+        }
+        if name == "sc.exe" && lower.contains("\\\\") {
+            push(
+                findings,
+                seen,
+                "T1021.002",
+                "Remote service control",
+                detail.clone(),
+            );
+        }
+        if name == "schtasks.exe" && lower.contains("/s ") {
+            push(
+                findings,
+                seen,
+                "T1053.005",
+                "Remote scheduled task",
+                detail.clone(),
+            );
+        }
+        let unc_copy = (name == "xcopy.exe" || name == "robocopy.exe") && lower.contains("\\\\")
+            || (name == "cmd.exe" && lower.contains(" copy ") && lower.contains("\\\\"))
+            || (is_powershell(&name) && lower.contains("copy-item") && lower.contains("\\\\"));
+        if unc_copy {
+            push(
+                findings,
+                seen,
+                "T1570",
+                "Lateral tool transfer",
                 detail.clone(),
             );
         }
@@ -2938,6 +3006,68 @@ mod tests {
                 "{technique} missing: {findings:?}"
             );
         }
+    }
+
+    #[test]
+    fn lateral_movement_commands_are_described() {
+        let processes = vec![
+            process(100, 0, "sample.exe", None),
+            process(101, 100, "net.exe", Some(r"net use Z: \\host\share")),
+            process(102, 100, "mstsc.exe", Some("mstsc /v:host")),
+            process(103, 100, "winrs.exe", Some("winrs -r:host cmd /c whoami")),
+            process(104, 100, "psexec.exe", Some(r"psexec \\host cmd")),
+            process(
+                105,
+                100,
+                "sc.exe",
+                Some(r"sc \\host create Evil binPath= C:\evil.exe"),
+            ),
+            process(
+                106,
+                100,
+                "schtasks.exe",
+                Some(r"schtasks /s host /create /tn x /tr x /sc once"),
+            ),
+            process(
+                107,
+                100,
+                "cmd.exe",
+                Some(r"cmd /c copy \\host\share\x.exe C:\x.exe"),
+            ),
+            process(
+                108,
+                100,
+                "powershell.exe",
+                Some(r"powershell -c Copy-Item \\host\share\x C:\x"),
+            ),
+        ];
+
+        let findings = analyze(&processes, Some(100), &[], &[], &[], &[]);
+        let techniques = techniques(&findings);
+
+        for technique in ["T1021.001", "T1021.002", "T1021.006", "T1570", "T1053.005"] {
+            assert!(
+                techniques.contains(&technique),
+                "{technique} missing: {findings:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn local_commands_are_not_lateral_movement() {
+        let processes = vec![
+            process(100, 0, "sample.exe", None),
+            process(101, 100, "mstsc.exe", Some("mstsc")),
+            process(102, 100, "winrs.exe", Some("winrs /?")),
+            process(103, 100, "sc.exe", Some("sc query WinDefend")),
+            process(104, 100, "schtasks.exe", Some("schtasks /query")),
+            process(105, 100, "cmd.exe", Some(r"cmd /c copy C:\a C:\b")),
+            process(106, 100, "net.exe", Some("net use")),
+        ];
+
+        let findings = analyze(&processes, Some(100), &[], &[], &[], &[]);
+
+        assert!(findings.is_empty(), "{findings:?}");
     }
 
     #[test]

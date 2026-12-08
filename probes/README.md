@@ -27,6 +27,9 @@ vcd detonate probes\benign-probe.cmd --backend sandboxie --json
 | T1482 | `nltest /domain_trusts` (short-lived) |
 | T1049 | `netstat -ano` (short-lived) |
 | T1082 | `systeminfo` at the end of the probe |
+| T1021.002 | `net use` and `sc \\host` against `probe.invalid` |
+| T1570 | `copy \\probe.invalid\share\...` |
+| T1021.001, T1021.006 | unit tests only: `mstsc /v:` opens a window and `winrs` waits on the network |
 | T1562.001 | `net stop WinDefend`; the Defender `Exclusions\Paths` key may be blocked |
 | T1562.002 | `auditpol /clear` and `wevtutil sl Security /e:false` (short-lived) |
 | T1562.004 | `netsh advfirewall set allprofiles state off` (short-lived) |

@@ -294,6 +294,8 @@ impl Strings {
             || technique.starts_with("T1016")
         {
             ("Discovery", "Descubrimiento")
+        } else if technique.starts_with("T1021") || technique.starts_with("T1570") {
+            ("Lateral movement", "Movimiento lateral")
         } else if technique.starts_with("T1486") || technique.starts_with("T1485") {
             ("Impact", "Impacto")
         } else if technique.starts_with("T1204")
@@ -418,6 +420,22 @@ impl Strings {
             "T1016" => (
                 "queried the network configuration",
                 "consultó la configuración de red",
+            ),
+            "T1021.001" => (
+                "opened a Remote Desktop session to another host",
+                "abrió una sesión de Escritorio remoto a otro equipo",
+            ),
+            "T1021.002" => (
+                "used SMB, an admin share or a remote service",
+                "usó SMB, un recurso administrativo o un servicio remoto",
+            ),
+            "T1021.006" => (
+                "ran a command through WinRM on another host",
+                "ejecutó un comando mediante WinRM en otro equipo",
+            ),
+            "T1570" => (
+                "copied a file to a remote share",
+                "copió un archivo a un recurso compartido remoto",
             ),
             "T1562.001" => (
                 "tried to disable security protections",
@@ -802,6 +820,10 @@ mod tests {
             "T1057",
             "T1049",
             "T1016",
+            "T1021.001",
+            "T1021.002",
+            "T1021.006",
+            "T1570",
             "T1562.001",
             "T1562.002",
             "T1562.004",

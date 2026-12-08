@@ -64,7 +64,7 @@ S9. Sandboxie silences its MSI notification (SBIE2194) without enabling
 | Persistence | T1546.007 | Netsh helper DLL | ETW | ETW | behavior tests | yes |
 | Persistence | T1547.005 | LSA security packages | ETW + snapshot | ETW | behavior tests | yes |
 | Persistence | T1543.003 | service/driver keys, `sc.exe`, service snapshot | ETW + snapshot | ETW (service config values; mirror keys and `SBIE_*` values excluded), host-level snapshot excluded | behavior tests | yes |
-| Persistence | T1053.005 | scheduled task snapshot | snapshot | not attributed | behavior tests | yes |
+| Persistence | T1053.005 | scheduled task snapshot, `schtasks /s` | snapshot + command line | command line (host-level snapshot excluded) | behavior tests | yes |
 | Persistence | T1546.003 | WMI subscription snapshot | snapshot | not attributed | behavior tests | yes |
 | Defense evasion | T1014 | `.sys`/`.drv` drop | ETW file-create | ETW file-create | behavior tests | yes |
 | Defense evasion | T1036.005 | system process name outside the system directories | process-start ETW | process-start ETW | behavior tests | yes |
@@ -102,6 +102,10 @@ S9. Sandboxie silences its MSI notification (SBIE2194) without enabling
 | Discovery | T1057 | `tasklist` | command line | command line | behavior tests | yes |
 | Discovery | T1049 | `netstat` | command line | command line | behavior tests | yes |
 | Discovery | T1016 | `ipconfig`, `arp -a` | command line | command line | behavior tests | yes |
+| Lateral movement | T1021.001 | `mstsc /v:` | command line | command line | behavior tests | yes |
+| Lateral movement | T1021.002 | `net use \\`, `psexec \\`, `sc \\` | command line | command line | behavior tests | yes |
+| Lateral movement | T1021.006 | `winrs -r:` | command line | command line | behavior tests | yes |
+| Lateral movement | T1570 | `copy`/`xcopy`/`robocopy`/`Copy-Item` to a UNC path | command line | command line | behavior tests | yes |
 
 Known gaps (not yet rules): worm propagation (SMB/RPC scanning, USB/removable),
 file-infecting viruses, process injection/hollowing, DLL sideloading, AppInit,
@@ -322,3 +326,12 @@ clippy clean. Released as v0.7.25 (tag `v0.7.25`, commit f8f4677), CI run
 bytes) and `virus-check-desktop.exe` SHA-256
 `75fb461e4b7f0a99a4a2f2c82b1d6d425581dd7cb661050dc3562c84742a5ae3` (29,000,704
 bytes).
+
+L16. Phase 2, lateral movement (0.7.26). `mstsc /v:` maps to T1021.001; `net
+use \\`, `psexec \\` and `sc \\` to T1021.002; `winrs -r:` to T1021.006;
+`schtasks /s` to T1053.005; `copy`, `xcopy`, `robocopy` or `Copy-Item` with a
+UNC path to T1570. A Lateral movement/Movimiento lateral UI category groups them.
+The probe exercises the remote share, the remote service and the remote copy
+against `probe.invalid`; `mstsc` and `winrs` are unit-tested because they open a
+window or wait on the network. 236 core tests (2 ignored), 9 app tests, fmt and
+clippy clean. Released as v0.7.26.

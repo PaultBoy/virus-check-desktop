@@ -174,7 +174,8 @@ Winlogon, IFEO, COM and Defender keys, services, scheduled tasks and WMI
 subscriptions, AppInit, Netsh helpers and LSA packages, an Office application
 spawning a shell, encoded PowerShell and Windows Script Host, installer and
 proxy-execution command lines, discovery commands (whoami, net, nltest,
-systeminfo, tasklist, netstat, ipconfig/arp), system names running outside the
+systeminfo, tasklist, netstat, ipconfig/arp), lateral movement command lines
+(RDP, SMB, WinRM, remote copy), system names running outside the
 system folders, direct-IP connections and DGA-like NXDOMAIN bursts, credential
 dumping, defense evasion, recovery inhibition, log clearing, mass file changes,
 ransomware extensions or notes, dropped executables or scripts, and libraries
