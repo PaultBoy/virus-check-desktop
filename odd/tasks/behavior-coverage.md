@@ -489,4 +489,9 @@ process (128 MB per run) and the written file size is checked; an oversized dump
 is deleted with a collection warning. Windows Sandbox and Sandboxie share the
 rule. Verified: the same Sandboxie run collects 33.6 MB and 40.4 MB dumps,
 scanned, with no warnings; 244 core tests (2 ignored), 9 app tests, fmt and
-clippy clean. Released as v0.9.1.
+clippy clean. Released as v0.9.1 (tag `v0.9.1`, commit ce41132), CI run
+48138640507 passed; `vcd.exe` SHA-256
+`26274156f6e5f97466c2516674c59ac17756b583da6876c90e100bfb32bbcf2a` (18,823,680
+bytes) and `virus-check-desktop.exe` SHA-256
+`a75d6ac2e88ef21b4563a4ee6c4120ddc50d2351a9219cef49d6b5290eee58e4` (29,068,800
+bytes).
