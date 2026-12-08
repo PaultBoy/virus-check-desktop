@@ -54,8 +54,11 @@ sink must be listening before the outbound block goes up; the guest points the
 resolver at it through adapter DNS and an NRPT rule, so lookups finish fast and
 attempted connections fail immediately, with no host egress. The sink binds to
 127.0.0.1 only and listen notifications are turned off, so Windows shows no
-firewall allow dialog. Sandboxie does not gain a network jail. SNI capture at the
-sink is T12b.
+firewall allow dialog. Sandboxie blocks direct traffic with its own
+`NetworkAccess=*,Block` rule by default (`AllowNetworkAccess=n` alone did not
+stop Winsock on 5.74.1 without WFP) and `--net-jail` adds the BlockDNS template;
+its shared host resolver still answers names, so there is no sink and no name
+containment. SNI capture at the sink is T12b.
 
 ## Tasks
 
@@ -73,6 +76,7 @@ sink is T12b.
 - T11b Sandboxie host dump. S11. Done (0.9.0): the unelevated watcher dumps boxed PIDs before the box is terminated; verified live.
 - T12 Guest network jail and DNS sink. S12. Done (0.9.2): the sink binds, the resolver is pointed at it (adapter + NRPT), then outbound is blocked; a live run resolved through the sink and blocked egress in 45 s.
 - T12b SNI capture at the sink. S12. Pending: parse the TLS ClientHello server name at the sink listener.
+- T12c Sandboxie default-deny and DNS block. S12. Done (0.9.4): box-scoped `NetworkAccess=*,Block` by default and the BlockDNS template with `--net-jail`; TCP and direct UDP 53 blocked live, `--network` restores access, host resolver remains a caveat.
 
 ## Coverage matrix
 
@@ -146,7 +150,7 @@ keeps only what it can attribute safely.
 | Capability | Windows Sandbox (primary) | Sandboxie (fallback) | State |
 |---|---|---|---|
 | Bounded memory dump + YARA-X | guest script over the tree: implemented, 64/128 MB caps, scanned | host watcher over boxed PIDs: implemented, same caps and scan | done both |
-| Guest network jail + DNS sink | guest firewall plus a local DNS sink after readiness, no host egress | not planned: the box shares the host network | T12 done / T12b SNI pending |
+| Guest network jail + DNS sink | guest firewall plus a local DNS sink after readiness, no host egress | box-scoped NetworkAccess default-deny and UDP 53 block; no sink (shared host resolver) | T12 and T12c done / T12b SNI pending |
 | Driver load ETW | Kernel-PnP/CodeIntegrity inside the guest | not planned: a boxed driver is a host driver | pending |
 | Box RegHive snapshot | not needed: the guest snapshot covers it | elevated helper loads the box hive | pending |
 | ADS and reparse points | file snapshot and collection | box diff | pending |
@@ -538,3 +542,18 @@ bytes) and `virus-check-desktop.exe` SHA-256
 `89dc0638fc5bef8360d95e4426e81fb0db42c5fb0497f08f2b5064f3ce13198f` (29,085,696
 bytes). Confirmed by the operator: no allow dialog appeared in the
 jailed run after the fix.
+
+L28. T12c, Sandboxie network hardening (0.9.4). The operator asked whether the
+controlled network was possible in Sandboxie. The sink is not: there is no
+guest resolver, and `NetworkDnsFilter` needs a Supporter Certificate and only
+covers intercepted Winsock lookups. Box-scoped blocking is: every Sandboxie run
+now sets `NetworkAccess=*,Block` unless `--network` is requested without the
+jail (`--net-jail` wins), and `--net-jail` appends
+`*,Block;Port=53;Protocol=UDP` and sets the BlockDNS template. Live probe (TCP to 1.1.1.1:443, raw UDP 53 to 8.8.8.8, name lookup):
+default and jail block both transports, `--network` allows both, and an open
+run clears the rules and template from the box. The verification exposed a real
+gap: `AllowNetworkAccess=n` alone did not stop Winsock on Sandboxie 5.74.1 with
+WFP off (the default box let the probe connect), so the default-deny rule is a
+fix, not redundancy. Caveats now say the block is user-mode unless WFP is
+enabled and the shared host resolver still answers names. 250 core tests
+(2 ignored), 9 app tests, fmt and clippy clean. Released as v0.9.4.

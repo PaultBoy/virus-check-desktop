@@ -400,7 +400,7 @@ pub(crate) fn detonate(
 
     let result = workspace.join("result.json");
     let dropped_dir = workspace.join("dropped");
-    configure_box(paths, options.network)?;
+    configure_box(paths, options.network, options.network_jail)?;
 
     let script = workspace.join("watch.ps1");
     fs::write(&script, WATCH_SCRIPT)?;
@@ -497,16 +497,14 @@ pub(crate) fn detonate(
         + report.hash_errors.ignored;
     let malformed_etw_events = report.etw_events.ignored;
 
+    let network_caveat = if options.network && !options.network_jail {
+        "direct network allowed for the sandbox (AllowNetworkAccess)"
+    } else {
+        "direct network blocked by the sandbox's rules; name lookups still use the shared host resolver, and the block is user-mode unless WFP is enabled"
+    };
     let mut caveats = vec![
         "Sandboxie shares the Windows kernel: it is a sandbox, not a virtual machine".to_string(),
-        format!(
-            "network {} for the sandbox (AllowNetworkAccess)",
-            if options.network {
-                "allowed"
-            } else {
-                "blocked"
-            }
-        ),
+        network_caveat.to_string(),
         "registry writes are virtualized into the box's RegHive; the report names the HKCU keys and values the trace saw".to_string(),
         "services, scheduled tasks and WMI subscriptions are host-level and are not attributed by this backend".to_string(),
         "reparse points inside the box are not enumerated; a file behind one is not reported or copied".to_string(),
@@ -537,7 +535,7 @@ pub(crate) fn detonate(
     }
     if options.network_jail {
         caveats.push(
-            "network jail is a Windows Sandbox capability; Sandboxie keeps its network policy unchanged"
+            "the jail adds a default-deny rule and the BlockDNS template; queried names are intent evidence, not a contained request"
                 .to_string(),
         );
     }
@@ -558,7 +556,7 @@ pub(crate) fn detonate(
         sample: sample.to_path_buf(),
         workspace,
         backend: Backend::Sandboxie,
-        network_enabled: options.network,
+        network_enabled: options.network && !options.network_jail,
         executed: report.executed,
         unsupported: report.unsupported.clone(),
         error: report.error.clone(),
@@ -604,17 +602,21 @@ pub(crate) fn detonate(
 }
 
 /// Create or update the box, set network policy, and empty it before the run.
-fn configure_box(paths: &Sandboxie, network: bool) -> Result<(), SandboxError> {
-    for (key, value) in box_settings(network) {
+fn configure_box(paths: &Sandboxie, network: bool, network_jail: bool) -> Result<(), SandboxError> {
+    for op in box_settings(network, network_jail) {
+        let (verb, key, value) = match op {
+            IniOp::Set(key, value) => ("set", key, value),
+            IniOp::Append(key, value) => ("append", key, Some(value)),
+        };
         let mut command = crate::download::hidden_command(&paths.sbieini);
-        command.args(["set", BOX, key]);
+        command.args([verb, BOX, key]);
         if let Some(value) = value {
             command.arg(value);
         }
         let output = command.output()?;
         if !output.status.success() {
             return Err(SandboxError::Io(io::Error::other(format!(
-                "SbieIni could not set {key}"
+                "SbieIni could not {verb} {key}"
             ))));
         }
     }
@@ -627,18 +629,47 @@ fn configure_box(paths: &Sandboxie, network: bool) -> Result<(), SandboxError> {
     Ok(())
 }
 
+/// One SbieIni update: `set` replaces or removes a value, `append` adds a line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum IniOp {
+    Set(&'static str, Option<&'static str>),
+    Append(&'static str, &'static str),
+}
+
 /// The box's own policy. `RecoverFolder` is removed on purpose: the watcher
 /// copies dropped files out of the box, and leaving the default recovery
 /// folders makes Sandboxie offer a recovery window for every sample that
 /// writes to the Desktop or Documents. The MSI notification is silenced at the
-/// source, but the exemption that weakens the token model is left off.
-fn box_settings(network: bool) -> [(&'static str, Option<&'static str>); 4] {
-    [
-        ("Enabled", Some("y")),
-        ("AllowNetworkAccess", Some(if network { "y" } else { "n" })),
-        ("RecoverFolder", None),
-        ("NotifyMsiInstaller", Some("n")),
-    ]
+/// source, but the exemption that weakens the token model is left off. A
+/// jailed run adds an explicit default-deny rule and the UDP 53 block, so the
+/// policy survives a runtime Internet-access exemption; the shared host
+/// resolver is not affected.
+fn box_settings(network: bool, network_jail: bool) -> Vec<IniOp> {
+    let allow_network = network && !network_jail;
+    let mut ops = vec![
+        IniOp::Set("Enabled", Some("y")),
+        IniOp::Set(
+            "AllowNetworkAccess",
+            Some(if allow_network { "y" } else { "n" }),
+        ),
+        IniOp::Set("RecoverFolder", None),
+        IniOp::Set("NotifyMsiInstaller", Some("n")),
+    ];
+    if allow_network {
+        ops.push(IniOp::Set("NetworkAccess", None));
+    } else {
+        ops.push(IniOp::Set("NetworkAccess", Some("*,Block")));
+    }
+    if network_jail {
+        ops.push(IniOp::Append(
+            "NetworkAccess",
+            "*,Block;Port=53;Protocol=UDP",
+        ));
+        ops.push(IniOp::Set("Template", Some("BlockDNS")));
+    } else {
+        ops.push(IniOp::Set("Template", None));
+    }
+    ops
 }
 
 /// `cmd.exe` expands `%NAME%` even inside a quoted argument. A batch sample
@@ -971,24 +1002,113 @@ mod tests {
 
     #[test]
     fn the_box_drops_its_recover_folders() {
-        let settings = box_settings(false);
+        let settings = box_settings(false, false);
         assert!(
-            settings
-                .iter()
-                .any(|(key, value)| *key == "RecoverFolder" && value.is_none()),
+            settings.contains(&IniOp::Set("RecoverFolder", None)),
             "a recovery folder makes Sandboxie offer a recovery window"
         );
-        assert!(settings.contains(&("AllowNetworkAccess", Some("n"))));
+        assert!(settings.contains(&IniOp::Set("AllowNetworkAccess", Some("n"))));
         assert!(
-            settings.contains(&("NotifyMsiInstaller", Some("n"))),
+            settings.contains(&IniOp::Set("NotifyMsiInstaller", Some("n"))),
             "the MSI warning would open a Sandboxie notice"
         );
         assert!(
-            !settings
-                .iter()
-                .any(|(key, _)| key.eq_ignore_ascii_case("MsiInstallerExemptions")),
+            !settings.iter().any(|op| matches!(
+                op,
+                IniOp::Set(key, _) | IniOp::Append(key, _)
+                    if key.eq_ignore_ascii_case("MsiInstallerExemptions")
+            )),
             "the exemption weakens the token model and stays off"
         );
+    }
+
+    #[test]
+    fn the_jailed_box_denies_traffic_and_direct_dns() {
+        let settings = box_settings(true, true);
+        assert!(
+            settings.contains(&IniOp::Set("AllowNetworkAccess", Some("n"))),
+            "the jail wins over a network request"
+        );
+        assert!(settings.contains(&IniOp::Set("NetworkAccess", Some("*,Block"))));
+        assert!(settings.contains(&IniOp::Append(
+            "NetworkAccess",
+            "*,Block;Port=53;Protocol=UDP"
+        )));
+        assert!(settings.contains(&IniOp::Set("Template", Some("BlockDNS"))));
+    }
+
+    fn op_key(op: &IniOp) -> &'static str {
+        match op {
+            IniOp::Set(key, _) | IniOp::Append(key, _) => key,
+        }
+    }
+
+    #[test]
+    fn t12c_default_policy_is_exact() {
+        assert_eq!(
+            box_settings(false, false),
+            vec![
+                IniOp::Set("Enabled", Some("y")),
+                IniOp::Set("AllowNetworkAccess", Some("n")),
+                IniOp::Set("RecoverFolder", None),
+                IniOp::Set("NotifyMsiInstaller", Some("n")),
+                IniOp::Set("NetworkAccess", Some("*,Block")),
+                IniOp::Set("Template", None),
+            ]
+        );
+    }
+
+    #[test]
+    fn t12c_network_policy_is_exact() {
+        assert_eq!(
+            box_settings(true, false),
+            vec![
+                IniOp::Set("Enabled", Some("y")),
+                IniOp::Set("AllowNetworkAccess", Some("y")),
+                IniOp::Set("RecoverFolder", None),
+                IniOp::Set("NotifyMsiInstaller", Some("n")),
+                IniOp::Set("NetworkAccess", None),
+                IniOp::Set("Template", None),
+            ]
+        );
+    }
+
+    #[test]
+    fn t12c_jail_policy_is_exact_and_wins() {
+        let expected = vec![
+            IniOp::Set("Enabled", Some("y")),
+            IniOp::Set("AllowNetworkAccess", Some("n")),
+            IniOp::Set("RecoverFolder", None),
+            IniOp::Set("NotifyMsiInstaller", Some("n")),
+            IniOp::Set("NetworkAccess", Some("*,Block")),
+            IniOp::Append("NetworkAccess", "*,Block;Port=53;Protocol=UDP"),
+            IniOp::Set("Template", Some("BlockDNS")),
+        ];
+        assert_eq!(box_settings(true, true), expected);
+        assert_eq!(box_settings(false, true), expected);
+    }
+
+    #[test]
+    fn t12c_policy_is_box_scoped_only() {
+        let allowed = [
+            "Enabled",
+            "AllowNetworkAccess",
+            "RecoverFolder",
+            "NotifyMsiInstaller",
+            "NetworkAccess",
+            "Template",
+        ];
+        for ops in [
+            box_settings(false, false),
+            box_settings(true, false),
+            box_settings(true, true),
+        ] {
+            for op in &ops {
+                let key = op_key(op);
+                assert!(allowed.contains(&key), "unexpected setting {key}");
+                assert_ne!(key, "NetworkEnableWFP");
+            }
+        }
     }
 
     #[test]

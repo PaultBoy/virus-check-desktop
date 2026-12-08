@@ -83,8 +83,9 @@ pub struct DetonateOptions {
     /// Capture bounded full-memory dumps of the still-running sample tree.
     /// Off by default: the dumps are large and can contain sensitive data.
     pub memory: bool,
-    /// Windows Sandbox only: enable networking but block all outbound traffic,
-    /// so the report shows attempted DNS and connections without host egress.
+    /// Block outbound traffic while still exposing attempted DNS and
+    /// connections: a guest firewall and DNS sink in Windows Sandbox,
+    /// box-scoped rules in Sandboxie. Off by default.
     pub network_jail: bool,
 }
 

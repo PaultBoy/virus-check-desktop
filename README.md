@@ -202,15 +202,19 @@ In Sandboxie the host watcher dumps the tree before the box is terminated; a
 dump the sandbox blocks is reported as a collection warning.
 
 The controlled network is opt-in too: `vcd detonate --net-jail`, or the
-checkbox in the app, and Windows Sandbox only. The guest starts a local DNS sink
-that answers every name with 127.0.0.1, points the resolver at it (adapter and
-NRPT rule), and then blocks all outbound traffic; the block only goes up once
-the sink is listening, so the sample resolves fast and its connections fail
+checkbox in the app. In Windows Sandbox the guest starts a local DNS sink that
+answers every name with 127.0.0.1, points the resolver at it (adapter and NRPT
+rule), and then blocks all outbound traffic; the block only goes up once the
+sink is listening, so the sample resolves fast and its connections fail
 immediately. The sink listens on 127.0.0.1 only and the guest turns off listen
 notifications, so Windows does not show the firewall allow dialog. The report
 lists the names the sink answered and whether the jail was confirmed; the list
-can include system queries, and no host egress happens. Sandboxie does not gain
-a jail and states that in its caveats.
+can include system queries, and no host egress happens. Sandboxie has no guest:
+it blocks direct traffic with its own box-scoped `NetworkAccess` rule (also by
+default) and `--net-jail` adds the BlockDNS template, but its shared host
+resolver still answers names, so there is no sink and the report states it.
+`--network` restores direct access when the jail is not requested; if both are
+passed, the jail wins.
 
 Caveats the report states for itself: Sandboxie shares the kernel, its process
 list is polling-based so very short-lived processes can be missed, and no
