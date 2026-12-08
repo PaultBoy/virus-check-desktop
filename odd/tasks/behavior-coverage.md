@@ -475,4 +475,9 @@ descendants; caps stay at 32/128 MB. Live run with a `timeout` sample:
 `timeout` 33,579,257 bytes and `cmd` 40,383,975 bytes, both scanned and
 undetected, with no collection warnings. The in-box attempt remains blocked and
 is not the product path. 244 core tests (2 ignored), 9 app tests, fmt and
-clippy clean. Released as v0.9.0.
+clippy clean. Released as v0.9.0 (tag `v0.9.0`, commit a25e836), CI run
+48136028962 passed; `vcd.exe` SHA-256
+`5e81a2079c72ade332d347f0403e3f6383eee72b4290ec0bdbd432d8c8cf91f8` (18,823,680
+bytes) and `virus-check-desktop.exe` SHA-256
+`b9864020f82988002f44530049790e3ec634428ad2502d5e8bebd834435ff47d` (29,068,288
+bytes).
