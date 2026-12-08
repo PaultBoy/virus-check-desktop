@@ -615,7 +615,11 @@ extracts the listener, sends a dead connection and a real SslStream ClientHello
 and asserts the SNI is logged. The caveat states that a client without SNI or on
 another port is not captured. 253 core tests (2 ignored), 2 jail integration
 tests, 1 SNI integration test, 9 app tests, fmt and clippy clean. Released as
-v0.9.6.
+v0.9.6 (tag `v0.9.6`, commit db6b930), CI run 48177422940 passed; `vcd.exe`
+SHA-256 `8786508f5202f0c3dd9fe536705a252ddaa48d392c1fdf68cd35e4de96ba50ed`
+(18,849,280 bytes) and `virus-check-desktop.exe` SHA-256
+`4c73f276019287176aebc4405b87bf14acb975ead9bfa76f063043ccf6c48025` (29,097,472
+bytes).
 
 L32. SNI hardening after review (0.9.7). The T12b verifier found no blocker but
 noted that the 2 s read timeout was per read, so a slow-drip client could hold
