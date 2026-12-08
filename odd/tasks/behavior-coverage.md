@@ -257,4 +257,9 @@ gaps in the new rules: Defender exclusions were only recognized through
 `%LOCALAPPDATA%` and `$env:LOCALAPPDATA` were missed; `wevtutil` only matched the
 `sl` alias, not `set-log`. Both are fixed and tested; the benign `C:\Tools`
 exclusion stays silent. 230 core tests (2 ignored), 9 app tests, fmt and clippy
-clean. Released as v0.7.21.
+clean. Released as v0.7.21 (tag `v0.7.21`, commit 8c150fd), CI run 48051903746
+passed; `vcd.exe` SHA-256
+`e55cd61e4fe06c60a1b1b38ab1b4afffae57a68bad4fe637e87a498a3dd38f12` (18,752,000
+bytes) and `virus-check-desktop.exe` SHA-256
+`944bdebad69a0826d3ab1dbd9b8d2cd7a326c550966e7a983ea7153285ed5b5f` (28,986,368
+bytes).
