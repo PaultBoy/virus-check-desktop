@@ -58,7 +58,8 @@ attempted connections fail immediately, with no host egress. The sink binds to
 firewall allow dialog. The sink zeroes NSCOUNT and ARCOUNT and answers every
 name, so EDNS0 answers are well formed and NXDOMAIN-based scoring cannot fire
 in a jailed run. A loopback TLS listener on port 443 parses the ClientHello and
-records SNI names; a client that sends no SNI or uses another port is not
+records SNI names; each connection is bounded to 5 s so a slow client cannot
+stall the listener, and a client that sends no SNI or uses another port is not
 captured. Sandboxie blocks direct traffic with its own
 `NetworkAccess=*,Block` rule by default (`AllowNetworkAccess=n` alone did not
 stop Winsock on 5.74.1 without WFP) and `--net-jail` adds the BlockDNS template;
@@ -80,7 +81,7 @@ containment. SNI capture at the sink is T12b.
 - T11 Productize bounded memory dumps and scanning. S11. Done (0.9.0): Windows Sandbox from the guest, Sandboxie from the host watcher; caps, host validation, local engine scan.
 - T11b Sandboxie host dump. S11. Done (0.9.0): the unelevated watcher dumps boxed PIDs before the box is terminated; verified live.
 - T12 Guest network jail and DNS sink. S12. Done (0.9.2): the sink binds, the resolver is pointed at it (adapter + NRPT), then outbound is blocked; a live run resolved through the sink and blocked egress in 45 s.
-- T12b SNI capture at the sink. S12. Done (0.9.6): a 127.0.0.1:443 listener parses the ClientHello and logs the SNI; a live run captured example.com with no collection errors.
+- T12b SNI capture at the sink. S12. Done (0.9.6): a 127.0.0.1:443 listener parses the ClientHello and logs the SNI; a live run captured example.com with no collection errors. Hardened (0.9.7): 5 s per-connection deadline, malformed-record and bind-failure tests.
 - T12c Sandboxie default-deny and DNS block. S12. Done (0.9.4): box-scoped `NetworkAccess=*,Block` by default and the BlockDNS template with `--net-jail`; TCP and direct UDP 53 blocked live, `--network` restores access, host resolver remains a caveat.
 - T12d Review of T12/T12.3 and sink hardening. S12. Done (0.9.5): readiness gate (no block without a listening sink), EDNS0-clean responses, malformed network_dns counted, DGA caveat, connections wording; a direct harness now covers the real sink failure path.
 
@@ -615,3 +616,15 @@ and asserts the SNI is logged. The caveat states that a client without SNI or on
 another port is not captured. 253 core tests (2 ignored), 2 jail integration
 tests, 1 SNI integration test, 9 app tests, fmt and clippy clean. Released as
 v0.9.6.
+
+L32. SNI hardening after review (0.9.7). The T12b verifier found no blocker but
+noted that the 2 s read timeout was per read, so a slow-drip client could hold
+the single-threaded accept loop for hours. Each connection now has a 5 s total
+deadline checked before every read. The marker test also asserts the listener
+call site, a malformed network_sni entry is counted, and two integration
+harnesses cover the malformed-record path (255-byte name accepted, 256-byte and
+bad charset dropped, truncated and zero-length records, recovery with a valid
+ClientHello) and the bind-failure path (null plus the collection error, then a
+live listener on a free port). 254 core tests (2 ignored), 2 jail integration
+tests, 3 SNI integration tests, 9 app tests, fmt and clippy clean. Released as
+v0.9.7.

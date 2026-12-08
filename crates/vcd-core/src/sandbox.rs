@@ -1818,6 +1818,9 @@ mod tests {
         assert!(RUN_SCRIPT.contains("$resp[8] = 0"));
         assert!(RUN_SCRIPT.contains("$resp[10] = 0"));
         assert!(RUN_SCRIPT.contains("Start-SniListener"));
+        assert!(RUN_SCRIPT.contains("$sniProcess = Start-SniListener"));
+        assert!(RUN_SCRIPT.contains("$deadline = (Get-Date).AddSeconds(5)"));
+        assert!(RUN_SCRIPT.contains("(Get-Date) -gt $deadline"));
         assert!(RUN_SCRIPT.contains("sni-bind"));
         assert!(RUN_SCRIPT.contains("network_sni"));
     }
@@ -1991,6 +1994,20 @@ mod tests {
         let report = read_report(&path).expect("the report still parses");
         assert_eq!(report.network_dns.items, vec!["ok".to_string()]);
         assert_eq!(report.network_dns.ignored, 1);
+        fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn a_malformed_network_sni_entry_is_skipped_not_fatal() {
+        let path = report_path("malformed-network-sni");
+        fs::write(
+            &path,
+            r#"{"executed":true,"finished":true,"network_sni":[1,"ok"]}"#,
+        )
+        .expect("write report");
+        let report = read_report(&path).expect("the report still parses");
+        assert_eq!(report.network_sni.items, vec!["ok".to_string()]);
+        assert_eq!(report.network_sni.ignored, 1);
         fs::remove_file(&path).ok();
     }
 

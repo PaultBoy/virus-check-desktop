@@ -642,9 +642,10 @@ function Start-SniListener {
     $script = @'
 param([string]$LogPath)
 function L([string]$m) { Add-Content -LiteralPath $LogPath -Value $m }
-function Read-Exact([System.IO.Stream]$stream, [byte[]]$buffer, [int]$count) {
+function Read-Exact([System.IO.Stream]$stream, [byte[]]$buffer, [int]$count, [datetime]$deadline) {
     $offset = 0
     while ($offset -lt $count) {
+        if ((Get-Date) -gt $deadline) { return $false }
         $read = $stream.Read($buffer, $offset, $count - $offset)
         if ($read -le 0) { return $false }
         $offset += $read
@@ -702,14 +703,15 @@ try {
         $client = $listener.AcceptTcpClient()
         try {
             $client.ReceiveTimeout = 2000
+            $deadline = (Get-Date).AddSeconds(5)
             $stream = $client.GetStream()
             $header = New-Object byte[] 5
-            if (-not (Read-Exact $stream $header 5)) { continue }
+            if (-not (Read-Exact $stream $header 5 $deadline)) { continue }
             if ($header[0] -ne 22) { continue }
             $length = ([int]$header[3] * 256) + [int]$header[4]
             if ($length -le 0 -or $length -gt 16384) { continue }
             $payload = New-Object byte[] $length
-            if (-not (Read-Exact $stream $payload $length)) { continue }
+            if (-not (Read-Exact $stream $payload $length $deadline)) { continue }
             $name = Get-SniName $payload
             if ($name) { L "sni $name" }
         } catch {
