@@ -316,4 +316,9 @@ bytes).
 L15. Review of bf94acd..HEAD (discovery) found that Windows runs `net.exe` as
 `net1.exe`; a run sampled only through the child would lose the account and view
 commands. Both names now match. 234 core tests (2 ignored), 9 app tests, fmt and
-clippy clean. Released as v0.7.25.
+clippy clean. Released as v0.7.25 (tag `v0.7.25`, commit f8f4677), CI run
+48078988436 passed; `vcd.exe` SHA-256
+`0559e8d8581457759cddc70536d701236c6ee16086041ba66252272667f02a0e` (18,764,800
+bytes) and `virus-check-desktop.exe` SHA-256
+`75fb461e4b7f0a99a4a2f2c82b1d6d425581dd7cb661050dc3562c84742a5ae3` (29,000,704
+bytes).
