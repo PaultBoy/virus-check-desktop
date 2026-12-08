@@ -176,10 +176,11 @@ spawning a shell, encoded PowerShell and Windows Script Host, installer and
 proxy-execution command lines, discovery commands (whoami, net, nltest,
 systeminfo, tasklist, netstat, ipconfig/arp), lateral movement command lines
 (RDP, SMB, WinRM, remote copy), system names running outside the
-system folders, direct-IP connections and DGA-like NXDOMAIN bursts, credential
-dumping, defense evasion, recovery inhibition, log clearing, mass file changes,
-ransomware extensions or notes, dropped executables or scripts, and libraries
-loaded from user-writable folders) to ATT&CK techniques. It is an observation list with a
+system folders, direct-IP connections and DGA-like NXDOMAIN bursts, long-label
+DNS queries compatible with tunneling, credential dumping, defense evasion,
+recovery inhibition (including shadow copy deletion), log clearing, mass file
+changes, ransomware extensions or notes, dropped executables or scripts, and
+libraries loaded from user-writable folders) to ATT&CK techniques. It is an observation list with a
 technique for orientation, not a verdict and not a score: benign software can
 trigger the same rules, and a generic connection or DNS lookup is left as
 evidence instead of being dressed as a technique. Findings are capped at 50, and

@@ -512,6 +512,10 @@ impl Strings {
                 "connected to a direct IP without an observed DNS answer",
                 "conectó a una IP directa sin una respuesta DNS observada",
             ),
+            "T1071.004" => (
+                "sent long-label DNS queries to the same domain, compatible with DNS tunneling",
+                "envió consultas DNS con etiquetas largas al mismo dominio, compatible con tunelización DNS",
+            ),
             _ if technique.starts_with("T1003") => (
                 "tried to access stored credentials",
                 "intentó acceder a credenciales almacenadas",
@@ -839,6 +843,7 @@ mod tests {
             "T1204.002",
             "T1568.002",
             "T1071",
+            "T1071.004",
             "T1218.004",
             "T1218.005",
             "T1218.007",

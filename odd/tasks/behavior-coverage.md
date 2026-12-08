@@ -71,7 +71,7 @@ S9. Sandboxie silences its MSI notification (SBIE2194) without enabling
 | Defense evasion | T1562.001 | Defender disable keys, exclusion keys, exclusions on the command line, stopped service | ETW | ETW | behavior tests | yes |
 | Defense evasion | T1562.002 | audit policy clear, event log disable | command line | command line | behavior tests | yes |
 | Defense evasion | T1562.004 | firewall off | command line | command line | behavior tests | yes |
-| Defense evasion | T1490 | recovery inhibition | command line/snapshot | command line | behavior tests | yes |
+| Defense evasion | T1490 | recovery inhibition (`vssadmin`, `wbadmin`, `bcdedit`, `wmic shadowcopy`) | command line/snapshot | command line | behavior tests | yes |
 | Defense evasion | T1070.001 | event log clear | command line | command line | behavior tests | yes |
 | Credential access | T1003.001 | LSASS dump | command line | command line | behavior tests | yes |
 | Credential access | T1003.002 | SAM/registry hive, `esentutl`/copies of the config hives | command line | command line | behavior tests | yes |
@@ -93,6 +93,7 @@ S9. Sandboxie silences its MSI notification (SBIE2194) without enabling
 | Ingress | T1197 | BITS job | command line | command line | behavior tests | yes |
 | Ingress | T1140 | decode content | command line | command line | behavior tests | yes |
 | Network | T1071 | direct IP without DNS | TCP + DNS | TCP + DNS (network on) | behavior tests | yes |
+| Network | T1071.004 | long-label DNS queries to one domain | DNS ETW | DNS ETW (network on) | behavior tests | yes |
 | Network | T1568.002 | DGA burst | DNS ETW | DNS ETW (network on) | behavior tests | yes |
 | Discovery | T1033 | `whoami` | command line | command line | behavior tests | yes |
 | Discovery | T1087 | `net`/`net1` `user`/`group`/`localgroup` | command line | command line | behavior tests | yes |
@@ -108,10 +109,10 @@ S9. Sandboxie silences its MSI notification (SBIE2194) without enabling
 | Lateral movement | T1570 | `copy`/`xcopy`/`robocopy`/`Copy-Item` to a UNC path | command line | command line | behavior tests | yes |
 
 Known gaps (not yet rules): worm propagation (SMB/RPC scanning, USB/removable),
-file-infecting viruses, process injection/hollowing, DLL sideloading, AppInit,
-bootkits/firmware, LOTL beyond the covered binaries, HTTP/HTTPS C2 reputation,
-DNS tunneling, anti-analysis and VM checks, host-level services/tasks/WMI in
-Sandboxie. These are candidates, not promises.
+file-infecting viruses, process injection/hollowing, DLL sideloading,
+bootkits/firmware, LOTL beyond the covered binaries, HTTP/HTTPS C2 reputation
+and beaconing (need a controlled network), anti-analysis and VM checks,
+host-level services/tasks/WMI in Sandboxie. These are candidates, not promises.
 
 ## Log
 
@@ -361,3 +362,13 @@ longer performs lateral network operations; the T1021/T1570 rules stay
 unit-tested. Real samples using SMB will still show SBIE2205 in Sandboxie, which
 means the operation was blocked. No binary changed; the probe and README change
 is committed without a release.
+
+L19. Phase 2, C2 and impact (0.7.28). DNS tunneling: three or more DNS queries
+with a label of 40+ characters under the same parent domain map to T1071.004,
+with a deterministic parent order and an example name in the detail; short
+queries and fewer than three stay silent. Impact: `wmic shadowcopy delete` and
+`wbadmin delete systemstatebackup` join `vssadmin delete shadows`, `wbadmin
+delete catalog` and `bcdedit recoveryenabled no` under T1490. Beaconing and
+HTTP(S) C2 need connection timestamps and a controlled network, so they stay
+documented gaps. 239 core tests (2 ignored), 9 app tests, fmt and clippy clean.
+Released as v0.7.28.

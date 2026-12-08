@@ -1037,7 +1037,10 @@ fn command_lines(
         // Recovery inhibition and log clearing.
         let recovery_inhibition =
             (name == "vssadmin.exe" && lower.contains("delete") && lower.contains("shadows"))
-                || (name == "wbadmin.exe" && lower.contains("delete") && lower.contains("catalog"))
+                || (name == "wmic.exe" && lower.contains("shadowcopy") && lower.contains("delete"))
+                || (name == "wbadmin.exe"
+                    && lower.contains("delete")
+                    && (lower.contains("catalog") || lower.contains("systemstatebackup")))
                 || (name == "bcdedit.exe" && lower.contains("recoveryenabled no"));
         if recovery_inhibition {
             push(
@@ -1188,7 +1191,64 @@ fn network_behavior(
     // DNS events come from the resolver, not from the sample PID; keep them
     // and tie the direct-IP rule to the connection's process scope instead.
     dga_queries(findings, seen, etw_events);
+    dns_tunneling(findings, seen, etw_events);
     direct_ip_connections(findings, seen, connections, etw_events, scope);
+}
+
+/// DNS tunneling pushes encoded data in long labels under one parent domain.
+/// Three long-label queries to the same parent are enough for a signal; the
+/// report still says "compatible", not a verdict.
+fn dns_tunneling(
+    findings: &mut Vec<BehaviorFinding>,
+    seen: &mut HashSet<String>,
+    etw_events: &[SandboxEtwEvent],
+) {
+    const MIN_LABEL: usize = 40;
+    const MIN_QUERIES: usize = 3;
+    let mut by_parent: HashMap<String, (usize, String)> = HashMap::new();
+    for event in etw_events {
+        if event.kind != "dns-query" {
+            continue;
+        }
+        let name = event
+            .detail
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .trim_end_matches('.');
+        let labels: Vec<&str> = name.split('.').collect();
+        if labels.len() < 3 {
+            continue;
+        }
+        if labels.iter().map(|label| label.len()).max().unwrap_or(0) < MIN_LABEL {
+            continue;
+        }
+        let parent = labels[labels.len() - 2..].join(".");
+        let entry = by_parent.entry(parent).or_insert((0, name.to_string()));
+        entry.0 += 1;
+        if name.len() > entry.1.len() {
+            entry.1 = name.to_string();
+        }
+    }
+    let mut parents: Vec<(String, usize, String)> = by_parent
+        .into_iter()
+        .map(|(parent, (count, example))| (parent, count, example))
+        .collect();
+    parents.sort_by(|left, right| left.0.cmp(&right.0));
+    for (parent, count, example) in parents {
+        if count >= MIN_QUERIES {
+            push(
+                findings,
+                seen,
+                "T1071.004",
+                "DNS tunneling signal",
+                format!(
+                    "{count} long queries to {parent}, e.g. {}",
+                    snippet(&example, 80)
+                ),
+            );
+        }
+    }
 }
 
 fn dga_queries(
@@ -2245,6 +2305,72 @@ mod tests {
 
         assert_eq!(techniques(&findings), vec!["T1568.002"]);
         assert!(findings[0].detail.contains("10 unique NXDOMAIN"));
+    }
+
+    #[test]
+    fn dns_tunneling_is_described() {
+        let events = vec![
+            etw(
+                "dns-query",
+                5,
+                &format!("{}.tunnel.example.com (status 0)", "a".repeat(48)),
+            ),
+            etw(
+                "dns-query",
+                5,
+                &format!("{}.tunnel.example.com (status 0)", "b".repeat(45)),
+            ),
+            etw(
+                "dns-query",
+                5,
+                &format!("{}.tunnel.example.com (status 0)", "c".repeat(52)),
+            ),
+            etw("dns-query", 5, "www.example.com -> 1.2.3.4"),
+        ];
+
+        let findings = analyze_network(&events, &[], true);
+
+        assert_eq!(techniques(&findings), vec!["T1071.004"]);
+        assert!(findings[0].detail.contains("3 long queries"));
+    }
+
+    #[test]
+    fn short_or_few_dns_queries_are_not_tunneling() {
+        let events = vec![
+            etw(
+                "dns-query",
+                5,
+                &format!("{}.tunnel.example.com (status 0)", "a".repeat(48)),
+            ),
+            etw(
+                "dns-query",
+                5,
+                &format!("{}.tunnel.example.com (status 0)", "b".repeat(48)),
+            ),
+            etw("dns-query", 5, "short.example.com -> 1.2.3.4"),
+        ];
+
+        let findings = analyze_network(&events, &[], true);
+
+        assert!(findings.is_empty(), "{findings:?}");
+    }
+
+    #[test]
+    fn recovery_variants_are_described() {
+        let processes = vec![
+            process(100, 0, "sample.exe", None),
+            process(101, 100, "wmic.exe", Some("wmic shadowcopy delete")),
+            process(
+                102,
+                100,
+                "wbadmin.exe",
+                Some("wbadmin delete systemstatebackup -quiet"),
+            ),
+        ];
+
+        let findings = analyze(&processes, Some(100), &[], &[], &[], &[]);
+
+        assert_eq!(techniques(&findings), vec!["T1490", "T1490"]);
     }
 
     #[test]
