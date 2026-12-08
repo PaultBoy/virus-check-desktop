@@ -861,6 +861,33 @@ fn add_collection_caveats(detonation: &mut Detonation) {
     }
 }
 
+/// The network jail's own caveats. A sink that did not start means the block
+/// was never raised, so the report must not claim sink evidence.
+fn add_jail_caveats(caveats: &mut Vec<String>, network_jail: bool, network_jailed: bool) {
+    if !network_jail {
+        return;
+    }
+    if network_jailed {
+        caveats.push(
+            "network jailed: outbound is blocked; the report shows attempted DNS, not responses, and a blocked connection can be missed by polling"
+                .to_string(),
+        );
+        caveats.push(
+            "DNS was answered by a local sink that maps every name to 127.0.0.1; the list can include system queries, not only the sample's"
+                .to_string(),
+        );
+        caveats.push(
+            "the sink answers every name, so NXDOMAIN-based DGA scoring cannot fire in a jailed run"
+                .to_string(),
+        );
+    } else {
+        caveats.push(
+            "the guest could not confirm the outbound block; treat the network as reachable"
+                .to_string(),
+        );
+    }
+}
+
 fn add_transfer_caveats(detonation: &mut Detonation) {
     if !detonation.copy_errors.is_empty() {
         detonation.caveats.push(format!(
@@ -1132,6 +1159,7 @@ fn detonate_windows(sample: &Path, options: &DetonateOptions) -> Result<Detonati
     let malformed_connections = report.connections.ignored;
     let malformed_udp = report.udp.ignored;
     let malformed_list_entries = report.dns.ignored
+        + report.network_dns.ignored
         + report.files_created.ignored
         + report.files_modified.ignored
         + report.registry_changed.ignored
@@ -1149,19 +1177,7 @@ fn detonate_windows(sample: &Path, options: &DetonateOptions) -> Result<Detonati
             "disabled"
         }
     )];
-    if options.network_jail {
-        caveats.push(if report.network_jailed {
-            "network jailed: outbound is blocked; the report shows attempted DNS and connections, not responses".to_string()
-        } else {
-            "the guest could not confirm the outbound block; treat the network as reachable".to_string()
-        });
-        if report.network_jailed {
-            caveats.push(
-                "DNS was answered by a local sink that maps every name to 127.0.0.1; the list can include system queries, not only the sample's"
-                    .to_string(),
-            );
-        }
-    }
+    add_jail_caveats(&mut caveats, options.network_jail, report.network_jailed);
     caveats.push(
         "telemetry is written from inside the sandbox; a sample that targets the harness can tamper with it".to_string(),
     );
@@ -1783,6 +1799,49 @@ mod tests {
         assert!(RUN_SCRIPT.contains("IPAddress]::Loopback"));
         assert!(RUN_SCRIPT.contains("sink-bind"));
         assert!(RUN_SCRIPT.contains("network_jailed"));
+        assert!(
+            RUN_SCRIPT.contains("if ($null -ne $sinkProcess)"),
+            "a sink that did not bind must not raise the jail"
+        );
+        assert!(RUN_SCRIPT.contains("$resp[8] = 0"));
+        assert!(RUN_SCRIPT.contains("$resp[10] = 0"));
+    }
+
+    #[test]
+    fn the_sink_is_loopback_only_and_silences_listen_prompts_before_binding() {
+        assert!(!RUN_SCRIPT.contains("UdpClient 53"));
+        let notify = RUN_SCRIPT
+            .find("NotifyOnListen")
+            .expect("listen notifications");
+        let start = RUN_SCRIPT
+            .find("$sinkProcess = Start-DnsSink")
+            .expect("sink start");
+        assert!(notify < start);
+    }
+
+    #[test]
+    fn a_failed_sink_does_not_claim_sink_evidence() {
+        let mut failed = Vec::new();
+        add_jail_caveats(&mut failed, true, false);
+        assert!(
+            failed
+                .iter()
+                .any(|c| c.contains("could not confirm the outbound block"))
+        );
+        assert!(
+            !failed
+                .iter()
+                .any(|c| c.contains("DNS was answered by a local sink"))
+        );
+
+        let mut jailed = Vec::new();
+        add_jail_caveats(&mut jailed, true, true);
+        assert!(
+            jailed
+                .iter()
+                .any(|c| c.contains("DNS was answered by a local sink"))
+        );
+        assert!(jailed.iter().any(|c| c.contains("NXDOMAIN")));
     }
 
     #[test]
@@ -1904,6 +1963,20 @@ mod tests {
         assert_eq!(report.connections.ignored, 1);
 
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_malformed_network_dns_entry_is_skipped_not_fatal() {
+        let path = report_path("malformed-network-dns");
+        fs::write(
+            &path,
+            r#"{"executed":true,"finished":true,"network_dns":[1,"ok"]}"#,
+        )
+        .expect("write report");
+        let report = read_report(&path).expect("the report still parses");
+        assert_eq!(report.network_dns.items, vec!["ok".to_string()]);
+        assert_eq!(report.network_dns.ignored, 1);
+        fs::remove_file(&path).ok();
     }
 
     #[test]

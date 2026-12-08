@@ -595,6 +595,10 @@ try {
         $resp[3] = 0x80
         $resp[6] = 0
         $resp[7] = 0
+        $resp[8] = 0
+        $resp[9] = 0
+        $resp[10] = 0
+        $resp[11] = 0
         if ($qtype -eq 1) {
             $resp[7] = 1
             $answer = [byte[]](0xC0, 0x0C, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x3C, 0x00, 0x04, 127, 0, 0, 1)
@@ -609,7 +613,12 @@ try {
 '@
     Set-Content -LiteralPath $dnsSinkScript -Value $script -Encoding UTF8
     $powershell = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
-    $process = Start-Process -FilePath $powershell -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$dnsSinkScript`"", '-LogPath', "`"$dnsSinkLog`"" -PassThru -WindowStyle Hidden
+    try {
+        $process = Start-Process -FilePath $powershell -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$dnsSinkScript`"", '-LogPath', "`"$dnsSinkLog`"" -PassThru -WindowStyle Hidden
+    } catch {
+        Add-CollectionError "network jail: $($_.Exception.Message)"
+        return $null
+    }
     $deadline = (Get-Date).AddSeconds(10)
     while ((Get-Date) -lt $deadline) {
         if ($process.HasExited) { break }
@@ -619,7 +628,10 @@ try {
         Start-Sleep -Milliseconds 250
     }
     Add-CollectionError 'network jail: the DNS sink did not start'
-    return $process
+    if (-not $process.HasExited) {
+        Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+    }
+    return $null
 }
 
 if ($etwStarted) { Start-Sleep -Milliseconds 500 }
@@ -630,16 +642,18 @@ if ($networkJail) {
         Add-CollectionError "network jail: could not silence listen prompts: $($_.Exception.Message)"
     }
     $sinkProcess = Start-DnsSink
-    try {
-        Get-NetAdapter -ErrorAction Stop | Where-Object { $_.Status -eq 'Up' -and $_.InterfaceDescription -notlike '*Loopback*' } | ForEach-Object {
-            Set-DnsClientServerAddress -InterfaceIndex $_.ifIndex -ServerAddresses 127.0.0.1 -ErrorAction Stop
+    if ($null -ne $sinkProcess) {
+        try {
+            Get-NetAdapter -ErrorAction Stop | Where-Object { $_.Status -eq 'Up' -and $_.InterfaceDescription -notlike '*Loopback*' } | ForEach-Object {
+                Set-DnsClientServerAddress -InterfaceIndex $_.ifIndex -ServerAddresses 127.0.0.1 -ErrorAction Stop
+            }
+            Add-DnsClientNrptRule -Namespace '.' -NameServers '127.0.0.1' -ErrorAction Stop
+            Clear-DnsClientCache
+            New-NetFirewallRule -DisplayName 'VCD-NetJail' -Direction Outbound -Action Block -Profile Any -ErrorAction Stop | Out-Null
+            $state.network_jailed = $true
+        } catch {
+            Add-CollectionError "network jail: $($_.Exception.Message)"
         }
-        Add-DnsClientNrptRule -Namespace '.' -NameServers '127.0.0.1' -ErrorAction Stop
-        Clear-DnsClientCache
-        New-NetFirewallRule -DisplayName 'VCD-NetJail' -Direction Outbound -Action Block -Profile Any -ErrorAction Stop | Out-Null
-        $state.network_jailed = $true
-    } catch {
-        Add-CollectionError "network jail: $($_.Exception.Message)"
     }
 }
 $sampleStarted = Get-Date

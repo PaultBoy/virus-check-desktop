@@ -676,8 +676,8 @@ impl Strings {
 
     pub fn network_jail_hint(&self) -> &'static str {
         self.pick(
-            "Names still resolve, but connections cannot reach the internet; attempted DNS and connections are reported.",
-            "Los nombres se resuelven igual, pero las conexiones no alcanzan internet; se reportan los intentos de DNS y conexión.",
+            "Names still resolve, but connections are blocked; attempted DNS is reported.",
+            "Los nombres se resuelven igual, pero las conexiones se bloquean; se reportan los intentos de DNS.",
         )
     }
 

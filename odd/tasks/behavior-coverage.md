@@ -50,11 +50,14 @@ box is terminated. The host validates names, sizes and reparse points; a blocked
 dump is a collection warning.
 S12. Controlled network is opt-in and Windows Sandbox first: a guest-side
 firewall jail plus a local DNS sink that answers every name with 127.0.0.1. The
-sink must be listening before the outbound block goes up; the guest points the
+sink must be listening before the outbound block goes up; if it is not, the run
+continues without the jail and the report says so. The guest points the
 resolver at it through adapter DNS and an NRPT rule, so lookups finish fast and
 attempted connections fail immediately, with no host egress. The sink binds to
 127.0.0.1 only and listen notifications are turned off, so Windows shows no
-firewall allow dialog. Sandboxie blocks direct traffic with its own
+firewall allow dialog. The sink zeroes NSCOUNT and ARCOUNT and answers every
+name, so EDNS0 answers are well formed and NXDOMAIN-based scoring cannot fire
+in a jailed run. Sandboxie blocks direct traffic with its own
 `NetworkAccess=*,Block` rule by default (`AllowNetworkAccess=n` alone did not
 stop Winsock on 5.74.1 without WFP) and `--net-jail` adds the BlockDNS template;
 its shared host resolver still answers names, so there is no sink and no name
@@ -77,6 +80,7 @@ containment. SNI capture at the sink is T12b.
 - T12 Guest network jail and DNS sink. S12. Done (0.9.2): the sink binds, the resolver is pointed at it (adapter + NRPT), then outbound is blocked; a live run resolved through the sink and blocked egress in 45 s.
 - T12b SNI capture at the sink. S12. Pending: parse the TLS ClientHello server name at the sink listener.
 - T12c Sandboxie default-deny and DNS block. S12. Done (0.9.4): box-scoped `NetworkAccess=*,Block` by default and the BlockDNS template with `--net-jail`; TCP and direct UDP 53 blocked live, `--network` restores access, host resolver remains a caveat.
+- T12d Review of T12/T12.3 and sink hardening. S12. Done (0.9.5): readiness gate (no block without a listening sink), EDNS0-clean responses, malformed network_dns counted, DGA caveat, connections wording.
 
 ## Coverage matrix
 
@@ -562,3 +566,22 @@ enabled and the shared host resolver still answers names. 250 core tests
 bytes) and `virus-check-desktop.exe` SHA-256
 `19baa7107fa72de71c84465950903c0aca82b493ef47e143cdfefc64e8a763fc` (29,086,208
 bytes).
+
+L29. Review of b9cd0b2..58576a1 (0.9.5). The retrospective review of the jail
+(0.9.2) and the prompt fix (0.9.3) found one blocker: when the DNS sink never
+bound, the block still went up, the run was marked jailed and the report added
+"DNS was answered by a local sink" with an empty list. The jail now goes up
+only when the sink is ready; otherwise the run continues with the network
+reachable and the report says so. The sink zeroes NSCOUNT and ARCOUNT, so EDNS0
+queries get a well-formed answer; malformed network_dns entries count in the
+malformed totals; the report states that every name resolves, so NXDOMAIN-based
+DGA scoring cannot fire in a jailed run; and the caveat no longer promises
+blocked connections. Live jail run after the fix: 58.0 s, executed=true,
+jailed=true, sink answered wpad.mshome.net and example.com, no collection
+warnings; the isolated EDNS0 probe now answers ar=0. Regression tests: a
+PowerShell harness extracts the jail block and proves a failed sink leaves
+jailed=false with no firewall rule, plus the host caveat and the malformed DNS
+entry. 253 core tests (2 ignored), 1 integration test, 9 app tests, fmt and
+clippy clean with --locked. Advisories left documented: fail-open when a setup
+cmdlet throws, rule creation is not runtime enforcement, bind-only sink health,
+process-list noise and the silent 200-name cap. Released as v0.9.5.
