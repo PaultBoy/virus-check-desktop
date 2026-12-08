@@ -514,4 +514,9 @@ were readiness and NRPT. Live product run of a probe that resolves
 suppressed in a jailed run because the cache is not read; the sink caveat now
 states that every name maps to 127.0.0.1 and the list can include system
 queries. Sandboxie keeps its network policy and says so. 245 core tests
-(2 ignored), 9 app tests, fmt and clippy clean. Released as v0.9.2.
+(2 ignored), 9 app tests, fmt and clippy clean. Released as v0.9.2 (tag
+`v0.9.2`, commit 85e61e5), CI run 48146566953 passed; `vcd.exe` SHA-256
+`4a4f2e8144f640d2063579e2f7441c76aaa4044bcce29e1581093d23689742cf` (18,837,504
+bytes) and `virus-check-desktop.exe` SHA-256
+`a10e399a6c3c741aa387565185a5bcb10fa482533bfb4f3d15d319ee227d0513` (29,085,696
+bytes).
