@@ -556,4 +556,9 @@ gap: `AllowNetworkAccess=n` alone did not stop Winsock on Sandboxie 5.74.1 with
 WFP off (the default box let the probe connect), so the default-deny rule is a
 fix, not redundancy. Caveats now say the block is user-mode unless WFP is
 enabled and the shared host resolver still answers names. 250 core tests
-(2 ignored), 9 app tests, fmt and clippy clean. Released as v0.9.4.
+(2 ignored), 9 app tests, fmt and clippy clean. Released as v0.9.4 (tag
+`v0.9.4`, commit aaaf08d), CI run 48157671041 passed; `vcd.exe` SHA-256
+`eb422f80046285e010b1cf6d191bc710b757216d7aa17fee5d4fb382edb9f2f4` (18,838,528
+bytes) and `virus-check-desktop.exe` SHA-256
+`19baa7107fa72de71c84465950903c0aca82b493ef47e143cdfefc64e8a763fc` (29,086,208
+bytes).
