@@ -5,7 +5,8 @@ param(
     [Parameter(Mandatory = $true)][int]$Seconds,
     [Parameter(Mandatory = $true)][string]$Out,
     [Parameter(Mandatory = $true)][string]$BoxRoot,
-    [Parameter(Mandatory = $true)][string]$CopyTo
+    [Parameter(Mandatory = $true)][string]$CopyTo,
+    [switch]$Memory
 )
 
 $ErrorActionPreference = 'SilentlyContinue'
@@ -58,6 +59,7 @@ $state = [ordered]@{
     copy_skipped     = 0
     hash_skipped     = 0
     registry_changed = @()
+    memory           = @()
     etw_events       = @()
     etw_error        = $null
     etw_truncated    = $false
@@ -770,6 +772,93 @@ function Save-State([bool]$final) {
     }
 }
 
+$memoryTotalCap = 128MB
+$memoryPerProcessCap = 32MB
+$memoryDir = Join-Path (Split-Path -Parent $Out) 'memory'
+function Save-MemoryDumps {
+    if (-not $Memory) { return }
+    New-Item -ItemType Directory -Force -Path $memoryDir | Out-Null
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class VcdWatcherDump {
+    [DllImport("Dbghelp.dll", SetLastError=true)]
+    public static extern bool MiniDumpWriteDump(IntPtr hProcess, uint processId, IntPtr hFile, uint dumpType, IntPtr exceptionParam, IntPtr userStreamParam, IntPtr callbackParam);
+}
+'@
+    $roots = @{}
+    foreach ($process in $state.processes) {
+        if (($process.path -eq $Sample) -or ($process.command -and ([string]$process.command).Contains($Sample))) {
+            $roots[[int]$process.pid] = $true
+        }
+    }
+    if ($roots.Count -eq 0) {
+        if ($null -ne $samplePid) { $roots[[int]$samplePid] = $true }
+        elseif ($null -ne $interpreterPid) { $roots[[int]$interpreterPid] = $true }
+    }
+    $tree = @{}
+    foreach ($rootPid in $roots.Keys) { $tree[[int]$rootPid] = $true }
+    if ($tree.Count -gt 0) {
+        $parents = @{}
+        foreach ($process in $state.processes) { $parents[[int]$process.pid] = [int]$process.parent }
+        $changed = $true
+        while ($changed) {
+            $changed = $false
+            foreach ($entry in $parents.GetEnumerator()) {
+                if ($tree.ContainsKey([int]$entry.Value) -and -not $tree.ContainsKey([int]$entry.Key)) {
+                    $tree[[int]$entry.Key] = $true
+                    $changed = $true
+                }
+            }
+        }
+    }
+    $total = [int64]0
+    foreach ($pidValue in $tree.Keys) {
+        if ($total -ge $memoryTotalCap) {
+            $state.collection_errors += 'memory: the total cap was reached'
+            break
+        }
+        $process = $null
+        try {
+            $process = Get-Process -Id $pidValue -ErrorAction Stop
+            if ($process.PrivateMemorySize64 -gt $memoryPerProcessCap) {
+                $state.collection_errors += "memory: pid $pidValue skipped, over the per-process cap"
+                continue
+            }
+            $name = if ($process.ProcessName) { $process.ProcessName } else { 'process' }
+            $safe = ($name -replace '[^A-Za-z0-9_.-]', '_')
+            $file = "${pidValue}_${safe}.dmp"
+            $path = Join-Path $memoryDir $file
+            $stream = $null
+            $ok = $false
+            try {
+                $stream = [IO.File]::Create($path)
+                $ok = [VcdWatcherDump]::MiniDumpWriteDump($process.Handle, [uint32]$pidValue, $stream.SafeFileHandle.DangerousGetHandle(), 2, [IntPtr]::Zero, [IntPtr]::Zero, [IntPtr]::Zero)
+            } finally {
+                if ($null -ne $stream) { $stream.Close() }
+            }
+            if (-not $ok) {
+                Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+                $state.collection_errors += "memory: pid $pidValue dump failed"
+                continue
+            }
+            $size = [int64]0
+            if (Test-Path -LiteralPath $path) { $size = (Get-Item -LiteralPath $path).Length }
+            if ($size -le 0 -or ($total + $size) -gt $memoryTotalCap) {
+                Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+                $state.collection_errors += "memory: pid $pidValue exceeded the total cap"
+                break
+            }
+            $total += $size
+            $state.memory += [ordered]@{ pid = [int]$pidValue; name = $name; file = $file; size = $size }
+        } catch {
+            $state.collection_errors += "memory: pid $pidValue could not be dumped: $($_.Exception.Message)"
+        } finally {
+            if ($null -ne $process) { $process.Dispose() }
+        }
+    }
+}
+
 while ((Get-Date) -lt $deadline) {
     # `.msi` runs through msiexec, which returns before the install finishes, so
     # its exit says nothing about the sample and is not reported.
@@ -900,6 +989,8 @@ if ($null -ne $samplePid) {
 } elseif ($null -ne $interpreterPid -and $extension -notmatch '^\.msi$') {
     $state.sample_pid = $interpreterPid
 }
+
+Save-MemoryDumps
 
 & $StartExe "/box:$Box" /terminate | Out-Null
 Start-Sleep -Seconds 2

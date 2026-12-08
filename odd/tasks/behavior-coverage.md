@@ -44,9 +44,10 @@ memory). Kernel and controlled-network depth are Windows Sandbox capabilities;
 Sandboxie keeps its network off by default.
 S11. Memory capture is opt-in (`--memory` or the UI checkbox): full-memory
 dumps of the still-running sample tree, at most 32 MB per process and 128 MB per
-run, written to `out/memory` and scanned with the local engines. The host
-validates names, sizes and reparse points. Sandboxie keeps the option with an
-explicit caveat until the elevated host helper lands.
+run, written to the run workspace and scanned with the local engines. Windows
+Sandbox dumps from the guest; Sandboxie dumps from the host watcher before the
+box is terminated. The host validates names, sizes and reparse points; a blocked
+dump is a collection warning.
 S12. Controlled network is opt-in and Windows Sandbox first: a guest-side
 firewall jail plus a DNS/SNI sink, with no host egress. Sandboxie does not gain
 a network jail.
@@ -63,7 +64,8 @@ a network jail.
 - T8 Persistence and masquerading rules. S8. Done (0.7.15).
 - T9 Probe, docs, tests, release. S5, S7-S9. Done (0.7.15).
 - T10 Phase 3 matrix and memory spike on both backends. S10-S12. Done: Windows Sandbox full dump 14.5 MB/102 ms (Normal 36 KB, too small to scan); Sandboxie in-box dump blocked by ERROR_PARTIAL_COPY, so the host helper must dump boxed PIDs.
-- T11 Productize bounded memory dumps and scanning. S11. Done for Windows Sandbox (0.8.0): opt-in, 32/128 MB caps, host validation, local engine scan. Sandboxie host-helper path pending.
+- T11 Productize bounded memory dumps and scanning. S11. Done (0.9.0): Windows Sandbox from the guest, Sandboxie from the host watcher; caps, host validation, local engine scan.
+- T11b Sandboxie host dump. S11. Done (0.9.0): the unelevated watcher dumps boxed PIDs before the box is terminated; verified live.
 - T12 Guest network jail and DNS/SNI sink. S12. Pending.
 
 ## Coverage matrix
@@ -137,7 +139,7 @@ keeps only what it can attribute safely.
 
 | Capability | Windows Sandbox (primary) | Sandboxie (fallback) | State |
 |---|---|---|---|
-| Bounded memory dump + YARA-X | guest script over the tree: implemented, 32/128 MB caps, scanned | not available yet; the host helper is pending | done WS / pending SBX |
+| Bounded memory dump + YARA-X | guest script over the tree: implemented, 32/128 MB caps, scanned | host watcher over boxed PIDs: implemented, same caps and scan | done both |
 | Guest network jail + DNS/SNI sink | guest firewall plus a local sink, no host egress | not planned: the box shares the host network | pending |
 | Driver load ETW | Kernel-PnP/CodeIntegrity inside the guest | not planned: a boxed driver is a host driver | pending |
 | Box RegHive snapshot | not needed: the guest snapshot covers it | elevated helper loads the box hive | pending |
@@ -465,3 +467,12 @@ commit 4c2bd42), CI run 48128807092 passed; `vcd.exe` SHA-256
 bytes) and `virus-check-desktop.exe` SHA-256
 `6a0bd3201e3879dd80bf78a8e15372f3f9465cfb8701e61374a3fa46ee82ceb8` (29,065,728
 bytes).
+
+L24. T11b, Sandboxie host dump (0.9.0). The unelevated watcher dumps the boxed
+sample tree before `Start.exe /terminate`: roots are the processes whose path or
+command line names the sample (the launcher may already be gone), plus their
+descendants; caps stay at 32/128 MB. Live run with a `timeout` sample:
+`timeout` 33,579,257 bytes and `cmd` 40,383,975 bytes, both scanned and
+undetected, with no collection warnings. The in-box attempt remains blocked and
+is not the product path. 244 core tests (2 ignored), 9 app tests, fmt and
+clippy clean. Released as v0.9.0.

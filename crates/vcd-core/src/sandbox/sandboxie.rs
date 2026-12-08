@@ -422,6 +422,11 @@ pub(crate) fn detonate(
         .arg(&paths.box_root)
         .arg("-CopyTo")
         .arg(&dropped_dir)
+        .args(if options.memory {
+            vec!["-Memory"]
+        } else {
+            vec![]
+        })
         .spawn()?;
 
     let mut child = status;
@@ -476,6 +481,8 @@ pub(crate) fn detonate(
         }));
     };
     let dropped = super::dropped_files(&dropped_dir);
+    let (memory_dumps, memory_errors) =
+        super::collect_memory(&workspace.join("memory"), &report.memory.items);
     let malformed_file_events = report.file_events.ignored;
     let malformed_processes = report.processes.ignored;
     let malformed_connections = report.connections.ignored;
@@ -516,10 +523,17 @@ pub(crate) fn detonate(
         );
     }
     if options.memory {
-        caveats.push(
-            "memory capture is not available in the Sandboxie backend yet; use the Windows Sandbox backend"
-                .to_string(),
-        );
+        if memory_dumps.is_empty() {
+            caveats.push(
+                "memory capture was requested but no dump was collected; the host watcher could not dump a live boxed process, and the collection warnings name the reason"
+                    .to_string(),
+            );
+        } else {
+            caveats.push(
+                "memory dumps are written to the run workspace and can contain sensitive data"
+                    .to_string(),
+            );
+        }
     }
     if let Some(exit_ms) = report.sample_exit_ms {
         caveats.push(super::describe_exit(exit_ms, report.sample_exit_code));
@@ -530,6 +544,9 @@ pub(crate) fn detonate(
             );
         }
     }
+
+    let mut collection_errors = report.collection_errors.items;
+    collection_errors.extend(memory_errors);
 
     Ok(Detonation {
         sample: sample.to_path_buf(),
@@ -559,7 +576,7 @@ pub(crate) fn detonate(
         malformed_list_entries,
         registry_changed: report.registry_changed.items,
         persistence: report.persistence.items,
-        collection_errors: report.collection_errors.items,
+        collection_errors,
         behaviors: Vec::new(),
         etw_events: report.etw_events.items,
         etw_error: report.etw_error,
@@ -568,7 +585,7 @@ pub(crate) fn detonate(
         dropped,
         dropped_scan: None,
         dropped_scan_error: None,
-        memory_dumps: Vec::new(),
+        memory_dumps,
         memory_scan: None,
         memory_scan_error: None,
         sample_pid: report.sample_pid,
@@ -725,6 +742,13 @@ mod tests {
             .expect("the walker source");
         assert!(!walker.contains("-Recurse"));
         assert!(WATCH_SCRIPT.contains("-Force"));
+    }
+
+    #[test]
+    fn the_watch_script_captures_memory_when_asked() {
+        assert!(WATCH_SCRIPT.contains("[switch]$Memory"));
+        assert!(WATCH_SCRIPT.contains("Save-MemoryDumps"));
+        assert!(WATCH_SCRIPT.contains("VcdWatcherDump"));
     }
 
     #[test]

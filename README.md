@@ -136,7 +136,7 @@ What each backend can attribute to the sample:
 | registry keys (Run, services, Defender, AppInit, LSA) | ETW + snapshot | ETW (box hive mapped back) |
 | services, scheduled tasks, WMI subscriptions | guest snapshots | host-level, not attributed |
 | kernel driver load | guest snapshot and ETW drop | shared kernel, not attributed |
-| memory dumps (opt-in) | guest script over the sample tree | not available yet; host helper pending |
+| memory dumps (opt-in) | guest script over the sample tree | host watcher over boxed PIDs |
 | per-process DNS and connections | ETW + guest snapshot | ETW + host snapshot (network on) |
 
 `vcd sandbox status` reports the edition and which backend is installed.
@@ -197,8 +197,9 @@ Memory capture is opt-in: `vcd detonate --memory`, or the checkbox in the app.
 While the sample is still running, the guest dumps the sample tree with full
 memory, at most 32 MB per process and 128 MB per run, into the run workspace;
 the host validates the file names and scans the dumps with the same engines,
-YARA-X included. The dumps can contain sensitive data and stay in the workspace;
-Sandboxie does not offer this path yet.
+YARA-X included. The dumps can contain sensitive data and stay in the workspace.
+In Sandboxie the host watcher dumps the tree before the box is terminated; a
+dump the sandbox blocks is reported as a collection warning.
 
 Caveats the report states for itself: Sandboxie shares the kernel, its process
 list is polling-based so very short-lived processes can be missed, and no

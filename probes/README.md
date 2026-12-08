@@ -54,9 +54,9 @@ The generic dropped-file collection caps at 5 MB, so the full dump is measured
 through the log instead of being copied. Windows Sandbox produced 14,506,715
 bytes in 102 ms; `MiniDumpNormal` produced 36,571 bytes, too small to scan for
 fileless payloads. In Sandboxie the in-box dump fails with
-`ERROR_PARTIAL_COPY` (299); the elevated host helper must dump the boxed
-process. Productizing this needs the dedicated memory path in the matrix, not
-the generic dropped-file copy.
+`ERROR_PARTIAL_COPY` (299); the product dumps from the host watcher before the
+box is terminated. Productizing this needs the dedicated memory path in the
+matrix, not the generic dropped-file copy.
 
 Not every family appears in every backend: Sandboxie does not attribute
 host-level services, scheduled tasks or WMI subscriptions, and the network is off
