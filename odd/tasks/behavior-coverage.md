@@ -459,4 +459,9 @@ no dump was collected (the sample had exited or every process exceeded the
 caps), the report said nothing; it now states that. No other defects: the host
 revalidates plain names, reparse points and caps; limits are 32 MB per process
 and 128 MB per run; Sandboxie keeps its explicit caveat. 243 core tests (2
-ignored), 9 app tests, fmt and clippy clean. Released as v0.8.1.
+ignored), 9 app tests, fmt and clippy clean. Released as v0.8.1 (tag `v0.8.1`,
+commit 4c2bd42), CI run 48128807092 passed; `vcd.exe` SHA-256
+`eb6b08d74b3e40c0e11a3aaa09a7b22ddcd0eca08486412e74f4191f02c62d2c` (18,821,120
+bytes) and `virus-check-desktop.exe` SHA-256
+`6a0bd3201e3879dd80bf78a8e15372f3f9465cfb8701e61374a3fa46ee82ceb8` (29,065,728
+bytes).
