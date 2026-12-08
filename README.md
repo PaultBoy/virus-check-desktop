@@ -135,7 +135,7 @@ What each backend can attribute to the sample:
 | files created, modified and deleted | guest snapshot + ETW | box diff + ETW |
 | registry keys (Run, services, Defender, AppInit, LSA) | ETW + snapshot | ETW (box hive mapped back) |
 | services, scheduled tasks, WMI subscriptions | guest snapshots | host-level, not attributed |
-| kernel driver load | guest snapshot and ETW drop | shared kernel, not attributed |
+| kernel driver load | Kernel-PnP/CodeIntegrity ETW | shared kernel, not attributed |
 | memory dumps (opt-in) | guest script over the sample tree | host watcher over boxed PIDs |
 | per-process DNS and connections | ETW + guest snapshot | ETW + host snapshot (network on) |
 

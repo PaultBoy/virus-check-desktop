@@ -315,7 +315,9 @@ function Start-EtwTrace {
         '{22FB2CD6-0E7B-422B-A0C7-2FAD1FD0E716} 0x50 0x4',
         '{EDD08927-9CC4-4E65-B970-C2560FB5C289} 0x1C10 0x4',
         '{70EB4F03-C1DE-4F73-A051-33D13D5413BD} 0x5100 0x4',
-        '{1C95126E-7EEA-49A9-A3FE-A378B03DDB4D} 0x8000000000000000 0x4'
+        '{1C95126E-7EEA-49A9-A3FE-A378B03DDB4D} 0x8000000000000000 0x4',
+        '{9C205A39-1250-487D-ABD7-E831C6290539} 0xffffffff 0x4',
+        '{4EE76BD8-3CF4-44A0-A0AC-3937643E37A3} 0xffffffff 0x5'
     ) | Set-Content -LiteralPath $etwProviders -Encoding ascii
 
     & "$env:WINDIR\System32\logman.exe" stop $etwSession -ets 2>$null | Out-Null
@@ -339,6 +341,34 @@ function Test-UserWritableImage([string]$path) {
         if ($path.IndexOf($marker, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
     }
     return $false
+}
+
+# Kernel-PnP reports the service key, not the image path. Resolve it while the
+# guest is still alive; the sample may have already removed the key, in which
+# case the event keeps the service name and the host does not flag it.
+function Resolve-DriverImage([string]$service) {
+    $key = "HKLM:\SYSTEM\CurrentControlSet\Services\$service"
+    $image = (Get-ItemProperty -LiteralPath $key -Name ImagePath -ErrorAction SilentlyContinue).ImagePath
+    if ([string]::IsNullOrEmpty($image)) { return '' }
+    $image = ([string]$image).Trim().Trim('"')
+    $image = [Environment]::ExpandEnvironmentVariables($image)
+    $image = $image -replace '^\\\?\?\\', ''
+    if ($image -match '^\\SystemRoot\\(.*)$') { $image = Join-Path $env:WINDIR $Matches[1] }
+    elseif ($image -match '^system32\\(.*)$') { $image = Join-Path $env:WINDIR "system32\$($Matches[1])" }
+    return $image
+}
+
+# CodeIntegrity names the blocked image in one of several fields depending on
+# the event version; take the first path-like value that ends in an image.
+function Get-DriverImagePath($data) {
+    foreach ($name in @('FileName', 'File Name', 'ImageName', 'ImagePath', 'Image Path')) {
+        $value = [string]$data[$name]
+        if ($value -and $value -match '(?i)\.(sys|dll|exe)$') { return $value }
+    }
+    foreach ($value in $data.Values) {
+        if ([string]$value -match '(?i)^[a-z]:\\.+\.(sys|dll|exe)$') { return [string]$value }
+    }
+    return ''
 }
 
 function Get-EtwData($event) {
@@ -392,7 +422,7 @@ function Parse-EtwTrace([string]$xmlPath) {
     foreach ($event in $doc.Events.Event) {
         $provider = [string]$event.System.Provider.Name
         $id = [int]$event.System.EventID
-        if ($provider -notin @('Microsoft-Windows-Kernel-Process', 'Microsoft-Windows-Kernel-File', 'Microsoft-Windows-Kernel-Registry', 'Microsoft-Windows-DNS-Client')) { continue }
+        if ($provider -notin @('Microsoft-Windows-Kernel-Process', 'Microsoft-Windows-Kernel-File', 'Microsoft-Windows-Kernel-Registry', 'Microsoft-Windows-DNS-Client', 'Microsoft-Windows-Kernel-PnP', 'Microsoft-Windows-CodeIntegrity')) { continue }
         $timeText = [string]$event.System.TimeCreated.SystemTime
         try {
             $dto = [DateTimeOffset]::Parse($timeText, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind)
@@ -455,6 +485,24 @@ function Parse-EtwTrace([string]$xmlPath) {
                 $key = $keyPaths[[string]$data.KeyObject]
                 if ($key) { $kind = 'registry-delete'; $detail = $key }
             }
+        } elseif ($provider -eq 'Microsoft-Windows-Kernel-PnP') {
+            if ($id -ne 212 -and $id -ne 213) { continue }
+            $service = [string]$data.ServiceName
+            if ([string]::IsNullOrEmpty($service)) { $service = [string]$data.DriverName }
+            if ($service -match '\\Services\\([^\\]+)$') { $service = $Matches[1] }
+            elseif ($service -match '^\\Driver\\(.+)$') { $service = $Matches[1] }
+            if ([string]::IsNullOrEmpty($service)) { continue }
+            $image = Resolve-DriverImage $service
+            $kind = 'driver-load'
+            $detail = if ($image) { $image } else { "service $service" }
+            $eventPid = $null
+        } elseif ($provider -eq 'Microsoft-Windows-CodeIntegrity') {
+            if ($id -notin @(3001, 3025, 3033, 3037, 3077)) { continue }
+            $image = Convert-EtwPath (Get-DriverImagePath $data)
+            if ([string]::IsNullOrEmpty($image)) { continue }
+            $kind = 'driver-block'
+            $detail = $image
+            $eventPid = $null
         } elseif ($provider -eq 'Microsoft-Windows-DNS-Client') {
             # Event 3008 is the completed query; its Execution.ProcessID is the
             # client that asked, so the sample tree filter attributes it.
@@ -471,7 +519,8 @@ function Parse-EtwTrace([string]$xmlPath) {
             }
         }
 
-        if ($null -eq $kind -or $null -eq $eventPid -or -not $tree.ContainsKey($eventPid)) { continue }
+        if ($null -eq $kind) { continue }
+        if ($kind -notlike 'driver-*' -and ($null -eq $eventPid -or -not $tree.ContainsKey($eventPid))) { continue }
         if ($null -eq $detail -or [string]::IsNullOrEmpty($detail)) { continue }
         if ($kind -like 'registry-*' -and ($detail.StartsWith('\') -or $detail.Contains('\Device\') -or $detail.Contains('\\'))) { continue }
         $entry = [ordered]@{ at_ms = $at; kind = $kind; pid = $eventPid; detail = $detail }

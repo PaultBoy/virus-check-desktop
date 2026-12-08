@@ -1826,6 +1826,19 @@ mod tests {
     }
 
     #[test]
+    fn the_guest_script_reports_driver_loads_and_blocks() {
+        assert!(RUN_SCRIPT.contains("9C205A39-1250-487D-ABD7-E831C6290539"));
+        assert!(RUN_SCRIPT.contains("4EE76BD8-3CF4-44A0-A0AC-3937643E37A3"));
+        assert!(RUN_SCRIPT.contains("driver-load"));
+        assert!(RUN_SCRIPT.contains("driver-block"));
+        assert!(RUN_SCRIPT.contains("Resolve-DriverImage"));
+        assert!(
+            RUN_SCRIPT.contains("$kind -notlike 'driver-*'"),
+            "driver events carry no process and must bypass the tree filter"
+        );
+    }
+
+    #[test]
     fn the_sink_is_loopback_only_and_silences_listen_prompts_before_binding() {
         assert!(!RUN_SCRIPT.contains("UdpClient 53"));
         let notify = RUN_SCRIPT

@@ -124,6 +124,7 @@ pub(super) fn analyze_with_connections(
     );
     dropped_executables(&mut findings, &mut seen, etw_events, &scope);
     dropped_drivers(&mut findings, &mut seen, etw_events, &scope);
+    driver_loads(&mut findings, &mut seen, etw_events, &scope);
     image_loads(&mut findings, &mut seen, etw_events, &scope);
 
     findings
@@ -1743,6 +1744,35 @@ fn has_extension(path: &str, expected: &str) -> bool {
         .extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| extension.eq_ignore_ascii_case(expected))
+}
+
+/// A driver loaded from a user-writable folder is kernel code the sample put
+/// there; Windows' own drivers live under System32. A blocked load is the same
+/// attempt stopped by signature policy. The key keeps this separate from the
+/// drop rule for the same path.
+fn driver_loads(
+    findings: &mut Vec<BehaviorFinding>,
+    seen: &mut HashSet<String>,
+    etw_events: &[SandboxEtwEvent],
+    scope: &HashSet<u32>,
+) {
+    for event in etw_events {
+        if !event_in_scope(event, scope) {
+            continue;
+        }
+        let (title, key) = match event.kind.as_str() {
+            "driver-load" if is_user_writable_path(&event.detail) => (
+                "Kernel driver loaded from a user folder",
+                format!("load:{}", event.detail),
+            ),
+            "driver-block" if is_user_writable_path(&event.detail) => (
+                "Kernel driver blocked by signature policy",
+                format!("block:{}", event.detail),
+            ),
+            _ => continue,
+        };
+        push_with_key(findings, seen, "T1014", title, event.detail.clone(), key);
+    }
 }
 
 /// A shared module loaded from a user-writable folder means the process ran code
@@ -3570,5 +3600,50 @@ mod tests {
         let findings = analyze(&processes, Some(100), &events, &[], &[], &[]);
 
         assert_eq!(techniques(&findings), vec!["T1129"]);
+    }
+
+    #[test]
+    fn a_driver_loaded_from_a_user_folder_is_observed() {
+        let processes = vec![process(100, 0, "sample.exe", None)];
+        let events = vec![
+            SandboxEtwEvent {
+                at_ms: 0,
+                kind: "driver-load".to_string(),
+                pid: None,
+                detail: r"C:\Users\a\AppData\Local\Temp\vcd-beep.sys".to_string(),
+            },
+            SandboxEtwEvent {
+                at_ms: 0,
+                kind: "driver-load".to_string(),
+                pid: None,
+                detail: r"C:\Windows\System32\drivers\beep.sys".to_string(),
+            },
+            SandboxEtwEvent {
+                at_ms: 0,
+                kind: "driver-block".to_string(),
+                pid: None,
+                detail: r"C:\Users\a\AppData\Local\Temp\evil.sys".to_string(),
+            },
+        ];
+
+        let findings = analyze(&processes, Some(100), &events, &[], &[], &[]);
+
+        assert_eq!(
+            findings
+                .iter()
+                .filter(|finding| finding.technique == "T1014" && finding.title.contains("loaded"))
+                .count(),
+            1
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.title.contains("blocked"))
+        );
+        assert!(
+            !findings
+                .iter()
+                .any(|finding| finding.detail.contains("System32"))
+        );
     }
 }

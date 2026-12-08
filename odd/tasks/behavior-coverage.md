@@ -64,7 +64,14 @@ captured. Sandboxie blocks direct traffic with its own
 `NetworkAccess=*,Block` rule by default (`AllowNetworkAccess=n` alone did not
 stop Winsock on 5.74.1 without WFP) and `--net-jail` adds the BlockDNS template;
 its shared host resolver still answers names, so there is no sink and no name
-containment. SNI capture at the sink is T12b.
+containment.
+
+S13. Driver load evidence: inside the Windows Sandbox guest the ETW session adds
+Kernel-PnP and CodeIntegrity. A load resolves the driver service's ImagePath
+while the guest is alive; a load or a blocked load from a user-writable folder
+is a T1014 finding. Driver events carry no process and bypass the sample-tree
+PID filter. Sandboxie does not attribute driver loads: a boxed driver is a host
+driver.
 
 ## Tasks
 
@@ -84,6 +91,7 @@ containment. SNI capture at the sink is T12b.
 - T12b SNI capture at the sink. S12. Done (0.9.6): a 127.0.0.1:443 listener parses the ClientHello and logs the SNI; a live run captured example.com with no collection errors. Hardened (0.9.7): 5 s per-connection deadline, malformed-record and bind-failure tests.
 - T12c Sandboxie default-deny and DNS block. S12. Done (0.9.4): box-scoped `NetworkAccess=*,Block` by default and the BlockDNS template with `--net-jail`; TCP and direct UDP 53 blocked live, `--network` restores access, host resolver remains a caveat.
 - T12d Review of T12/T12.3 and sink hardening. S12. Done (0.9.5): readiness gate (no block without a listening sink), EDNS0-clean responses, malformed network_dns counted, DGA caveat, connections wording; a direct harness now covers the real sink failure path.
+- T13 Driver load evidence. S13. Done (0.9.8): Kernel-PnP 212/213 and CodeIntegrity block events, ImagePath resolved in the guest, T1014 rule; a live probe loaded beep.sys from %TEMP% and reported both the drop and the load.
 
 ## Coverage matrix
 
@@ -158,7 +166,7 @@ keeps only what it can attribute safely.
 |---|---|---|---|
 | Bounded memory dump + YARA-X | guest script over the tree: implemented, 64/128 MB caps, scanned | host watcher over boxed PIDs: implemented, same caps and scan | done both |
 | Guest network jail + DNS/SNI sink | guest firewall, DNS sink after readiness and a loopback TLS listener on 443, no host egress | box-scoped NetworkAccess default-deny and UDP 53 block; no sink (shared host resolver) | done (T12, T12b, T12c) |
-| Driver load ETW | Kernel-PnP/CodeIntegrity inside the guest | not planned: a boxed driver is a host driver | pending |
+| Driver load ETW | Kernel-PnP/CodeIntegrity inside the guest: done | not planned: a boxed driver is a host driver | done WS / not planned SBX |
 | Box RegHive snapshot | not needed: the guest snapshot covers it | elevated helper loads the box hive | pending |
 | ADS and reparse points | file snapshot and collection | box diff | pending |
 | Multiple runs and anti-evasion profiles | host orchestration | host orchestration | later | These are candidates, not promises.
@@ -636,3 +644,21 @@ SHA-256 `53142589da30e56c0d324f3f58af3c92c89103eee956902f729206afae1ef4a0`
 (18,849,280 bytes) and `virus-check-desktop.exe` SHA-256
 `3ac56740958842c5a5b9c0ba1f0abb55e5788bb7a460ebc4891561a18bf5237e` (29,097,984
 bytes).
+
+L33. T13, driver load evidence (0.9.8). The guest ETW session now includes
+Kernel-PnP (level 4) and CodeIntegrity (level 5). Kernel-PnP 212/213 names the
+driver service; the guest resolves its ImagePath from
+HKLM\SYSTEM\CurrentControlSet\Services while it is still alive. CodeIntegrity
+3001/3025/3033/3037/3077 name a blocked or unsigned image. Driver events are
+not tied to a process and bypass the sample-tree PID filter, which would
+otherwise drop them. The behavior rule reports a load or a blocked load from a
+user-writable folder as T1014. Live probe (`probes/driver-load-probe.cmd`): copy
+beep.sys to %TEMP%, create VcdBeepBin and start it; a start failure is the
+expected duplicate driver object, the load event still fires. Run: 42.5 s,
+executed=true, two driver-load events with
+C:\Users\WDAGUtilityAccount\AppData\Local\Temp\vcd-beep.sys, findings T1014
+"Kernel driver dropped" and "Kernel driver loaded from a user folder", no ETW
+error. The first attempt showed no driver events because the parser required a
+PID in the sample tree; the tree filter now exempts driver-* kinds. 256 core
+tests (2 ignored), 2 jail + 3 SNI integration tests, 9 app tests, fmt and clippy
+clean. Released as v0.9.8.
