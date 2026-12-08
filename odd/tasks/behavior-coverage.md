@@ -272,4 +272,9 @@ Firefox, Opera, Vivaldi) together with a password artifact (`Login Data`,
 maps to T1555.003; `vaultcmd /listcreds` maps to T1555.004. The UI category is
 Credentials. The probe exercises the Chrome store end to end; `vaultcmd` is
 short-lived and unit-tested. 232 core tests (2 ignored), 9 app tests, fmt and
-clippy clean. Released as v0.7.22.
+clippy clean. Released as v0.7.22 (tag `v0.7.22`, commit 74b0667), CI run
+48054930406 passed; `vcd.exe` SHA-256
+`fbce3b4e992a22402c05feb7558367e8f6d2379c53e3dc10988fc0ce42627c2c` (18,754,560
+bytes) and `virus-check-desktop.exe` SHA-256
+`a3be8759cad4a4f34eeb35e102576ded59330151c5fe433f6968d443947d16d9` (28,988,928
+bytes).
