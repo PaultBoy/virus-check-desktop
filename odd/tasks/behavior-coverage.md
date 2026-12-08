@@ -383,4 +383,9 @@ tunneling rule: it counted occurrences, so three retries of one long name
 triggered it. It now counts distinct names per parent and lowercases them
 (DNS 0x20 case variance); the example stays in the detail. A public suffix such
 as co.uk still groups under the last two labels, a documented limitation. 240
-core tests (2 ignored), 9 app tests, fmt and clippy clean. Released as v0.7.29.
+core tests (2 ignored), 9 app tests, fmt and clippy clean. Released as v0.7.29
+(tag `v0.7.29`, commit d0ae301), CI run 48113620154 passed; `vcd.exe` SHA-256
+`91731fd27ee349ad778428eaecb55b0910a67add6759569a16abedaf9698d606` (18,790,400
+bytes) and `virus-check-desktop.exe` SHA-256
+`05ee488c30b2f7db926b312aca97261ec4b4640d2a8ab34de49880b0d9ce19d0` (29,024,768
+bytes).
