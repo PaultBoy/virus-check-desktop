@@ -80,7 +80,7 @@ containment. SNI capture at the sink is T12b.
 - T12 Guest network jail and DNS sink. S12. Done (0.9.2): the sink binds, the resolver is pointed at it (adapter + NRPT), then outbound is blocked; a live run resolved through the sink and blocked egress in 45 s.
 - T12b SNI capture at the sink. S12. Pending: parse the TLS ClientHello server name at the sink listener.
 - T12c Sandboxie default-deny and DNS block. S12. Done (0.9.4): box-scoped `NetworkAccess=*,Block` by default and the BlockDNS template with `--net-jail`; TCP and direct UDP 53 blocked live, `--network` restores access, host resolver remains a caveat.
-- T12d Review of T12/T12.3 and sink hardening. S12. Done (0.9.5): readiness gate (no block without a listening sink), EDNS0-clean responses, malformed network_dns counted, DGA caveat, connections wording.
+- T12d Review of T12/T12.3 and sink hardening. S12. Done (0.9.5): readiness gate (no block without a listening sink), EDNS0-clean responses, malformed network_dns counted, DGA caveat, connections wording; a direct harness now covers the real sink failure path.
 
 ## Coverage matrix
 
@@ -590,3 +590,12 @@ process-list noise and the silent 200-name cap. Released as v0.9.5 (tag
 bytes) and `virus-check-desktop.exe` SHA-256
 `94b42b8d12819ba43c9ab99397dcc0312603d18b7a0fc69b059a928e316f0756` (29,087,744
 bytes).
+
+L30. Sink failure test coverage (post-0.9.5). The review's A1 advisory is
+closed: a second integration harness extracts the real `Start-DnsSink`, occupies
+port 53 and proves the function returns null, records "network jail: the DNS
+sink did not start" and leaves `sink-error` in the sink log (a bind failure
+exits in about 0.3 s). The jail-block harness now removes its temporary
+directory in a finally block and fails closed with a clear message when a
+marker disappears (A2/A3). No binary change; 2 integration tests, 253 core
+tests (2 ignored), 9 app tests, fmt and clippy clean.
