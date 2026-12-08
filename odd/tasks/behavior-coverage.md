@@ -334,4 +334,9 @@ UNC path to T1570. A Lateral movement/Movimiento lateral UI category groups them
 The probe exercises the remote share, the remote service and the remote copy
 against `probe.invalid`; `mstsc` and `winrs` are unit-tested because they open a
 window or wait on the network. 236 core tests (2 ignored), 9 app tests, fmt and
-clippy clean. Released as v0.7.26.
+clippy clean. Released as v0.7.26 (tag `v0.7.26`, commit 048b466), CI run
+48082619051 passed; `vcd.exe` SHA-256
+`a2fc2a26c46f7817cde259eef19e2eb47a54968daf73866f389638cfc78658b4` (18,771,968
+bytes) and `virus-check-desktop.exe` SHA-256
+`6159d1df93ee719d09bad04c98754b5d87111bc4a811aa24edd4afaf93493d79` (29,007,872
+bytes).
