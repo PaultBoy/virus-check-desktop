@@ -340,3 +340,10 @@ clippy clean. Released as v0.7.26 (tag `v0.7.26`, commit 048b466), CI run
 bytes) and `virus-check-desktop.exe` SHA-256
 `6159d1df93ee719d09bad04c98754b5d87111bc4a811aa24edd4afaf93493d79` (29,007,872
 bytes).
+
+L17. Review of 10f5e67..HEAD (lateral movement) found a false positive: extended
+paths `\\?\C:\...` and device paths `\\.\` contain `\\` and were treated as UNC
+shares. A real UNC check now accepts `\\?\UNC\` and rejects the other extended
+prefixes; the SMB, PsExec, remote service and lateral copy rules use it. The test
+covers both the extended UNC and the extended local path. 236 core tests (2
+ignored), 9 app tests, fmt and clippy clean. Released as v0.7.27.

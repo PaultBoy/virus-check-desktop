@@ -426,6 +426,18 @@ fn has_key_path(detail: &str, key: &str) -> bool {
     })
 }
 
+/// A command line has a remote UNC path when `\\` is not a local device or
+/// long-path prefix. `\\?\UNC\` is a real remote share.
+fn has_unc_path(command: &str) -> bool {
+    command.match_indices("\\\\").any(|(index, _)| {
+        let rest = &command[index..];
+        if rest.starts_with("\\\\?\\UNC\\") {
+            return true;
+        }
+        !rest.starts_with("\\\\?\\") && !rest.starts_with("\\\\.\\")
+    })
+}
+
 /// A file path in a command line ends at a delimiter, so `\config\system` does
 /// not match `\config\systemprofile`.
 fn command_mentions_path(command: &str, path: &str) -> bool {
@@ -801,7 +813,7 @@ fn command_lines(
                     detail.clone(),
                 );
             }
-            if lower.contains(" use ") && lower.contains("\\\\") {
+            if lower.contains(" use ") && has_unc_path(&lower) {
                 push(
                     findings,
                     seen,
@@ -886,7 +898,7 @@ fn command_lines(
                 detail.clone(),
             );
         }
-        if (name == "psexec.exe" || name == "psexec64.exe") && lower.contains("\\\\") {
+        if (name == "psexec.exe" || name == "psexec64.exe") && has_unc_path(&lower) {
             push(
                 findings,
                 seen,
@@ -895,7 +907,7 @@ fn command_lines(
                 detail.clone(),
             );
         }
-        if name == "sc.exe" && lower.contains("\\\\") {
+        if name == "sc.exe" && has_unc_path(&lower) {
             push(
                 findings,
                 seen,
@@ -913,9 +925,9 @@ fn command_lines(
                 detail.clone(),
             );
         }
-        let unc_copy = (name == "xcopy.exe" || name == "robocopy.exe") && lower.contains("\\\\")
-            || (name == "cmd.exe" && lower.contains(" copy ") && lower.contains("\\\\"))
-            || (is_powershell(&name) && lower.contains("copy-item") && lower.contains("\\\\"));
+        let unc_copy = (name == "xcopy.exe" || name == "robocopy.exe") && has_unc_path(&lower)
+            || (name == "cmd.exe" && lower.contains(" copy ") && has_unc_path(&lower))
+            || (is_powershell(&name) && lower.contains("copy-item") && has_unc_path(&lower));
         if unc_copy {
             push(
                 findings,
@@ -3040,6 +3052,12 @@ mod tests {
                 "powershell.exe",
                 Some(r"powershell -c Copy-Item \\host\share\x C:\x"),
             ),
+            process(
+                109,
+                100,
+                "xcopy.exe",
+                Some(r"xcopy \\?\UNC\host\share\x C:\x"),
+            ),
         ];
 
         let findings = analyze(&processes, Some(100), &[], &[], &[], &[]);
@@ -3063,6 +3081,7 @@ mod tests {
             process(104, 100, "schtasks.exe", Some("schtasks /query")),
             process(105, 100, "cmd.exe", Some(r"cmd /c copy C:\a C:\b")),
             process(106, 100, "net.exe", Some("net use")),
+            process(107, 100, "xcopy.exe", Some(r"xcopy \\?\C:\a C:\b")),
         ];
 
         let findings = analyze(&processes, Some(100), &[], &[], &[], &[]);
