@@ -95,8 +95,8 @@ S9. Sandboxie silences its MSI notification (SBIE2194) without enabling
 | Network | T1071 | direct IP without DNS | TCP + DNS | TCP + DNS (network on) | behavior tests | yes |
 | Network | T1568.002 | DGA burst | DNS ETW | DNS ETW (network on) | behavior tests | yes |
 | Discovery | T1033 | `whoami` | command line | command line | behavior tests | yes |
-| Discovery | T1087 | `net user`/`group`/`localgroup` | command line | command line | behavior tests | yes |
-| Discovery | T1018 | `net view`, `nltest /dclist` | command line | command line | behavior tests | yes |
+| Discovery | T1087 | `net`/`net1` `user`/`group`/`localgroup` | command line | command line | behavior tests | yes |
+| Discovery | T1018 | `net`/`net1` `view`, `nltest /dclist` | command line | command line | behavior tests | yes |
 | Discovery | T1482 | `nltest /domain_trusts` | command line | command line | behavior tests | yes |
 | Discovery | T1082 | `systeminfo` | command line | command line | behavior tests | yes |
 | Discovery | T1057 | `tasklist` | command line | command line | behavior tests | yes |
@@ -312,3 +312,8 @@ Released as v0.7.24 (tag `v0.7.24`, commit a7b12c5), CI run 48062491471 passed;
 bytes) and `virus-check-desktop.exe` SHA-256
 `8a063491d8f4a7d8f73eb534a12874a4b17819a0cea9b9a769efb3c46d561245` (29,001,216
 bytes).
+
+L15. Review of bf94acd..HEAD (discovery) found that Windows runs `net.exe` as
+`net1.exe`; a run sampled only through the child would lose the account and view
+commands. Both names now match. 234 core tests (2 ignored), 9 app tests, fmt and
+clippy clean. Released as v0.7.25.

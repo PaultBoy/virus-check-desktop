@@ -782,7 +782,7 @@ fn command_lines(
                 detail.clone(),
             );
         }
-        if name == "net.exe" {
+        if name == "net.exe" || name == "net1.exe" {
             if lower
                 .split_whitespace()
                 .any(|word| matches!(word, "user" | "group" | "localgroup"))
@@ -2916,6 +2916,7 @@ mod tests {
             process(100, 0, "sample.exe", None),
             process(101, 100, "whoami.exe", Some("whoami.exe /all")),
             process(102, 100, "net.exe", Some("net user /domain")),
+            process(111, 100, "net1.exe", Some("net1 user /domain")),
             process(103, 100, "net.exe", Some(r"net view \\host")),
             process(104, 100, "nltest.exe", Some("nltest /domain_trusts")),
             process(105, 100, "nltest.exe", Some("nltest /dclist:corp")),
