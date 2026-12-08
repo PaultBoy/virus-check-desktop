@@ -306,4 +306,9 @@ user/group/localgroup` to T1087; `net view` and `nltest /dclist` to T1018;
 `arp -a` to T1016. A new Discovery/Descubrimiento UI category groups them. The
 probe runs whoami, net user, nltest and netstat; the short-lived tools are
 unit-tested. 234 core tests (2 ignored), 9 app tests, fmt and clippy clean.
-Released as v0.7.24.
+Released as v0.7.24 (tag `v0.7.24`, commit a7b12c5), CI run 48062491471 passed;
+`vcd.exe` SHA-256
+`88a06389d0f4d4acb92a346e2e47316a567226ce21658e84bf7912abb3673b83` (18,765,312
+bytes) and `virus-check-desktop.exe` SHA-256
+`8a063491d8f4a7d8f73eb534a12874a4b17819a0cea9b9a769efb3c46d561245` (29,001,216
+bytes).
