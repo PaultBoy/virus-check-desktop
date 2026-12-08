@@ -515,6 +515,12 @@ pub(crate) fn detonate(
                 .to_string(),
         );
     }
+    if options.memory {
+        caveats.push(
+            "memory capture is not available in the Sandboxie backend yet; use the Windows Sandbox backend"
+                .to_string(),
+        );
+    }
     if let Some(exit_ms) = report.sample_exit_ms {
         caveats.push(super::describe_exit(exit_ms, report.sample_exit_code));
         if super::exited_before_acting(&report) {
@@ -562,6 +568,9 @@ pub(crate) fn detonate(
         dropped,
         dropped_scan: None,
         dropped_scan_error: None,
+        memory_dumps: Vec::new(),
+        memory_scan: None,
+        memory_scan_error: None,
         sample_pid: report.sample_pid,
         sample_exit_ms: report.sample_exit_ms,
         sample_exit_code: report.sample_exit_code,

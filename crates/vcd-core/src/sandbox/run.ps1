@@ -31,6 +31,18 @@ if (Test-Path $durationFile) {
     }
 }
 
+# Memory capture is opt-in (the host writes memory.txt only with --memory) and
+# bounded: large processes and the total cap are skipped with a collection
+# error, never silently.
+$memoryCapture = $false
+$memoryFlag = Join-Path $out 'memory.txt'
+if (Test-Path $memoryFlag) {
+    $memoryCapture = ((Get-Content $memoryFlag -Raw).Trim() -eq '1')
+}
+$memoryTotalCap = 128MB
+$memoryPerProcessCap = 32MB
+$memoryDir = Join-Path $out 'memory'
+
 $state = [ordered]@{
     executed         = $false
     unsupported      = $null
@@ -57,6 +69,7 @@ $state = [ordered]@{
     hash_skipped     = 0
     registry_changed = @()
     persistence      = @()
+    memory           = @()
     collection_errors = @()
     etw_events       = @()
     etw_error        = $null
@@ -75,6 +88,61 @@ function Save-State {
         [IO.File]::WriteAllText($tmp, $json, (New-Object System.Text.UTF8Encoding $false))
         Move-Item -Force -Path $tmp -Destination (Join-Path $out 'result.json')
     } catch { }
+}
+
+function Save-MemoryDumps {
+    if (-not $memoryCapture) { return }
+    New-Item -ItemType Directory -Force -Path $memoryDir | Out-Null
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class VcdMemDump {
+    [DllImport("Dbghelp.dll", SetLastError=true)]
+    public static extern bool MiniDumpWriteDump(IntPtr hProcess, uint processId, IntPtr hFile, uint dumpType, IntPtr exceptionParam, IntPtr userStreamParam, IntPtr callbackParam);
+}
+'@
+    $total = [int64]0
+    foreach ($pidValue in $sampleTree.Keys) {
+        if ($total -ge $memoryTotalCap) {
+            Add-CollectionError 'memory: the total cap was reached'
+            break
+        }
+        $process = Get-Process -Id $pidValue -ErrorAction SilentlyContinue
+        if ($null -eq $process) { continue }
+        if ($process.PrivateMemorySize64 -gt $memoryPerProcessCap) {
+            Add-CollectionError "memory: pid $pidValue skipped, $([int]($process.PrivateMemorySize64 / 1MB)) MB is over the per-process cap"
+            $process.Dispose()
+            continue
+        }
+        $name = if ($process.ProcessName) { $process.ProcessName } else { 'process' }
+        $safe = ($name -replace '[^A-Za-z0-9_.-]', '_')
+        $file = "${pidValue}_${safe}.dmp"
+        $path = Join-Path $memoryDir $file
+        $stream = $null
+        $ok = $false
+        try {
+            $stream = [IO.File]::Create($path)
+            $ok = [VcdMemDump]::MiniDumpWriteDump($process.Handle, [uint32]$pidValue, $stream.SafeFileHandle.DangerousGetHandle(), 2, [IntPtr]::Zero, [IntPtr]::Zero, [IntPtr]::Zero)
+        } finally {
+            if ($null -ne $stream) { $stream.Close() }
+        }
+        $process.Dispose()
+        if (-not $ok) {
+            Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+            Add-CollectionError "memory: pid $pidValue dump failed"
+            continue
+        }
+        $size = [int64]0
+        if (Test-Path -LiteralPath $path) { $size = (Get-Item -LiteralPath $path).Length }
+        if ($size -le 0 -or ($total + $size) -gt $memoryTotalCap) {
+            Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+            Add-CollectionError "memory: pid $pidValue exceeded the total cap"
+            if (($total + $size) -gt $memoryTotalCap) { break }
+            continue
+        }
+        $total += $size
+        $state.memory += [ordered]@{ pid = [int]$pidValue; name = $name; file = $file; size = $size }
+    }
 }
 
 function Snapshot-Files {
@@ -627,6 +695,28 @@ while ((Get-Date) -lt $deadline) {
 
     Start-Sleep -Milliseconds 250
 }
+
+# The sample tree is final when the observation loop ends. Compute it before
+# the memory dump so the dump covers exactly the sample's processes.
+$sampleTree = @{}
+if ($null -ne $state.sample_pid) {
+    $sampleTree[[int]$state.sample_pid] = $true
+    $parentByPid = @{}
+    foreach ($process in $state.processes) {
+        $parentByPid[[int]$process.pid] = [int]$process.parent
+    }
+    $changed = $true
+    while ($changed) {
+        $changed = $false
+        foreach ($entry in $parentByPid.GetEnumerator()) {
+            if ($sampleTree.ContainsKey([int]$entry.Value) -and -not $sampleTree.ContainsKey([int]$entry.Key)) {
+                $sampleTree[[int]$entry.Key] = $true
+                $changed = $true
+            }
+        }
+    }
+}
+Save-MemoryDumps
 Stop-EtwTrace
 
 $state.dns = @(Get-DnsClientCache -ErrorAction SilentlyContinue |
@@ -732,24 +822,6 @@ if ($null -ne $beforeWmi -and $null -ne $afterWmi) {
 # The guest lists every process for context, but a connection or UDP endpoint
 # owned by a system service is not the sample's traffic. Reduce both lists to
 # the sample tree before the final report.
-$sampleTree = @{}
-if ($null -ne $state.sample_pid) {
-    $sampleTree[[int]$state.sample_pid] = $true
-    $parentByPid = @{}
-    foreach ($process in $state.processes) {
-        $parentByPid[[int]$process.pid] = [int]$process.parent
-    }
-    $changed = $true
-    while ($changed) {
-        $changed = $false
-        foreach ($entry in $parentByPid.GetEnumerator()) {
-            if ($sampleTree.ContainsKey([int]$entry.Value) -and -not $sampleTree.ContainsKey([int]$entry.Key)) {
-                $sampleTree[[int]$entry.Key] = $true
-                $changed = $true
-            }
-        }
-    }
-}
 $state.connections = @($state.connections | Where-Object { $sampleTree.ContainsKey([int]$_.pid) })
 $state.udp = @($state.udp | Where-Object { $sampleTree.ContainsKey([int]$_.pid) })
 

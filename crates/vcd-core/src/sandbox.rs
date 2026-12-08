@@ -55,6 +55,9 @@ const MAX_REPORT_ENTRIES: usize = 10_000;
 const MAX_DROPPED_FILES: usize = 10;
 const MAX_DROPPED_BYTES: u64 = 5 * 1024 * 1024;
 const MAX_DROPPED_ENTRIES: usize = 256;
+const MAX_MEMORY_DUMP_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_MEMORY_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_MEMORY_DUMPS: usize = 16;
 
 pub(crate) const FILE_SNAPSHOT_CAVEAT: &str =
     "files are found by a snapshot and are not attributed to a process";
@@ -77,6 +80,9 @@ pub struct DetonateOptions {
     /// telemetry after the sample is done.
     pub timeout: Duration,
     pub network: bool,
+    /// Capture bounded full-memory dumps of the still-running sample tree.
+    /// Off by default: the dumps are large and can contain sensitive data.
+    pub memory: bool,
 }
 
 impl Default for DetonateOptions {
@@ -85,6 +91,7 @@ impl Default for DetonateOptions {
             duration: Duration::from_secs(30),
             timeout: Duration::from_secs(120),
             network: false,
+            memory: false,
         }
     }
 }
@@ -112,6 +119,15 @@ pub struct SandboxProcess {
     /// Milliseconds after the sample started when this process was first seen.
     #[serde(default)]
     pub first_seen_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MemoryDump {
+    pub pid: u32,
+    #[serde(default)]
+    pub name: Option<String>,
+    pub path: PathBuf,
+    pub size: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -307,6 +323,21 @@ pub(crate) struct SandboxReport {
     /// True only when the guest confirmed that real-time protection is off.
     #[serde(default)]
     pub(crate) defender_disabled: Option<bool>,
+    #[serde(default)]
+    pub(crate) memory: TolerantList<GuestMemory>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct GuestMemory {
+    #[serde(default)]
+    pub(crate) pid: u32,
+    #[serde(default)]
+    pub(crate) name: Option<String>,
+    /// Plain file name inside `out/memory`; the host rejects paths.
+    #[serde(default)]
+    pub(crate) file: String,
+    #[serde(default)]
+    pub(crate) size: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -384,6 +415,15 @@ pub struct Detonation {
     pub dropped_scan: Option<DirectoryReport>,
     #[serde(default)]
     pub dropped_scan_error: Option<String>,
+    /// One entry per collected memory dump. The path is host-side; the guest
+    /// only supplies the file name and size.
+    #[serde(default)]
+    pub memory_dumps: Vec<MemoryDump>,
+    /// YARA-X and the other engines over the collected dumps.
+    #[serde(default)]
+    pub memory_scan: Option<DirectoryReport>,
+    #[serde(default)]
+    pub memory_scan_error: Option<String>,
     #[serde(default)]
     pub sample_pid: Option<u32>,
     #[serde(default)]
@@ -685,6 +725,7 @@ pub fn detonate_with(
     };
 
     scan_dropped(&mut detonation);
+    scan_memory_dumps(&mut detonation);
     detonation.behaviors = behavior::analyze_with_connections(
         &detonation.processes,
         detonation.sample_pid,
@@ -863,6 +904,88 @@ fn scan_dropped(detonation: &mut Detonation) {
     detonation.dropped_scan = Some(scanner.scan_paths(&directory, &paths));
 }
 
+/// The guest lists the dumps it wrote; the host keeps only plain file names
+/// under `out/memory`, rechecks each file and enforces the caps again.
+fn collect_memory(directory: &Path, entries: &[GuestMemory]) -> (Vec<MemoryDump>, Vec<String>) {
+    let mut dumps: Vec<MemoryDump> = Vec::new();
+    let mut errors = Vec::new();
+    for entry in entries.iter().take(MAX_MEMORY_DUMPS) {
+        let name = entry.file.as_str();
+        let plain =
+            !name.is_empty() && name != "." && name != ".." && !name.contains(['\\', '/', ':']);
+        if !plain {
+            errors.push(format!("memory: rejected a guest path: {}", entry.file));
+            continue;
+        }
+        let path = directory.join(name);
+        let metadata = match fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) => {
+                errors.push(format!("memory: cannot read {}: {error}", path.display()));
+                continue;
+            }
+        };
+        if !metadata.is_file() || is_reparse_point(&metadata) {
+            errors.push(format!("memory: not a regular file: {}", path.display()));
+            continue;
+        }
+        if metadata.len() > MAX_MEMORY_DUMP_BYTES {
+            errors.push(format!(
+                "memory: {} is over the {} MB dump cap",
+                path.display(),
+                MAX_MEMORY_DUMP_BYTES / (1024 * 1024)
+            ));
+            continue;
+        }
+        let total: u64 = dumps.iter().map(|dump| dump.size).sum();
+        if total.saturating_add(metadata.len()) > MAX_MEMORY_TOTAL_BYTES {
+            errors.push("memory: the total dump cap was reached".to_string());
+            break;
+        }
+        dumps.push(MemoryDump {
+            pid: entry.pid,
+            name: entry.name.clone(),
+            path,
+            size: metadata.len(),
+        });
+    }
+    (dumps, errors)
+}
+
+/// YARA-X and the other local engines over the dumps. The paths were already
+/// validated by `collect_memory`; `is_safe_memory_file` rechecks at scan time.
+fn scan_memory_dumps(detonation: &mut Detonation) {
+    let Some(directory) = detonation
+        .memory_dumps
+        .first()
+        .and_then(|dump| dump.path.parent())
+        .map(Path::to_path_buf)
+    else {
+        return;
+    };
+    let paths: Vec<PathBuf> = detonation
+        .memory_dumps
+        .iter()
+        .filter(|dump| is_safe_memory_file(&dump.path))
+        .map(|dump| dump.path.clone())
+        .collect();
+    if paths.is_empty() {
+        return;
+    }
+    let scanner = crate::scanner::Scanner::with_local_engines(crate::scanner::ScanScope::Tree);
+    detonation.memory_scan = Some(scanner.scan_paths(&directory, &paths));
+}
+
+fn is_safe_memory_file(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .map(|metadata| {
+            metadata.is_file()
+                && !is_reparse_point(&metadata)
+                && metadata.len() <= MAX_MEMORY_DUMP_BYTES
+        })
+        .unwrap_or(false)
+}
+
 /// A file the host is willing to read: a regular file, not a reparse point, and
 /// no larger than the copy limit. Rechecked at scan time, because the guest can
 /// change the entry between the listing and the scan.
@@ -920,6 +1043,9 @@ fn detonate_windows(sample: &Path, options: &DetonateOptions) -> Result<Detonati
         out.join("duration.txt"),
         options.duration.as_secs().to_string(),
     )?;
+    if options.memory {
+        fs::write(out.join("memory.txt"), "1")?;
+    }
     fs::write(harness.join("run.ps1"), RUN_SCRIPT)?;
 
     let wsb = workspace.join("detonation.wsb");
@@ -971,6 +1097,7 @@ fn detonate_windows(sample: &Path, options: &DetonateOptions) -> Result<Detonati
 
     let report = report.unwrap_or_default();
     let dropped = dropped_files(&out.join("dropped"));
+    let (memory_dumps, memory_errors) = collect_memory(&out.join("memory"), &report.memory.items);
     let malformed_file_events = report.file_events.ignored;
     let malformed_processes = report.processes.ignored;
     let malformed_connections = report.connections.ignored;
@@ -1017,6 +1144,14 @@ fn detonate_windows(sample: &Path, options: &DetonateOptions) -> Result<Detonati
             );
         }
     }
+    if !memory_dumps.is_empty() {
+        caveats.push(
+            "memory dumps are written to the run workspace and can contain sensitive data"
+                .to_string(),
+        );
+    }
+    let mut collection_errors = report.collection_errors.items;
+    collection_errors.extend(memory_errors);
 
     Ok(Detonation {
         sample: sample.to_path_buf(),
@@ -1046,7 +1181,7 @@ fn detonate_windows(sample: &Path, options: &DetonateOptions) -> Result<Detonati
         malformed_list_entries,
         registry_changed: report.registry_changed.items,
         persistence: report.persistence.items,
-        collection_errors: report.collection_errors.items,
+        collection_errors,
         behaviors: Vec::new(),
         etw_events: report.etw_events.items,
         etw_error: report.etw_error,
@@ -1055,6 +1190,9 @@ fn detonate_windows(sample: &Path, options: &DetonateOptions) -> Result<Detonati
         dropped,
         dropped_scan: None,
         dropped_scan_error: None,
+        memory_dumps,
+        memory_scan: None,
+        memory_scan_error: None,
         sample_pid: report.sample_pid,
         sample_exit_ms: report.sample_exit_ms,
         sample_exit_code: report.sample_exit_code,
@@ -1157,6 +1295,7 @@ pub(crate) fn read_report(path: &Path) -> Option<SandboxReport> {
     report.copy_errors.items.truncate(MAX_REPORT_ENTRIES);
     report.hash_errors.items.truncate(MAX_REPORT_ENTRIES);
     report.registry_changed.items.truncate(MAX_REPORT_ENTRIES);
+    report.memory.items.truncate(MAX_REPORT_ENTRIES);
     report.etw_events.items.truncate(MAX_REPORT_ENTRIES);
     Some(report)
 }
@@ -1580,6 +1719,54 @@ mod tests {
     }
 
     #[test]
+    fn memory_capture_is_off_by_default() {
+        assert!(!DetonateOptions::default().memory);
+    }
+
+    #[test]
+    fn memory_collection_rejects_guest_paths() {
+        let dir = crate::test_support::TempDir::new("memory-collect");
+        let root = dir.path();
+        fs::create_dir_all(root).expect("create root");
+        fs::write(root.join("123_sample.dmp"), b"dump").expect("write dump");
+        let entries = vec![
+            GuestMemory {
+                pid: 123,
+                name: Some("sample".to_string()),
+                file: "123_sample.dmp".to_string(),
+                size: 4,
+            },
+            GuestMemory {
+                pid: 124,
+                name: None,
+                file: r"..\evil.dmp".to_string(),
+                size: 4,
+            },
+            GuestMemory {
+                pid: 125,
+                name: None,
+                file: "missing.dmp".to_string(),
+                size: 0,
+            },
+        ];
+
+        let (dumps, errors) = collect_memory(root, &entries);
+
+        assert_eq!(dumps.len(), 1, "{errors:?}");
+        assert_eq!(dumps[0].pid, 123);
+        assert_eq!(dumps[0].size, 4);
+        assert_eq!(errors.len(), 2);
+    }
+
+    #[test]
+    fn the_guest_script_captures_memory_only_when_asked() {
+        assert!(RUN_SCRIPT.contains("memory.txt"));
+        assert!(RUN_SCRIPT.contains("Save-MemoryDumps"));
+        assert!(RUN_SCRIPT.contains("memoryPerProcessCap"));
+        assert!(RUN_SCRIPT.contains("memoryTotalCap"));
+    }
+
+    #[test]
     fn a_complete_report_round_trips() {
         let path = report_path("ok");
         fs::write(&path, r#"{"executed":true,"finished":true,"processes":[]}"#)
@@ -1767,6 +1954,9 @@ mod tests {
             dropped: Vec::new(),
             dropped_scan: None,
             dropped_scan_error: None,
+            memory_dumps: Vec::new(),
+            memory_scan: None,
+            memory_scan_error: None,
             sample_pid: None,
             sample_exit_ms: None,
             sample_exit_code: None,

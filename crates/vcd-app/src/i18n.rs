@@ -217,6 +217,13 @@ impl Strings {
         }
     }
 
+    pub fn memory_dumps(&self, files: usize, mb: u64) -> String {
+        match self.lang {
+            Lang::En => format!("memory dumps: {files} ({mb} MB)"),
+            Lang::Es => format!("volcados de memoria: {files} ({mb} MB)"),
+        }
+    }
+
     pub fn network(&self, enabled: bool) -> String {
         match (self.lang, enabled) {
             (Lang::En, true) => "network: enabled".to_string(),
@@ -643,6 +650,20 @@ impl Strings {
         self.pick(
             "virtual machine: the sample cannot touch the real system",
             "máquina virtual: la muestra no puede tocar el sistema real",
+        )
+    }
+
+    pub fn memory_capture(&self) -> &'static str {
+        self.pick(
+            "Capture memory of the running sample tree (slower)",
+            "Capturar memoria del árbol de la muestra en ejecución (más lento)",
+        )
+    }
+
+    pub fn memory_hint(&self) -> &'static str {
+        self.pick(
+            "Memory dumps stay in the run workspace and can contain sensitive data; large processes are skipped.",
+            "Los volcados quedan en el workspace de la corrida y pueden contener datos sensibles; los procesos grandes se omiten.",
         )
     }
 

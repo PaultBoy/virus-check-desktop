@@ -193,6 +193,7 @@ struct App {
     sandboxie_retry: Option<std::time::Instant>,
     notice_check: Option<std::time::Instant>,
     elevated_setup_launched: bool,
+    memory_capture: bool,
 }
 
 impl App {
@@ -260,6 +261,7 @@ impl App {
             sandboxie_retry: None,
             notice_check: None,
             elevated_setup_launched: false,
+            memory_capture: false,
         };
 
         app.show_clamav_prompt = !app.clamav.available();
@@ -462,8 +464,11 @@ impl App {
         let path = self.files[index].target.clone();
         self.clear_detonation();
         self.detonating = true;
-        self.worker
-            .send(Command::Detonate(path, DetonateOptions::default(), backend));
+        let options = DetonateOptions {
+            memory: self.memory_capture,
+            ..Default::default()
+        };
+        self.worker.send(Command::Detonate(path, options, backend));
     }
 
     /// Backend choice for detonation, shown over the window when the sample is
@@ -499,6 +504,7 @@ impl App {
         let mut close = false;
         let mut enable = false;
         let mut install = false;
+        let mut memory = self.memory_capture;
 
         egui::Modal::new(egui::Id::new("sandbox_prompt")).show(ctx, |ui| {
             ui.set_max_width(520.0);
@@ -525,6 +531,9 @@ impl App {
                     ui.label(self.strings.installing_sandboxie());
                 });
             } else {
+                ui.checkbox(&mut memory, self.strings.memory_capture());
+                ui.label(RichText::new(self.strings.memory_hint()).weak());
+                ui.add_space(6.0);
                 if backends.is_empty() {
                     let message = if supports_vm {
                         self.strings.no_backend_pro()
@@ -577,6 +586,8 @@ impl App {
                 }
             }
         });
+
+        self.memory_capture = memory;
 
         if !detonating && !installing && ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
             close = true;
@@ -1409,6 +1420,58 @@ fn render_detonation(
                         None => format!("  (not scanned) {}", path.display()),
                     };
                     ui.label(RichText::new(label).monospace().weak());
+                }
+            }
+        }
+    }
+
+    if !detonation.memory_dumps.is_empty() {
+        let total: u64 = detonation.memory_dumps.iter().map(|dump| dump.size).sum();
+        ui.label(strings.memory_dumps(detonation.memory_dumps.len(), total / (1024 * 1024)));
+        for dump in &detonation.memory_dumps {
+            let name = dump
+                .name
+                .clone()
+                .unwrap_or_else(|| format!("pid {}", dump.pid));
+            match detonation
+                .memory_scan
+                .as_ref()
+                .and_then(|report| report.files.iter().find(|file| file.target == dump.path))
+            {
+                Some(scan) => {
+                    ui.label(
+                        RichText::new(format!(
+                            "  {}  {}  {} ({} MB)",
+                            scan.verdict.label(),
+                            shorten(&scan.hashes.sha256, 16),
+                            name,
+                            dump.size / (1024 * 1024)
+                        ))
+                        .monospace()
+                        .color(verdict_color(scan.verdict)),
+                    );
+                    for engine in &scan.engines {
+                        for detection in &engine.detections {
+                            ui.label(
+                                RichText::new(format!(
+                                    "      {}: {}",
+                                    engine.engine, detection.detail
+                                ))
+                                .monospace()
+                                .weak(),
+                            );
+                        }
+                    }
+                }
+                None => {
+                    ui.label(
+                        RichText::new(format!(
+                            "  (not scanned) {name} ({} MB)",
+                            dump.size / (1024 * 1024)
+                        ))
+                        .monospace()
+                        .weak(),
+                    );
                 }
             }
         }
