@@ -531,5 +531,10 @@ it, so no dialog appears; a sample that listens is covered by the same setting.
 Live run with the same probe: 50.6 s, executed=true, jailed=true, sample exit
 4,090 ms, sink answered wpad.mshome.net and example.com, no collection
 warnings. 245 core tests (2 ignored), 9 app tests, fmt and clippy clean.
-Released as v0.9.3. Confirmed by the operator: no allow dialog appeared in the
+Released as v0.9.3 (tag `v0.9.3`, commit d04710e), CI run 48148994070 passed;
+`vcd.exe` SHA-256
+`64e9ba8aaf72abb8b639132eae5a4fdbbf7a6c37e55b2a88dbd2b27207aa88fa` (18,838,016
+bytes) and `virus-check-desktop.exe` SHA-256
+`89dc0638fc5bef8360d95e4426e81fb0db42c5fb0497f08f2b5064f3ce13198f` (29,085,696
+bytes). Confirmed by the operator: no allow dialog appeared in the
 jailed run after the fix.
