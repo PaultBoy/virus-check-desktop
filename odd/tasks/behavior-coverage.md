@@ -449,3 +449,14 @@ fmt and clippy clean. Released as v0.8.0 (tag `v0.8.0`, commit cb7ae7a), CI run
 bytes) and `virus-check-desktop.exe` SHA-256
 `8757c857c9793804d5dfb30c117795fc6ca9b049d96617773bfecd93ec098576` (29,065,216
 bytes).
+
+L23. Native review of v0.7.29..HEAD (12 files, 542 lines, high risk): consent
+granted, transaction `review-b8e09410a0ffbba3` started. The OpenCode relay
+refused all four lenses with `relay_unavailable`; the slots were recorded
+unachievable and STATUS stopped with `unachievable_lens_slot`, so no native
+approval exists. The manual review found one gap: when memory was requested but
+no dump was collected (the sample had exited or every process exceeded the
+caps), the report said nothing; it now states that. No other defects: the host
+revalidates plain names, reparse points and caps; limits are 32 MB per process
+and 128 MB per run; Sandboxie keeps its explicit caveat. 243 core tests (2
+ignored), 9 app tests, fmt and clippy clean. Released as v0.8.1.

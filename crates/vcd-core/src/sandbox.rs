@@ -1149,6 +1149,11 @@ fn detonate_windows(sample: &Path, options: &DetonateOptions) -> Result<Detonati
             "memory dumps are written to the run workspace and can contain sensitive data"
                 .to_string(),
         );
+    } else if options.memory {
+        caveats.push(
+            "memory capture was requested but no dump was collected; the sample tree had exited or exceeded the caps"
+                .to_string(),
+        );
     }
     let mut collection_errors = report.collection_errors.items;
     collection_errors.extend(memory_errors);
