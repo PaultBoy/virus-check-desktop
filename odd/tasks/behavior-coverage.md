@@ -76,6 +76,8 @@ S9. Sandboxie silences its MSI notification (SBIE2194) without enabling
 | Credential access | T1003.001 | LSASS dump | command line | command line | behavior tests | yes |
 | Credential access | T1003.002 | SAM/registry hive | command line | command line | behavior tests | yes |
 | Credential access | T1003.003 | NTDS extraction | command line | command line | behavior tests | yes |
+| Credential access | T1555.003 | browser profile path + password artifact | command line | command line | behavior tests | yes |
+| Credential access | T1555.004 | `vaultcmd /listcreds` | command line | command line | behavior tests | yes |
 | Execution | T1059.001 | encoded PowerShell | command line | command line | behavior tests | yes |
 | Execution | T1218.005 | mshta | command line | command line | behavior tests | yes |
 | Execution | T1218.010 | regsvr32 | command line | command line | behavior tests | yes |
@@ -263,3 +265,11 @@ passed; `vcd.exe` SHA-256
 bytes) and `virus-check-desktop.exe` SHA-256
 `944bdebad69a0826d3ab1dbd9b8d2cd7a326c550966e7a983ea7153285ed5b5f` (28,986,368
 bytes).
+
+L12. Phase 2, credentials (0.7.22). A browser profile path (Chrome, Edge, Brave,
+Firefox, Opera, Vivaldi) together with a password artifact (`Login Data`,
+`Cookies`, `Web Data`, `Local State`, `logins.json`, `key4.db`, `places.sqlite`)
+maps to T1555.003; `vaultcmd /listcreds` maps to T1555.004. The UI category is
+Credentials. The probe exercises the Chrome store end to end; `vaultcmd` is
+short-lived and unit-tested. 232 core tests (2 ignored), 9 app tests, fmt and
+clippy clean. Released as v0.7.22.

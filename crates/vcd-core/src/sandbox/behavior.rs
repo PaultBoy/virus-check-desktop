@@ -697,6 +697,45 @@ fn command_lines(
                 detail.clone(),
             );
         }
+        let browser_store = [
+            "\\google\\chrome\\user data\\",
+            "\\microsoft\\edge\\user data\\",
+            "\\bravesoftware\\brave-browser\\user data\\",
+            "\\mozilla\\firefox\\profiles\\",
+            "\\opera software\\",
+            "\\vivaldi\\user data\\",
+        ]
+        .iter()
+        .any(|path| lower.contains(path));
+        let browser_artifact = [
+            "login data",
+            "cookies",
+            "web data",
+            "local state",
+            "logins.json",
+            "key4.db",
+            "places.sqlite",
+        ]
+        .iter()
+        .any(|name| lower.contains(name));
+        if browser_store && browser_artifact {
+            push(
+                findings,
+                seen,
+                "T1555.003",
+                "Browser credential store",
+                detail.clone(),
+            );
+        }
+        if name == "vaultcmd.exe" && (lower.contains("/list") || lower.contains("/listcreds")) {
+            push(
+                findings,
+                seen,
+                "T1555.004",
+                "Credential Manager enumeration",
+                detail.clone(),
+            );
+        }
 
         // Defense evasion.
         let exclusion = is_powershell(&name)
@@ -2748,6 +2787,53 @@ mod tests {
 
         assert_eq!(techniques(&findings), vec!["T1562.001"]);
         assert_eq!(findings[0].title, "Defender exclusion key");
+    }
+
+    #[test]
+    fn browser_and_credential_manager_theft_are_described() {
+        let processes = vec![
+            process(100, 0, "sample.exe", None),
+            process(
+                101,
+                100,
+                "powershell.exe",
+                Some(
+                    r#"powershell -c Copy-Item "$env:LOCALAPPDATA\Google\Chrome\User Data\Default\Login Data" C:\Users\a\AppData\Local\Temp\ld"#,
+                ),
+            ),
+            process(
+                102,
+                100,
+                "vaultcmd.exe",
+                Some(r#"vaultcmd /listcreds:"Windows Credentials""#),
+            ),
+        ];
+
+        let findings = analyze(&processes, Some(100), &[], &[], &[], &[]);
+        let techniques = techniques(&findings);
+
+        assert!(techniques.contains(&"T1555.003"), "{findings:?}");
+        assert!(techniques.contains(&"T1555.004"), "{findings:?}");
+    }
+
+    #[test]
+    fn browser_preferences_are_not_a_password_store() {
+        let processes = vec![
+            process(100, 0, "sample.exe", None),
+            process(
+                101,
+                100,
+                "powershell.exe",
+                Some(
+                    r#"powershell -c Copy-Item "C:\Users\a\AppData\Local\Google\Chrome\User Data\Default\Preferences" C:\Users\a\AppData\Local\Temp\p"#,
+                ),
+            ),
+            process(102, 100, "vaultcmd.exe", Some("vaultcmd /?")),
+        ];
+
+        let findings = analyze(&processes, Some(100), &[], &[], &[], &[]);
+
+        assert!(findings.is_empty(), "{findings:?}");
     }
 
     #[test]

@@ -273,7 +273,7 @@ impl Strings {
     }
 
     pub fn behavior_category(&self, technique: &str) -> &'static str {
-        let (en, es) = if technique.starts_with("T1003") {
+        let (en, es) = if technique.starts_with("T1003") || technique.starts_with("T1555") {
             ("Credentials", "Credenciales")
         } else if technique.starts_with("T1562")
             || technique.starts_with("T1490")
@@ -374,6 +374,14 @@ impl Strings {
             "T1003.003" => (
                 "tried to extract the NTDS database",
                 "intentó extraer la base de datos NTDS",
+            ),
+            "T1555.003" => (
+                "read or copied a browser password store",
+                "leyó o copió el almacén de contraseñas del navegador",
+            ),
+            "T1555.004" => (
+                "enumerated Windows Credential Manager",
+                "enumeró el Administrador de credenciales de Windows",
             ),
             "T1562.001" => (
                 "tried to disable security protections",
@@ -748,6 +756,8 @@ mod tests {
             "T1003.001",
             "T1003.002",
             "T1003.003",
+            "T1555.003",
+            "T1555.004",
             "T1562.001",
             "T1562.002",
             "T1562.004",

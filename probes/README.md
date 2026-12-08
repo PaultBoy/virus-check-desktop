@@ -19,6 +19,8 @@ vcd detonate probes\benign-probe.cmd --backend sandboxie --json
 | T1014 | dropped `vcd-probe.sys` |
 | T1059.001 | encoded PowerShell command line |
 | T1059.005 | `wscript.exe` running a script from `%TEMP%` |
+| T1555.003 | `Copy-Item` of a Chrome `Login Data` store |
+| T1555.004 | `vaultcmd /listcreds` (short-lived) |
 | T1562.001 | `net stop WinDefend`; the Defender `Exclusions\Paths` key may be blocked |
 | T1562.002 | `auditpol /clear` and `wevtutil sl Security /e:false` (short-lived) |
 | T1562.004 | `netsh advfirewall set allprofiles state off` (short-lived) |
