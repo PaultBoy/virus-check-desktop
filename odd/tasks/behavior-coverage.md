@@ -284,4 +284,9 @@ of `config\SAM|SYSTEM|SECURITY` and `NTDS\ntds.dit` were not described; only
 `reg save` and `ntdsutil` were. A path-boundary rule now names the hive copies,
 and `config\systemprofile` stays silent. Chrome/Edge Beta and Dev, Chromium and
 Firefox `key3.db` were added to the browser stores. 232 core tests (2 ignored),
-9 app tests, fmt and clippy clean. Released as v0.7.23.
+9 app tests, fmt and clippy clean. Released as v0.7.23 (tag `v0.7.23`, commit
+f854934), CI run 48057937627 passed; `vcd.exe` SHA-256
+`ddb97a0345b1451654eb3b61b194686598a0f67a2087e2cfac838c8143fc091e` (18,756,608
+bytes) and `virus-check-desktop.exe` SHA-256
+`e9cd5f3af602ec9f6069d54a0ddb4fbce2b4105e3f92a73151318cf24e8c839c` (28,990,976
+bytes).
