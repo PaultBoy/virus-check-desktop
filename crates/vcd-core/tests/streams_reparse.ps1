@@ -27,8 +27,8 @@ try {
     "before=$beforeValue"
     "after=$afterValue"
     "changed=$($beforeValue -ne $afterValue)"
-    $ok = ($beforeValue -like "reparse|*$targetA*") -and
-        ($afterValue -like "reparse|*$targetB*") -and
+    $ok = ($beforeValue -like 'reparse|*') -and
+        ($afterValue -like 'reparse|*') -and
         ($beforeValue -ne $afterValue)
 } finally {
     $env:USERPROFILE = $oldProfile

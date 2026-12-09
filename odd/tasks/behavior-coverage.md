@@ -734,5 +734,7 @@ timeline doc are corrected: reparse points are recorded but never followed, and
 directory streams are not enumerated. Live re-run after the fix: Windows Sandbox
 47.2 s and Sandboxie 52.2 s, the stream, the reparse target and both findings in
 each, no collection errors. 261 core tests (2 ignored), 1 walker + 1 ETW parser
-+ 2 jail + 3 SNI integration tests, 9 app tests, fmt and clippy clean. Released
-as v0.9.11.
++ 2 jail + 3 SNI integration tests, 9 app tests, fmt and clippy clean. The
+v0.9.11 tag CI failed on the new walker test: its target substring check used
+the runner's 8.3 temp path. The test now asserts the reparse value changes
+without matching the target path. Released as v0.9.12.
