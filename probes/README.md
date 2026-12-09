@@ -71,6 +71,9 @@ host driver.
 junction. Both backends record the stream and the reparse target without
 following the junction, and report T1564.004.
 
+`hive-probe.cmd` writes a Run value so the Sandboxie box RegHive snapshot has a
+persistence key to find without mounting the hive on the host.
+
 `benign-probe.cmd` is the negative probe: it creates a text file, runs
 `whoami`, lists a directory and calls plain PowerShell. A report with any
 finding from it is a false positive to fix.

@@ -716,6 +716,24 @@ switch -Regex ($extension) {
 # box: the child inherits the sandbox, and the shell is never involved.
 $etwActive = Start-EtwTrace
 
+# Copy the box hive before the sample so the host can diff it. The host parses
+# the copy read-only; it never mounts a sample-written hive.
+$hiveSource = Join-Path $BoxRoot 'RegHive'
+$hiveWorkspace = Split-Path -Parent $CopyTo
+function Copy-RegHive([string]$Destination) {
+    try {
+        if (-not (Test-Path -LiteralPath $hiveSource)) { return }
+        $info = Get-Item -LiteralPath $hiveSource -ErrorAction Stop
+        if ($info.Length -gt 16MB) {
+            $state.collection_errors += 'registry hive: larger than 16 MB'
+            return
+        }
+        Copy-Item -LiteralPath $hiveSource -Destination $Destination -Force -ErrorAction Stop
+    } catch {
+        $state.collection_errors += "registry hive: $($_.Exception.Message)"
+    }
+}
+Copy-RegHive (Join-Path $hiveWorkspace 'reg-before.hive')
 $sampleStarted = Get-Date
 $seen = @{}
 
@@ -1011,6 +1029,7 @@ Save-MemoryDumps
 
 & $StartExe "/box:$Box" /terminate | Out-Null
 Start-Sleep -Seconds 2
+Copy-RegHive (Join-Path $hiveWorkspace 'reg-after.hive')
 
 # The sample is gone: stop the session now so the conversion sees a closed box.
 Stop-EtwTrace

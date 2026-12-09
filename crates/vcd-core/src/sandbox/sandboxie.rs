@@ -499,6 +499,25 @@ pub(crate) fn detonate(
         + report.hash_errors.ignored;
     let malformed_etw_events = report.etw_events.ignored;
 
+    let mut registry_changed = report.registry_changed.items.clone();
+    let hive_before = super::hive::persistence_values(&workspace.join("reg-before.hive"));
+    let hive_after = super::hive::persistence_values(&workspace.join("reg-after.hive"));
+    let hive_caveat = match hive_after {
+        Ok(after) => {
+            let before = hive_before.unwrap_or_default();
+            for (path, hash) in after {
+                if before.get(&path) != Some(&hash) {
+                    registry_changed.push(path);
+                }
+            }
+            Some(
+                "the box RegHive is copied to the run workspace and parsed read-only; it can contain sensitive data"
+                    .to_string(),
+            )
+        }
+        Err(error) => Some(format!("the box RegHive could not be parsed: {error}")),
+    };
+
     let network_caveat = if options.network && !options.network_jail {
         "direct network allowed for the sandbox (AllowNetworkAccess)"
     } else {
@@ -507,7 +526,7 @@ pub(crate) fn detonate(
     let mut caveats = vec![
         "Sandboxie shares the Windows kernel: it is a sandbox, not a virtual machine".to_string(),
         network_caveat.to_string(),
-        "registry writes are virtualized into the box's RegHive; the report names the HKCU keys and values the trace saw".to_string(),
+        "registry writes are virtualized into the box's RegHive; the report names the HKCU/HKLM keys and values the trace or the box hive snapshot saw".to_string(),
         "services, scheduled tasks and WMI subscriptions are host-level and are not attributed by this backend".to_string(),
         "reparse points inside the box are recorded but not followed; a file behind one is not reported or copied".to_string(),
         super::POLLING_CAVEAT.to_string(),
@@ -516,6 +535,9 @@ pub(crate) fn detonate(
             paths.box_root.display()
         ),
     ];
+    if let Some(caveat) = hive_caveat {
+        caveats.push(caveat);
+    }
     if report.processes.is_empty() {
         caveats.push(
             "no process could be tied to the sample; absence of behaviour is not proof of safety"
@@ -580,7 +602,7 @@ pub(crate) fn detonate(
         copy_skipped: report.copy_skipped,
         hash_skipped: report.hash_skipped,
         malformed_list_entries,
-        registry_changed: report.registry_changed.items,
+        registry_changed,
         persistence: report.persistence.items,
         collection_errors,
         behaviors: Vec::new(),
@@ -692,6 +714,14 @@ fn cmd_launcher_would_expand(sample: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_watcher_copies_the_box_hive_before_and_after() {
+        assert!(WATCH_SCRIPT.contains("Copy-RegHive"));
+        assert!(WATCH_SCRIPT.contains("reg-before.hive"));
+        assert!(WATCH_SCRIPT.contains("reg-after.hive"));
+        assert!(WATCH_SCRIPT.contains("16MB"));
+    }
 
     #[test]
     fn the_watcher_records_streams_and_reparse_points() {

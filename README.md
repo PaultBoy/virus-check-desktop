@@ -133,7 +133,8 @@ What each backend can attribute to the sample:
 | process tree and command lines | guest snapshot + ETW | host snapshot + ETW |
 | image loaded from a user-writable folder | ETW | ETW (elevated helper) |
 | files created, modified and deleted | guest snapshot + ETW | box diff + ETW |
-| registry keys (Run, services, Defender, AppInit, LSA) | ETW + snapshot | ETW (box hive mapped back) |
+| registry keys (Run, services, Defender, AppInit, LSA) | ETW + snapshot | ETW (box hive mapped back) + box RegHive parsed read-only |
+| box registry persistence (Run/AppInit/Winlogon) | guest snapshot | box RegHive parsed read-only, never mounted |
 | services, scheduled tasks, WMI subscriptions | guest snapshots | host-level, not attributed |
 | kernel driver load | Kernel-PnP/CodeIntegrity ETW | shared kernel, not attributed |
 | alternate data streams and reparse points | guest snapshot: named streams and targets, never followed | box diff: named streams and targets, never followed |

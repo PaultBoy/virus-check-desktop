@@ -79,10 +79,18 @@ driver loads: a boxed driver is a host driver.
 S14. ADS and reparse points: both backends walk the file tree without following
 reparse points and record a reparse point created or modified with its target.
 Created or modified regular files have every named stream recorded as
-path|name|size; a named stream other than Zone.Identifier and a created reparse
-point are T1564.004 findings. A created or modified reparse point and a named
-stream other than Zone.Identifier are T1564.004 findings. The host never reads
-or copies through a reparse point. Directory streams are not enumerated.
+path|name|size; a named stream other than Zone.Identifier and a created or
+modified reparse point are T1564.004 findings. The host never reads or copies
+through a reparse point. Directory streams are not enumerated.
+
+S15. Sandboxie box registry: the watcher copies the box RegHive before the
+sample when it exists and after the box is terminated; the host parses the copy
+read-only with nt-hive and never mounts it. The file is capped at 16 MB and
+stays in the run workspace (it can contain sensitive data). Only the
+Run/RunOnce/RunServices keys and the AppInit/Load/Run and Winlogon values are
+read from the `user\current` and `machine\software` wrappers; a before/after
+diff adds the changed values to registry_changed as HKCU/HKLM paths, where the
+behavior rules report them as snapshot findings.
 
 ## Tasks
 
@@ -104,6 +112,7 @@ or copies through a reparse point. Directory streams are not enumerated.
 - T12d Review of T12/T12.3 and sink hardening. S12. Done (0.9.5): readiness gate (no block without a listening sink), EDNS0-clean responses, malformed network_dns counted, DGA caveat, connections wording; a direct harness now covers the real sink failure path.
 - T13 Driver load evidence. S13. Done (0.9.8, corrected 0.9.9): Kernel-PnP 213 with status, CodeIntegrity kernel events via FileNameBuffer, `.sys` gate, T1014 load/attempt/policy; the live probe reported the drop and the failed load attempt.
 - T14 ADS and reparse points. S14. Done (0.9.10, corrected 0.9.14): both snapshots walk without following reparse points, record streams and reparse targets, and the T1564.004 rule flags non-Zone.Identifier streams (including names with `|`) and created or retargeted reparse points; live runs captured both in Windows Sandbox and Sandboxie.
+- T15 Box RegHive read-only. S15. Done (0.9.15): the watcher copies the box hive and the host parses it with nt-hive without mounting it; the Run probe appears as a snapshot finding; a 16 MB cap and the read-only caveat apply.
 
 ## Coverage matrix
 
@@ -180,7 +189,7 @@ keeps only what it can attribute safely.
 | Bounded memory dump + YARA-X | guest script over the tree: implemented, 64/128 MB caps, scanned | host watcher over boxed PIDs: implemented, same caps and scan | done both |
 | Guest network jail + DNS/SNI sink | guest firewall, DNS sink after readiness and a loopback TLS listener on 443, no host egress | box-scoped NetworkAccess default-deny and UDP 53 block; no sink (shared host resolver) | done (T12, T12b, T12c) |
 | Driver load ETW | Kernel-PnP/CodeIntegrity inside the guest: done | not planned: a boxed driver is a host driver | done WS / not planned SBX |
-| Box RegHive snapshot | not needed: the guest snapshot covers it | elevated helper loads the box hive | pending |
+| Box RegHive snapshot | not needed: the guest snapshot covers it | host parses the copied hive read-only and diffs the persistence keys | done SBX (read-only) |
 | ADS and reparse points | manual walker records named streams on files and reparse targets without following; T1564.004 | box diff records the same without following | done both (directory ADS not covered) |
 | Multiple runs and anti-evasion profiles | host orchestration | host orchestration | later | These are candidates, not promises.
 
@@ -761,3 +770,19 @@ entry after the control is visible fails; it also checks that `out.txt` and
 `output` survive the exact-directory exclusion and the `out`/`payload` children
 do not. Same-target delete/recreate, the 200-entry/10-finding caps and the
 silent per-entry skip stay documented. No binary change.
+
+L38. T15, box RegHive read-only (0.9.15). The watcher copies RegHive before the
+sample when it exists and after the box is terminated; the host parses the copy
+with nt-hive (GPL-2.0-or-later, matching the project), never mounts it, caps it
+at 16 MB and keeps it in the workspace with a sensitivity caveat. The box hive
+root has `user\current` and `machine\software` wrappers with original case, so
+the key lookup is case-insensitive. The parser reads only the Run/RunOnce/
+RunServices keys and the AppInit/Load/Run and Winlogon values, hashes the data
+and diffs the before/after copies into registry_changed as HKCU/HKLM paths.
+Live probe (`probes/hive-probe.cmd`): 48.3 s, registry_changed contains
+HKCU\Software\Microsoft\Windows\CurrentVersion\Run\VcdHiveProbe and the finding
+"Run/RunOnce registry key ... (snapshot)"; the ETW was in polling mode, so the
+hive was the only source; the after hive is 32 KB and the before is absent when
+the box hive is first created by a write. 264 core tests (3 ignored: two manual
+ClamAV and the live hive), 1 walker + 1 ETW parser + 2 jail + 3 SNI integration
+tests, 9 app tests, fmt and clippy clean. Released as v0.9.15.

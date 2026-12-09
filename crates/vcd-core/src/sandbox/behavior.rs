@@ -3653,6 +3653,20 @@ mod tests {
     }
 
     #[test]
+    fn a_box_hive_run_key_is_a_snapshot_finding() {
+        let processes = vec![process(100, 0, "sample.exe", None)];
+        let changes =
+            vec![r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run\VcdHiveProbe".to_string()];
+        let findings = analyze(&processes, Some(100), &[], &changes, &[], &[]);
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.title == "Run/RunOnce registry key"
+                    && finding.detail.contains("(snapshot)"))
+        );
+    }
+
+    #[test]
     fn a_driver_loaded_from_a_user_folder_is_observed() {
         let processes = vec![process(100, 0, "sample.exe", None)];
         let events = vec![

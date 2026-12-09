@@ -27,6 +27,7 @@ use crate::report::DirectoryReport;
 
 mod behavior;
 mod capabilities;
+mod hive;
 mod sandboxie;
 mod sandboxie_install;
 
