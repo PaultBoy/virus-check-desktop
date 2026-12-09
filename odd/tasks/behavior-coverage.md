@@ -80,8 +80,9 @@ S14. ADS and reparse points: both backends walk the file tree without following
 reparse points and record a reparse point created or modified with its target.
 Created or modified regular files have every named stream recorded as
 path|name|size; a named stream other than Zone.Identifier and a created reparse
-point are T1564.004 findings. The host never reads or copies through a reparse
-point. Directory streams are not enumerated.
+point are T1564.004 findings. A created or modified reparse point and a named
+stream other than Zone.Identifier are T1564.004 findings. The host never reads
+or copies through a reparse point. Directory streams are not enumerated.
 
 ## Tasks
 
@@ -102,7 +103,7 @@ point. Directory streams are not enumerated.
 - T12c Sandboxie default-deny and DNS block. S12. Done (0.9.4): box-scoped `NetworkAccess=*,Block` by default and the BlockDNS template with `--net-jail`; TCP and direct UDP 53 blocked live, `--network` restores access, host resolver remains a caveat.
 - T12d Review of T12/T12.3 and sink hardening. S12. Done (0.9.5): readiness gate (no block without a listening sink), EDNS0-clean responses, malformed network_dns counted, DGA caveat, connections wording; a direct harness now covers the real sink failure path.
 - T13 Driver load evidence. S13. Done (0.9.8, corrected 0.9.9): Kernel-PnP 213 with status, CodeIntegrity kernel events via FileNameBuffer, `.sys` gate, T1014 load/attempt/policy; the live probe reported the drop and the failed load attempt.
-- T14 ADS and reparse points. S14. Done (0.9.10, corrected 0.9.11): both snapshots walk without following reparse points, record streams and reparse targets, and the T1564.004 rule flags non-Zone.Identifier streams (including names with `|`) and created or retargeted reparse points; live runs captured both in Windows Sandbox and Sandboxie.
+- T14 ADS and reparse points. S14. Done (0.9.10, corrected 0.9.14): both snapshots walk without following reparse points, record streams and reparse targets, and the T1564.004 rule flags non-Zone.Identifier streams (including names with `|`) and created or retargeted reparse points; live runs captured both in Windows Sandbox and Sandboxie.
 
 ## Coverage matrix
 
@@ -749,3 +750,14 @@ when the runner cannot see it. Released as v0.9.14 (tag `v0.9.14`, commit
 bytes) and `virus-check-desktop.exe` SHA-256
 `a8276fa618ec8e16aaa0bf4797d0ec80f9cd151944722caebd9c5f2340e7804f` (29,132,800
 bytes).
+
+L37. Review of the T14 fixes (0.9.11-0.9.14). The independent verifier found no
+blockers: a stream name with `|` is parsed between the first and last
+separator, only the exact Zone.Identifier is exempt, a retargeted reparse is a
+modification in both snapshots, the walkers skip vanished entries, and the live
+artifacts match the reported stream and target. The walker test now seeds a
+control file: a runner that cannot see the fixture skips, but a missing reparse
+entry after the control is visible fails; it also checks that `out.txt` and
+`output` survive the exact-directory exclusion and the `out`/`payload` children
+do not. Same-target delete/recreate, the 200-entry/10-finding caps and the
+silent per-entry skip stay documented. No binary change.

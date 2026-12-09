@@ -21,28 +21,44 @@ try {
         $skip = 'junction-unsupported'
     } else {
         $env:USERPROFILE = $fixture
-        $out = Join-Path $fixture 'out-missing'
-        $payload = Join-Path $fixture 'payload-missing'
+        $out = Join-Path $fixture 'out'
+        $payload = Join-Path $fixture 'payload'
+        New-Item -ItemType Directory -Force $out, $payload | Out-Null
+        'child' | Set-Content -LiteralPath (Join-Path $out 'child.txt')
+        'child' | Set-Content -LiteralPath (Join-Path $payload 'child.txt')
+        'keep' | Set-Content -LiteralPath (Join-Path $fixture 'out.txt')
+        'keep' | Set-Content -LiteralPath (Join-Path $fixture 'output')
+        'control' | Set-Content -LiteralPath (Join-Path $fixture 'vcd-control.txt')
         Invoke-Expression $func
         $before = Snapshot-Files
-        $beforeKey = @($before.Keys | Where-Object { $_ -like '*vcd-junction' } | Select-Object -First 1)
+        $keys = @($before.Keys)
+        $controlSeen = @($keys | Where-Object { $_ -like '*vcd-control.txt' }).Count -gt 0
+        $outSeen = @($keys | Where-Object { $_ -like '*\out.txt' }).Count -gt 0
+        $outputSeen = @($keys | Where-Object { $_ -like '*\output' }).Count -gt 0
+        $outChild = @($keys | Where-Object { $_ -like '*\out\child.txt' }).Count -gt 0
+        $payloadChild = @($keys | Where-Object { $_ -like '*\payload\child.txt' }).Count -gt 0
+        $beforeKey = @($keys | Where-Object { $_ -like '*vcd-junction' } | Select-Object -First 1)
         $beforeValue = if ($beforeKey.Count -gt 0) { [string]$before[$beforeKey[0]] } else { '' }
         cmd /c rmdir "$junction" | Out-Null
         cmd /c mklink /J "$junction" "$targetB" | Out-Null
         $after = Snapshot-Files
         $afterKey = @($after.Keys | Where-Object { $_ -like '*vcd-junction' } | Select-Object -First 1)
         $afterValue = if ($afterKey.Count -gt 0) { [string]$after[$afterKey[0]] } else { '' }
+        "control=$controlSeen out_txt=$outSeen output=$outputSeen out_child=$outChild payload_child=$payloadChild"
         "before_keys=$($beforeKey.Count)"
         "after_keys=$($afterKey.Count)"
         "before=$beforeValue"
         "after=$afterValue"
         "changed=$($beforeValue -ne $afterValue)"
-        if (-not $beforeValue -or -not $afterValue) {
+        if (-not $controlSeen) {
             $skip = 'walker-cannot-see-fixture'
+        } elseif (-not $beforeValue -or -not $afterValue) {
+            $ok = $false
         } else {
             $ok = ($beforeValue -like 'reparse|*') -and
                 ($afterValue -like 'reparse|*') -and
-                ($beforeValue -ne $afterValue)
+                ($beforeValue -ne $afterValue) -and
+                $outSeen -and $outputSeen -and (-not $outChild) -and (-not $payloadChild)
         }
     }
 } finally {
