@@ -87,10 +87,14 @@ S15. Sandboxie box registry: the watcher copies the box RegHive before the
 sample when it exists and after the box is terminated; the host parses the copy
 read-only with nt-hive and never mounts it. The file is capped at 16 MB and
 stays in the run workspace (it can contain sensitive data). Only the
-Run/RunOnce/RunServices keys and the AppInit/Load/Run and Winlogon values are
-read from the `user\current` and `machine\software` wrappers; a before/after
-diff adds the changed values to registry_changed as HKCU/HKLM paths, where the
-behavior rules report them as snapshot findings.
+Run/RunOnce and Policies\Explorer\Run keys and the AppInit/Load/Run and
+Winlogon values (Shell, Userinit, Taskman, AppSetup) are read from the
+`user\current` and `machine\software` wrappers; the Windows 9x RunServices keys
+are not read. A before/after diff adds the changed values to registry_changed as
+HKCU/HKLM paths, where the behavior rules report them as snapshot findings. A
+missing after-hive is not an error; a before-copy failure is reported because
+every value then counts as changed. A malformed hive is rejected and a parser
+panic is contained, so hostile input cannot crash the detonation.
 
 ## Tasks
 
@@ -112,7 +116,7 @@ behavior rules report them as snapshot findings.
 - T12d Review of T12/T12.3 and sink hardening. S12. Done (0.9.5): readiness gate (no block without a listening sink), EDNS0-clean responses, malformed network_dns counted, DGA caveat, connections wording; a direct harness now covers the real sink failure path.
 - T13 Driver load evidence. S13. Done (0.9.8, corrected 0.9.9): Kernel-PnP 213 with status, CodeIntegrity kernel events via FileNameBuffer, `.sys` gate, T1014 load/attempt/policy; the live probe reported the drop and the failed load attempt.
 - T14 ADS and reparse points. S14. Done (0.9.10, corrected 0.9.14): both snapshots walk without following reparse points, record streams and reparse targets, and the T1564.004 rule flags non-Zone.Identifier streams (including names with `|`) and created or retargeted reparse points; live runs captured both in Windows Sandbox and Sandboxie.
-- T15 Box RegHive read-only. S15. Done (0.9.15): the watcher copies the box hive and the host parses it with nt-hive without mounting it; the Run probe appears as a snapshot finding; a 16 MB cap and the read-only caveat apply.
+- T15 Box RegHive read-only. S15. Done (0.9.15, corrected 0.9.16): the watcher copies the box hive and the host parses it with nt-hive without mounting it; the Run probe appears as a snapshot finding; a 16 MB cap and the read-only caveat apply. The 0.9.16 fix contains parser panics, treats a missing after-hive as no registry writes, maps every collected key to a finding and dedupes the trace against the snapshot.
 
 ## Coverage matrix
 
@@ -791,3 +795,29 @@ commit ea18d29), CI run 48283622992 passed; `vcd.exe` SHA-256
 bytes) and `virus-check-desktop.exe` SHA-256
 `828966874e4661925d422a7f5684cbe43baf2325f43c82df30b8f426846b6aef` (29,157,376
 bytes).
+
+L39. T15 review fixes (0.9.16). Native assess: medium/under_budget, review_due=false;
+the native relay was unavailable, so an independent verifier read 20c71c6..31077de
+plus manual checks. The verifier found three blockers, all fixed:
+1. nt-hive panics on a hostile hive (zeroed bytes) inside `offset_of_field`; an
+   unprotected parse exits 101 in the CLI and kills the GUI worker. `persistence_values`
+   now wraps the parse in `catch_unwind` and returns an error; tests cover zeroed,
+   truncated and over-16 MB files.
+2. A missing after-hive (the normal no-registry-write case) produced a false
+   "could not be parsed" caveat. `hive_changes` now returns no changes and no caveat
+   for `NotFound`, and warns when the before copy failed because every value then
+   counts as changed.
+3. The parser read RunServices/RunServicesOnce, which the reviewed rule L7 keeps out
+   of T1547.001 (Windows 9x legacy keys), and read Policies Run, Windows Load/Run and
+   Winlogon AppSetup without a rule. The legacy keys were removed from the parser; the
+   other three now map to snapshot findings, and the mapping test covers them.
+Advisories also fixed: ETW and snapshot duplicates share one dedupe key (`source_key`
+strips pid/snapshot suffixes), and the caveat states the 500-value/512-name caps. The
+32 KB fixture was anonymized (`pablo_iqlx` -> `fixturebox`) and its base-block checksum
+recomputed. Live evidence: the probe ran 47.8 s and reports the Run value as a
+`(snapshot)` finding; a benign run took 52.4 s, created a 64 KB hive with zero
+persistence values, produced zero registry_changed entries and no parse-error caveat
+(overlay baseline not triggered). Both runs used ETW polling. 274 core tests
+(3 ignored: manual ClamAV, Sandboxie installer download and the live hive),
+1 walker + 1 ETW parser + 2 jail + 3 SNI integration tests, 9 app tests, fmt and
+clippy clean. Released as v0.9.16.

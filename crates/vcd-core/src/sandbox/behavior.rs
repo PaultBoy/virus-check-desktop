@@ -188,22 +188,24 @@ fn run_keys(
             .pid
             .map(|pid| format!(" (pid {pid})"))
             .unwrap_or_default();
-        push(
+        push_with_key(
             findings,
             seen,
             "T1547.001",
             "Run/RunOnce registry key",
             format!("{}{pid}", event.detail),
+            source_key(&event.detail),
         );
     }
     for change in registry_changed {
         if is_run_key(change) {
-            push(
+            push_with_key(
                 findings,
                 seen,
                 "T1547.001",
                 "Run/RunOnce registry key",
                 format!("{change} (snapshot)"),
+                source_key(change),
             );
         }
     }
@@ -300,6 +302,7 @@ fn classify_persistence_key(detail: &str) -> Option<(&'static str, &'static str)
         "\\winlogon\\userinit",
         "\\winlogon\\shell",
         "\\winlogon\\taskman",
+        "\\winlogon\\appsetup",
     ]
     .iter()
     .any(|key| has_key_path(&lower, key));
@@ -316,6 +319,13 @@ fn classify_persistence_key(detail: &str) -> Option<(&'static str, &'static str)
         && has_key_path(&lower, "\\currentversion\\windows\\appinit_dlls")
     {
         return Some(("T1546.010", "AppInit DLL persistence"));
+    }
+    if lower.contains("\\currentversion\\windows\\")
+        && ["\\windows\\load", "\\windows\\run"]
+            .iter()
+            .any(|key| has_key_path(&lower, key))
+    {
+        return Some(("T1547.001", "Windows Load/Run value"));
     }
     if has_key_path(&lower, "\\microsoft\\netsh") {
         return Some(("T1546.007", "Netsh helper DLL"));
@@ -1673,7 +1683,7 @@ fn push_with_key(
 /// `WOW6432Node` view, so both views of the same key share a dedupe key. The
 /// evidence text keeps the original path.
 fn persistence_key(technique: &str, detail: &str) -> String {
-    let lower = detail.to_ascii_lowercase();
+    let lower = source_key(detail);
     if technique == "T1546.012" {
         lower.replace("\\wow6432node\\", "\\")
     } else {
@@ -1681,11 +1691,26 @@ fn persistence_key(technique: &str, detail: &str) -> String {
     }
 }
 
+/// The trace and the hive snapshot can both see the same registry write; the
+/// pid and source suffixes are evidence, not identity, so one write is one
+/// finding.
+fn source_key(detail: &str) -> String {
+    let mut key = detail.trim_end_matches(" (snapshot)").to_string();
+    if let Some(index) = key.find(" (pid ") {
+        key.truncate(index);
+    }
+    key.trim_end_matches('\\').to_ascii_lowercase()
+}
+
 fn is_run_key(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
-    ["\\currentversion\\run", "\\currentversion\\runonce"]
-        .iter()
-        .any(|key| lower.ends_with(key) || lower.contains(&format!("{key}\\")))
+    [
+        "\\currentversion\\run",
+        "\\currentversion\\runonce",
+        "\\currentversion\\policies\\explorer\\run",
+    ]
+    .iter()
+    .any(|key| lower.ends_with(key) || lower.contains(&format!("{key}\\")))
 }
 
 fn is_office(name: &str) -> bool {
@@ -3664,6 +3689,43 @@ mod tests {
                 .any(|finding| finding.title == "Run/RunOnce registry key"
                     && finding.detail.contains("(snapshot)"))
         );
+    }
+
+    #[test]
+    fn a_run_write_seen_by_the_trace_and_the_snapshot_is_one_finding() {
+        let events = vec![etw(
+            "registry-set",
+            7,
+            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run\VcdHiveProbe",
+        )];
+        let changes =
+            vec![r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run\VcdHiveProbe".to_string()];
+        let findings = analyze(&[], None, &events, &changes, &[], &[]);
+        assert_eq!(techniques(&findings), vec!["T1547.001"]);
+        assert!(findings[0].detail.contains("(pid 7)"));
+    }
+
+    #[test]
+    fn the_other_hive_persistence_values_are_snapshot_findings() {
+        let processes = vec![process(100, 0, "sample.exe", None)];
+        let changes = vec![
+            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run\VcdHiveProbe"
+                .to_string(),
+            r"HKCU\Software\Microsoft\Windows NT\CurrentVersion\Winlogon\AppSetup".to_string(),
+            r"HKLM\Software\Microsoft\Windows NT\CurrentVersion\Windows\Load".to_string(),
+            r"HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run\VcdHiveProbe"
+                .to_string(),
+        ];
+        let findings = analyze(&processes, Some(100), &[], &changes, &[], &[]);
+        for change in &changes {
+            assert!(
+                findings
+                    .iter()
+                    .any(|finding| finding.detail.contains(change.as_str())
+                        && finding.detail.contains("(snapshot)")),
+                "no snapshot finding for {change}: {findings:?}"
+            );
+        }
     }
 
     #[test]

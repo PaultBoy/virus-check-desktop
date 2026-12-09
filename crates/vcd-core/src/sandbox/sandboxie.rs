@@ -11,6 +11,7 @@
 //! virtualized into the box's `RegHive`, and the trace's hive path is mapped
 //! back to the HKCU key the sample used.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -500,23 +501,11 @@ pub(crate) fn detonate(
     let malformed_etw_events = report.etw_events.ignored;
 
     let mut registry_changed = report.registry_changed.items.clone();
-    let hive_before = super::hive::persistence_values(&workspace.join("reg-before.hive"));
-    let hive_after = super::hive::persistence_values(&workspace.join("reg-after.hive"));
-    let hive_caveat = match hive_after {
-        Ok(after) => {
-            let before = hive_before.unwrap_or_default();
-            for (path, hash) in after {
-                if before.get(&path) != Some(&hash) {
-                    registry_changed.push(path);
-                }
-            }
-            Some(
-                "the box RegHive is copied to the run workspace and parsed read-only; it can contain sensitive data"
-                    .to_string(),
-            )
-        }
-        Err(error) => Some(format!("the box RegHive could not be parsed: {error}")),
-    };
+    let (hive_changed, hive_caveats) = hive_changes(
+        super::hive::persistence_values(&workspace.join("reg-before.hive")),
+        super::hive::persistence_values(&workspace.join("reg-after.hive")),
+    );
+    registry_changed.extend(hive_changed);
 
     let network_caveat = if options.network && !options.network_jail {
         "direct network allowed for the sandbox (AllowNetworkAccess)"
@@ -535,9 +524,7 @@ pub(crate) fn detonate(
             paths.box_root.display()
         ),
     ];
-    if let Some(caveat) = hive_caveat {
-        caveats.push(caveat);
-    }
+    caveats.extend(hive_caveats);
     if report.processes.is_empty() {
         caveats.push(
             "no process could be tied to the sample; absence of behaviour is not proof of safety"
@@ -626,6 +613,48 @@ pub(crate) fn detonate(
         sample_exit_code: report.sample_exit_code,
         caveats,
     })
+}
+
+/// Diff the box hive before/after snapshots. A missing after-hive is no
+/// evidence, not an error; a missing before-hive is a box that had no hive
+/// before the sample. A copy that failed before the sample is reported, because
+/// every after value would then count as changed.
+fn hive_changes(
+    before: Result<BTreeMap<String, u64>, super::hive::HiveError>,
+    after: Result<BTreeMap<String, u64>, super::hive::HiveError>,
+) -> (Vec<String>, Vec<String>) {
+    use super::hive::HiveError;
+
+    let after = match after {
+        Ok(after) => after,
+        Err(HiveError::NotFound) => return (Vec::new(), Vec::new()),
+        Err(error) => {
+            return (
+                Vec::new(),
+                vec![format!("the box RegHive could not be parsed: {error}")],
+            );
+        }
+    };
+    let mut caveats = vec![
+        "the box RegHive is copied to the run workspace and parsed read-only; it can contain sensitive data, only the first 500 values across the persistence keys are read and names longer than 512 characters are skipped"
+            .to_string(),
+    ];
+    let before = match before {
+        Ok(before) => before,
+        Err(HiveError::NotFound) => BTreeMap::new(),
+        Err(error) => {
+            caveats.push(format!(
+                "the box RegHive before the sample could not be read ({error}); every value in the snapshot counts as changed"
+            ));
+            BTreeMap::new()
+        }
+    };
+    let changes = after
+        .into_iter()
+        .filter(|(path, hash)| before.get(path) != Some(hash))
+        .map(|(path, _)| path)
+        .collect();
+    (changes, caveats)
 }
 
 /// Create or update the box, set network policy, and empty it before the run.
@@ -721,6 +750,59 @@ mod tests {
         assert!(WATCH_SCRIPT.contains("reg-before.hive"));
         assert!(WATCH_SCRIPT.contains("reg-after.hive"));
         assert!(WATCH_SCRIPT.contains("16MB"));
+    }
+
+    #[test]
+    fn a_missing_after_hive_is_not_an_error() {
+        let (changes, caveats) = hive_changes(
+            Err(super::super::hive::HiveError::NotFound),
+            Err(super::super::hive::HiveError::NotFound),
+        );
+        assert!(changes.is_empty());
+        assert!(caveats.is_empty());
+    }
+
+    #[test]
+    fn an_unparseable_after_hive_is_reported() {
+        let (changes, caveats) = hive_changes(
+            Err(super::super::hive::HiveError::NotFound),
+            Err(super::super::hive::HiveError::Invalid(
+                "bad hive".to_string(),
+            )),
+        );
+        assert!(changes.is_empty());
+        assert_eq!(caveats.len(), 1);
+        assert!(caveats[0].contains("could not be parsed"));
+    }
+
+    #[test]
+    fn the_hive_diff_reports_only_changed_values() {
+        let before = BTreeMap::from([
+            (r"HKCU\Run\Same".to_string(), 1),
+            (r"HKCU\Run\Changed".to_string(), 2),
+        ]);
+        let after = BTreeMap::from([
+            (r"HKCU\Run\Same".to_string(), 1),
+            (r"HKCU\Run\Changed".to_string(), 3),
+            (r"HKCU\Run\New".to_string(), 4),
+        ]);
+        let (changes, caveats) = hive_changes(Ok(before), Ok(after));
+        assert_eq!(
+            changes,
+            vec![r"HKCU\Run\Changed".to_string(), r"HKCU\Run\New".to_string()]
+        );
+        assert_eq!(caveats.len(), 1);
+        assert!(caveats[0].contains("sensitive data"));
+    }
+
+    #[test]
+    fn a_failed_before_copy_warns_that_every_value_counts_as_changed() {
+        let after = BTreeMap::from([(r"HKCU\Run\New".to_string(), 4)]);
+        let (changes, caveats) =
+            hive_changes(Err(super::super::hive::HiveError::TooLarge), Ok(after));
+        assert_eq!(changes, vec![r"HKCU\Run\New".to_string()]);
+        assert_eq!(caveats.len(), 2);
+        assert!(caveats[1].contains("counts as changed"));
     }
 
     #[test]

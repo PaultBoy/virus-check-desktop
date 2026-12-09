@@ -13,33 +13,57 @@ const MAX_HIVE_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_VALUES: usize = 500;
 const MAX_NAME: usize = 512;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum HiveError {
+    /// A run that never writes the registry has no hive; that is not an error.
+    NotFound,
+    TooLarge,
+    Invalid(String),
+}
+
+impl std::fmt::Display for HiveError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotFound => write!(formatter, "the box RegHive was not found"),
+            Self::TooLarge => write!(formatter, "hive is larger than 16 MB"),
+            Self::Invalid(error) => write!(formatter, "{error}"),
+        }
+    }
+}
+
 /// Persistence values found in the hive, formatted as `HKCU\...\value` or
 /// `HKLM\...\value`, with a hash of the data so a before/after diff also
-/// detects a changed value.
-pub(crate) fn persistence_values(path: &Path) -> Result<BTreeMap<String, u64>, String> {
-    let metadata = std::fs::metadata(path).map_err(|error| error.to_string())?;
+/// detects a changed value. A panic in the parser is contained: the hive is
+/// attacker-controlled input.
+pub(crate) fn persistence_values(path: &Path) -> Result<BTreeMap<String, u64>, HiveError> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| parse(path)))
+        .unwrap_or_else(|_| Err(HiveError::Invalid("the hive parser panicked".to_string())))
+}
+
+fn parse(path: &Path) -> Result<BTreeMap<String, u64>, HiveError> {
+    let metadata = std::fs::metadata(path).map_err(map_io)?;
     if !metadata.is_file() {
-        return Err("not a regular file".to_string());
+        return Err(HiveError::Invalid("not a regular file".to_string()));
     }
     if metadata.len() > MAX_HIVE_BYTES {
-        return Err("hive is larger than 16 MB".to_string());
+        return Err(HiveError::TooLarge);
     }
-    let data = std::fs::read(path).map_err(|error| error.to_string())?;
-    let hive = Hive::new(data.as_slice()).map_err(|error| error.to_string())?;
-    let root = hive.root_key_node().map_err(|error| error.to_string())?;
+    let data = std::fs::read(path).map_err(map_io)?;
+    let hive = Hive::new(data.as_slice()).map_err(invalid)?;
+    let root = hive.root_key_node().map_err(invalid)?;
     let mut values = BTreeMap::new();
     for target in TARGETS {
         let Some(key_node) = lookup_ci(&root, &format!("{}\\{}", target.hive, target.path)) else {
             continue;
         };
-        let key_node = key_node.map_err(|error| error.to_string())?;
+        let key_node = key_node.map_err(invalid)?;
         let Some(list) = key_node.values() else {
             continue;
         };
-        let list = list.map_err(|error| error.to_string())?;
+        let list = list.map_err(invalid)?;
         for value in list {
-            let value = value.map_err(|error| error.to_string())?;
-            let name = value.name().map_err(|error| error.to_string())?.to_string();
+            let value = value.map_err(invalid)?;
+            let name = value.name().map_err(invalid)?.to_string();
             if name.is_empty() || name.len() > MAX_NAME {
                 continue;
             }
@@ -50,11 +74,7 @@ pub(crate) fn persistence_values(path: &Path) -> Result<BTreeMap<String, u64>, S
             {
                 continue;
             }
-            let data = value
-                .data()
-                .map_err(|error| error.to_string())?
-                .into_vec()
-                .map_err(|error| error.to_string())?;
+            let data = value.data().map_err(invalid)?.into_vec().map_err(invalid)?;
             values.insert(
                 format!("{}\\{}\\{name}", target.display, target.path),
                 fnv1a(&data),
@@ -65,6 +85,18 @@ pub(crate) fn persistence_values(path: &Path) -> Result<BTreeMap<String, u64>, S
         }
     }
     Ok(values)
+}
+
+fn map_io(error: std::io::Error) -> HiveError {
+    if error.kind() == std::io::ErrorKind::NotFound {
+        HiveError::NotFound
+    } else {
+        HiveError::Invalid(error.to_string())
+    }
+}
+
+fn invalid<E: std::fmt::Display>(error: E) -> HiveError {
+    HiveError::Invalid(error.to_string())
 }
 
 struct Target {
@@ -89,18 +121,6 @@ const TARGETS: &[Target] = &[
     Target {
         hive: r"user\current",
         path: r"Software\Microsoft\Windows\CurrentVersion\RunOnce",
-        selected: None,
-        display: "HKCU",
-    },
-    Target {
-        hive: r"user\current",
-        path: r"Software\Microsoft\Windows\CurrentVersion\RunServices",
-        selected: None,
-        display: "HKCU",
-    },
-    Target {
-        hive: r"user\current",
-        path: r"Software\Microsoft\Windows\CurrentVersion\RunServicesOnce",
         selected: None,
         display: "HKCU",
     },
@@ -201,19 +221,72 @@ fn lookup_ci<'h, 'd>(
 mod tests {
     use super::*;
 
+    fn fixture_path(tag: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("vcd-hive-{tag}-{}.hive", std::process::id()))
+    }
+
     #[test]
-    fn a_missing_hive_is_an_error() {
-        let path = std::env::temp_dir().join("vcd-no-such-hive-file");
-        assert!(persistence_values(&path).is_err());
+    fn a_missing_hive_is_not_found() {
+        let path = fixture_path("missing");
+        assert!(matches!(
+            persistence_values(&path),
+            Err(HiveError::NotFound)
+        ));
+    }
+
+    #[test]
+    fn the_box_hive_fixture_parses_the_run_value_case_insensitively() {
+        let path = fixture_path("fixture");
+        std::fs::write(&path, include_bytes!("fixtures/box-reg-hive")).expect("write fixture");
+        let values = persistence_values(&path).expect("parse the box hive");
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(values.len(), 1, "values: {values:?}");
+        assert_eq!(
+            values.get(r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run\VcdHiveProbe"),
+            Some(&0x3d2a_4a7a_43c2_52f6),
+            "values: {values:?}"
+        );
+    }
+
+    #[test]
+    fn a_zeroed_hive_is_rejected_without_panicking() {
+        let path = fixture_path("zeroed");
+        std::fs::write(&path, vec![0u8; 8192]).expect("write");
+        let result = std::panic::catch_unwind(|| persistence_values(&path));
+        let _ = std::fs::remove_file(&path);
+        assert!(result.expect("a malformed hive must not panic").is_err());
+    }
+
+    #[test]
+    fn a_truncated_hive_is_rejected() {
+        let path = fixture_path("truncated");
+        let mut data = include_bytes!("fixtures/box-reg-hive").to_vec();
+        data.truncate(4096);
+        std::fs::write(&path, &data).expect("write");
+        let result = persistence_values(&path);
+        let _ = std::fs::remove_file(&path);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn a_hive_over_16_mb_is_rejected() {
+        let path = fixture_path("oversize");
+        std::fs::File::create(&path)
+            .and_then(|file| file.set_len(MAX_HIVE_BYTES + 1))
+            .expect("sparse file");
+        let result = persistence_values(&path);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(result, Err(HiveError::TooLarge));
     }
 
     #[test]
     #[ignore = "reads a live Sandboxie box hive from VCD_BOX_HIVE"]
     fn the_live_box_hive_contains_the_probe_run_value() {
         let path = std::env::var("VCD_BOX_HIVE").expect("VCD_BOX_HIVE");
-        let values = persistence_values(Path::new(&path)).expect("parse the box hive");
-        assert!(
-            values.keys().any(|key| key.ends_with(r"\Run\VcdHiveProbe")),
+        let values = persistence_values(std::path::Path::new(&path)).expect("parse the box hive");
+        assert_eq!(
+            values.get(r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run\VcdHiveProbe"),
+            Some(&0x3d2a_4a7a_43c2_52f6),
             "values: {values:?}"
         );
     }
