@@ -1757,7 +1757,7 @@ fn driver_loads(
     scope: &HashSet<u32>,
 ) {
     for event in etw_events {
-        if !event_in_scope(event, scope) {
+        if !event_in_scope(event, scope) || !has_extension(&event.detail, "sys") {
             continue;
         }
         let (title, key) = match event.kind.as_str() {
@@ -1765,9 +1765,13 @@ fn driver_loads(
                 "Kernel driver loaded from a user folder",
                 format!("load:{}", event.detail),
             ),
-            "driver-block" if is_user_writable_path(&event.detail) => (
-                "Kernel driver blocked by signature policy",
-                format!("block:{}", event.detail),
+            "driver-load-failed" if is_user_writable_path(&event.detail) => (
+                "Kernel driver load attempted from a user folder",
+                format!("failed:{}", event.detail),
+            ),
+            "driver-policy" if is_user_writable_path(&event.detail) => (
+                "Kernel driver failed signature policy",
+                format!("policy:{}", event.detail),
             ),
             _ => continue,
         };
@@ -3620,30 +3624,46 @@ mod tests {
             },
             SandboxEtwEvent {
                 at_ms: 0,
-                kind: "driver-block".to_string(),
+                kind: "driver-load-failed".to_string(),
+                pid: None,
+                detail: r"C:\Users\a\AppData\Local\Temp\vcd-fail.sys".to_string(),
+            },
+            SandboxEtwEvent {
+                at_ms: 0,
+                kind: "driver-policy".to_string(),
                 pid: None,
                 detail: r"C:\Users\a\AppData\Local\Temp\evil.sys".to_string(),
+            },
+            SandboxEtwEvent {
+                at_ms: 0,
+                kind: "driver-policy".to_string(),
+                pid: None,
+                detail: r"C:\Users\a\AppData\Local\Temp\user.dll".to_string(),
             },
         ];
 
         let findings = analyze(&processes, Some(100), &events, &[], &[], &[]);
 
-        assert_eq!(
+        assert!(
             findings
                 .iter()
-                .filter(|finding| finding.technique == "T1014" && finding.title.contains("loaded"))
-                .count(),
-            1
+                .any(|finding| finding.title == "Kernel driver loaded from a user folder")
         );
         assert!(
             findings
                 .iter()
-                .any(|finding| finding.title.contains("blocked"))
+                .any(|finding| finding.title == "Kernel driver load attempted from a user folder")
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.title == "Kernel driver failed signature policy")
         );
         assert!(
             !findings
                 .iter()
-                .any(|finding| finding.detail.contains("System32"))
+                .any(|finding| finding.detail.contains("System32")
+                    || finding.detail.ends_with(".dll"))
         );
     }
 }

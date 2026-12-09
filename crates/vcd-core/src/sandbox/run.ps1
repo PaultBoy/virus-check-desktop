@@ -353,20 +353,25 @@ function Resolve-DriverImage([string]$service) {
     $image = ([string]$image).Trim().Trim('"')
     $image = [Environment]::ExpandEnvironmentVariables($image)
     $image = $image -replace '^\\\?\?\\', ''
+    $image = $image -replace '^\\DosDevices\\', ''
     if ($image -match '^\\SystemRoot\\(.*)$') { $image = Join-Path $env:WINDIR $Matches[1] }
     elseif ($image -match '^system32\\(.*)$') { $image = Join-Path $env:WINDIR "system32\$($Matches[1])" }
     return $image
 }
 
-# CodeIntegrity names the blocked image in one of several fields depending on
-# the event version; take the first path-like value that ends in an image.
+# CodeIntegrity names the image in FileNameBuffer (a device path) on the kernel
+# events, and in File Name on some versions. Only a .sys image is a driver:
+# user-mode image policy events must not be reported as driver blocks.
 function Get-DriverImagePath($data) {
-    foreach ($name in @('FileName', 'File Name', 'ImageName', 'ImagePath', 'Image Path')) {
-        $value = [string]$data[$name]
-        if ($value -and $value -match '(?i)\.(sys|dll|exe)$') { return $value }
+    foreach ($name in @('FileNameBuffer', 'FileName', 'File Name', 'ImageName', 'ImagePath', 'Image Path')) {
+        $value = ([string]$data[$name]).Trim([char]0).Trim()
+        if ($value -and $value -match '(?i)\.sys$') { return (Convert-EtwPath $value) }
     }
     foreach ($value in $data.Values) {
-        if ([string]$value -match '(?i)^[a-z]:\\.+\.(sys|dll|exe)$') { return [string]$value }
+        $text = ([string]$value).Trim([char]0).Trim()
+        if ($text -match '(?i)(^[a-z]:\\|^\\Device\\HarddiskVolume\d+\\).+\.sys$') {
+            return (Convert-EtwPath $text)
+        }
     }
     return ''
 }
@@ -486,21 +491,22 @@ function Parse-EtwTrace([string]$xmlPath) {
                 if ($key) { $kind = 'registry-delete'; $detail = $key }
             }
         } elseif ($provider -eq 'Microsoft-Windows-Kernel-PnP') {
-            if ($id -ne 212 -and $id -ne 213) { continue }
+            if ($id -ne 213) { continue }
             $service = [string]$data.ServiceName
             if ([string]::IsNullOrEmpty($service)) { $service = [string]$data.DriverName }
             if ($service -match '\\Services\\([^\\]+)$') { $service = $Matches[1] }
             elseif ($service -match '^\\Driver\\(.+)$') { $service = $Matches[1] }
             if ([string]::IsNullOrEmpty($service)) { continue }
             $image = Resolve-DriverImage $service
-            $kind = 'driver-load'
+            $status = ([string]$data.Status).Trim()
+            $kind = if ($status -eq '0' -or $status -eq '0x0') { 'driver-load' } else { 'driver-load-failed' }
             $detail = if ($image) { $image } else { "service $service" }
             $eventPid = $null
         } elseif ($provider -eq 'Microsoft-Windows-CodeIntegrity') {
-            if ($id -notin @(3001, 3025, 3033, 3037, 3077)) { continue }
-            $image = Convert-EtwPath (Get-DriverImagePath $data)
+            if ($id -notin @(3001, 3004, 3021, 3022, 3023, 3025, 3033, 3037, 3077)) { continue }
+            $image = Get-DriverImagePath $data
             if ([string]::IsNullOrEmpty($image)) { continue }
-            $kind = 'driver-block'
+            $kind = 'driver-policy'
             $detail = $image
             $eventPid = $null
         } elseif ($provider -eq 'Microsoft-Windows-DNS-Client') {

@@ -371,8 +371,8 @@ impl Strings {
                 "creó o modificó un servicio o driver de Windows",
             ),
             "T1014" => (
-                "dropped a kernel driver, which can hide files, processes or registry keys",
-                "dejó un driver de kernel, que puede ocultar archivos, procesos o claves del registro",
+                "loaded, attempted to load or dropped a kernel driver, which can hide files, processes or registry keys",
+                "cargó, intentó cargar o dejó un driver de kernel, que puede ocultar archivos, procesos o claves del registro",
             ),
             "T1053.005" => (
                 "created or changed a scheduled task",

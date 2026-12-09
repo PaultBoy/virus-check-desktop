@@ -61,9 +61,11 @@ matrix, not the generic dropped-file copy.
 Not every family appears in every backend: Sandboxie does not attribute
 host-level services, scheduled tasks or WMI subscriptions, and the network is off
 by default, so a download command line is still evidence but no file arrives.
-Windows Sandbox can attribute the service and task snapshots; a dropped driver
-does not load inside either disposable guest, so the finding is the drop, not a
-running kernel module.
+Windows Sandbox reports driver loads and signature-policy events from the guest
+ETW trace; `driver-load-probe.cmd` copies beep.sys to %TEMP% and starts it as a
+service. The start can fail on the duplicate driver object; the load attempt is
+the evidence. Sandboxie does not attribute driver loads: a boxed driver is a
+host driver.
 
 `benign-probe.cmd` is the negative probe: it creates a text file, runs
 `whoami`, lists a directory and calls plain PowerShell. A report with any

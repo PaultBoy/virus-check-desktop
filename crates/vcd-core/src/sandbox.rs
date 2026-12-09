@@ -1830,7 +1830,9 @@ mod tests {
         assert!(RUN_SCRIPT.contains("9C205A39-1250-487D-ABD7-E831C6290539"));
         assert!(RUN_SCRIPT.contains("4EE76BD8-3CF4-44A0-A0AC-3937643E37A3"));
         assert!(RUN_SCRIPT.contains("driver-load"));
-        assert!(RUN_SCRIPT.contains("driver-block"));
+        assert!(RUN_SCRIPT.contains("driver-load-failed"));
+        assert!(RUN_SCRIPT.contains("driver-policy"));
+        assert!(RUN_SCRIPT.contains("FileNameBuffer"));
         assert!(RUN_SCRIPT.contains("Resolve-DriverImage"));
         assert!(
             RUN_SCRIPT.contains("$kind -notlike 'driver-*'"),

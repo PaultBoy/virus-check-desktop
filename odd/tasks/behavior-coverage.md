@@ -67,11 +67,14 @@ its shared host resolver still answers names, so there is no sink and no name
 containment.
 
 S13. Driver load evidence: inside the Windows Sandbox guest the ETW session adds
-Kernel-PnP and CodeIntegrity. A load resolves the driver service's ImagePath
-while the guest is alive; a load or a blocked load from a user-writable folder
-is a T1014 finding. Driver events carry no process and bypass the sample-tree
-PID filter. Sandboxie does not attribute driver loads: a boxed driver is a host
-driver.
+Kernel-PnP and CodeIntegrity. Kernel-PnP 213 (end load) names the driver service
+and carries the status; the guest resolves its ImagePath while it is alive.
+CodeIntegrity kernel-module events add the image path (FileNameBuffer or File
+Name); only .sys images are driver events, so user-mode image policy events are
+not reported as drivers. A successful load, a failed attempt, or a policy
+failure from a user-writable folder is a T1014 finding. Driver events carry no
+process and bypass the sample-tree PID filter. Sandboxie does not attribute
+driver loads: a boxed driver is a host driver.
 
 ## Tasks
 
@@ -91,7 +94,7 @@ driver.
 - T12b SNI capture at the sink. S12. Done (0.9.6): a 127.0.0.1:443 listener parses the ClientHello and logs the SNI; a live run captured example.com with no collection errors. Hardened (0.9.7): 5 s per-connection deadline, malformed-record and bind-failure tests.
 - T12c Sandboxie default-deny and DNS block. S12. Done (0.9.4): box-scoped `NetworkAccess=*,Block` by default and the BlockDNS template with `--net-jail`; TCP and direct UDP 53 blocked live, `--network` restores access, host resolver remains a caveat.
 - T12d Review of T12/T12.3 and sink hardening. S12. Done (0.9.5): readiness gate (no block without a listening sink), EDNS0-clean responses, malformed network_dns counted, DGA caveat, connections wording; a direct harness now covers the real sink failure path.
-- T13 Driver load evidence. S13. Done (0.9.8): Kernel-PnP 212/213 and CodeIntegrity block events, ImagePath resolved in the guest, T1014 rule; a live probe loaded beep.sys from %TEMP% and reported both the drop and the load.
+- T13 Driver load evidence. S13. Done (0.9.8, corrected 0.9.9): Kernel-PnP 213 with status, CodeIntegrity kernel events via FileNameBuffer, `.sys` gate, T1014 load/attempt/policy; the live probe reported the drop and the failed load attempt.
 
 ## Coverage matrix
 
@@ -109,7 +112,7 @@ driver.
 | Persistence | T1543.003 | service/driver keys, `sc.exe`, service snapshot | ETW + snapshot | ETW (service config values; mirror keys and `SBIE_*` values excluded), host-level snapshot excluded | behavior tests | yes |
 | Persistence | T1053.005 | scheduled task snapshot, `schtasks /s` | snapshot + command line | command line (host-level snapshot excluded) | behavior tests | yes |
 | Persistence | T1546.003 | WMI subscription snapshot | snapshot | not attributed | behavior tests | yes |
-| Defense evasion | T1014 | `.sys`/`.drv` drop | ETW file-create | ETW file-create | behavior tests | yes |
+| Defense evasion | T1014 | `.sys`/`.drv` drop, driver load or policy failure | ETW file-create + Kernel-PnP/CodeIntegrity | ETW file-create | behavior tests | yes |
 | Defense evasion | T1036.005 | system process name outside the system directories | process-start ETW | process-start ETW | behavior tests | yes |
 | Defense evasion | T1562.001 | Defender disable keys, exclusion keys, exclusions on the command line, stopped service | ETW | ETW | behavior tests | yes |
 | Defense evasion | T1562.002 | audit policy clear, event log disable | command line | command line | behavior tests | yes |
@@ -667,3 +670,20 @@ passed; `vcd.exe` SHA-256
 bytes) and `virus-check-desktop.exe` SHA-256
 `dbe045614a466b801415141bc5a10723d7870128d254b3256d32ca466a98e4b0` (29,101,568
 bytes).
+
+L34. Review of 0.9.8 and driver fix (0.9.9). The verifier found the
+CodeIntegrity half dead: the events carry `FileNameBuffer`, not the fields the
+parser read, so 3001/3004/3023/3025 were skipped; 3033/3037/3077 are image
+policy events, so a user DLL would have been titled "Kernel driver blocked";
+and the PnP 212 begin event produced a "loaded" finding for a failed start. The
+parser now reads 213 (end load) with its `Status` and emits `driver-load` or
+`driver-load-failed`; CodeIntegrity reads `FileNameBuffer` and only accepts
+`.sys`, so user-mode images are ignored; `\DosDevices\` is normalized. The rule
+titles are loaded/attempted/failed signature policy and require `.sys`. A
+PowerShell harness feeds synthetic events through the real parser
+(FileNameBuffer, user-mode DLL ignored, kernel `.sys` policy, status), and the
+behavior test covers the three titles and the `.sys` gate. Live probe after the
+fix: 43.7 s, one `driver-load-failed` with the %TEMP% path and the findings
+"Kernel driver dropped" and "Kernel driver load attempted from a user folder",
+no ETW error. 256 core tests (2 ignored), 2 jail + 3 SNI + 1 parser integration
+tests, 9 app tests, fmt and clippy clean. Released as v0.9.9.
