@@ -381,6 +381,7 @@ impl Strings {
             || technique.starts_with("T1057")
             || technique.starts_with("T1049")
             || technique.starts_with("T1016")
+            || technique.starts_with("T1046")
         {
             ("Discovery", "Descubrimiento")
         } else if technique.starts_with("T1021") || technique.starts_with("T1570") {
@@ -391,6 +392,7 @@ impl Strings {
             || technique.starts_with("T1059")
             || technique.starts_with("T1218")
             || technique.starts_with("T1105")
+            || technique.starts_with("T1127")
             || technique.starts_with("T1129")
             || technique.starts_with("T1140")
             || technique.starts_with("T1197")
@@ -401,6 +403,7 @@ impl Strings {
             || technique.starts_with("T1543")
             || technique.starts_with("T1053")
             || technique.starts_with("T1546")
+            || technique.starts_with("T1574")
         {
             ("Persistence", "Persistencia")
         } else {
@@ -514,6 +517,10 @@ impl Strings {
                 "queried the network configuration",
                 "consultó la configuración de red",
             ),
+            "T1046" => (
+                "touched several hosts on the SMB/RPC ports, compatible with service discovery",
+                "tocó varios equipos en los puertos SMB/RPC, compatible con descubrimiento de servicios",
+            ),
             "T1021.001" => (
                 "opened a Remote Desktop session to another host",
                 "abrió una sesión de Escritorio remoto a otro equipo",
@@ -555,6 +562,14 @@ impl Strings {
                 "loaded a library it placed in a user-writable folder",
                 "cargó una biblioteca que dejó en una carpeta escribible por el usuario",
             ),
+            "T1574.002" => (
+                "loaded a system-named DLL from a user-writable folder",
+                "cargó una DLL con nombre de sistema desde una carpeta escribible por el usuario",
+            ),
+            "T1127.001" => (
+                "ran a project through MSBuild",
+                "ejecutó un proyecto mediante MSBuild",
+            ),
             "T1140" => (
                 "decoded content to hide it",
                 "decodificó contenido para ocultarlo",
@@ -572,6 +587,15 @@ impl Strings {
             "T1218.004" => (
                 "loaded code through InstallUtil",
                 "cargó código mediante InstallUtil",
+            ),
+            "T1218.003" => ("loaded code through CMSTP", "cargó código mediante CMSTP"),
+            "T1218.008" => (
+                "loaded code through Odbcconf",
+                "cargó código mediante Odbcconf",
+            ),
+            "T1218.012" => (
+                "opened a console through MMC",
+                "abrió una consola mediante MMC",
             ),
             "T1218.005" => (
                 "ran an HTML application through mshta",
@@ -1054,5 +1078,34 @@ mod tests {
         );
         assert_eq!(en.campaign_run_details(3), "Run 3 details");
         assert_eq!(es.campaign_run_details(3), "Detalle de la corrida 3");
+    }
+
+    #[test]
+    fn the_phase_five_rules_have_a_category_and_description() {
+        let en = Strings { lang: Lang::En };
+        let es = Strings { lang: Lang::Es };
+        assert_eq!(en.behavior_category("T1046"), "Discovery");
+        assert_eq!(es.behavior_category("T1046"), "Descubrimiento");
+        assert_eq!(en.behavior_category("T1127.001"), "Execution");
+        assert_eq!(en.behavior_category("T1574.002"), "Persistence");
+        for technique in [
+            "T1046",
+            "T1127.001",
+            "T1574.002",
+            "T1218.003",
+            "T1218.008",
+            "T1218.012",
+        ] {
+            assert_ne!(
+                en.behavior_description(technique),
+                "observed activity",
+                "{technique}"
+            );
+            assert_ne!(
+                es.behavior_description(technique),
+                "actividad observada",
+                "{technique}"
+            );
+        }
     }
 }

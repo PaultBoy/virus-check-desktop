@@ -1257,8 +1257,8 @@ fn network_behavior(
 
 /// A worm or scanner touches several hosts on the SMB/RPC ports. One host is
 /// normal file-share or RPC traffic; the rule needs three distinct ones. The
-/// evidence is the connection snapshot, so a scan that never connects is not
-/// claimed.
+/// evidence is the connection snapshot: a connection that never left SYN_SENT
+/// is a blocked attempt, not an observed service.
 fn service_scanning(
     findings: &mut Vec<BehaviorFinding>,
     seen: &mut HashSet<String>,
@@ -1270,7 +1270,10 @@ fn service_scanning(
     let mut hosts: HashSet<String> = HashSet::new();
     let mut examples: Vec<String> = Vec::new();
     for connection in connections {
-        if !scope.is_empty() && !scope.contains(&connection.pid) {
+        if !scope.contains(&connection.pid) {
+            continue;
+        }
+        if connection.state.eq_ignore_ascii_case("synsent") {
             continue;
         }
         let Some(port) = remote_port(&connection.remote) else {
@@ -1312,7 +1315,7 @@ fn remote_port(remote: &str) -> Option<u16> {
 
 fn is_loopback(ip: &str) -> bool {
     let ip = ip.to_ascii_lowercase();
-    ip == "::1" || ip.starts_with("127.")
+    ip == "::1" || ip.starts_with("127.") || ip.starts_with("::ffff:127.")
 }
 
 /// DNS tunneling pushes encoded data in long labels under one parent domain.
@@ -2472,6 +2475,34 @@ mod tests {
     }
 
     #[test]
+    fn proxy_execution_requires_the_attacker_content() {
+        let processes = vec![
+            process(100, 0, "sample.exe", None),
+            process(
+                101,
+                100,
+                "cmstp.exe",
+                Some(r"cmstp.exe /s C:\Windows\INF\vcd.inf"),
+            ),
+            process(
+                102,
+                100,
+                "odbcconf.exe",
+                Some(r"odbcconf.exe /a {CONFIGDSN SQLServer DSN=vcd}"),
+            ),
+            process(103, 100, "mmc.exe", Some(r"mmc.exe")),
+            process(
+                104,
+                100,
+                "msbuild.exe",
+                Some(r"msbuild.exe C:\Program Files\App\App.csproj"),
+            ),
+        ];
+
+        assert!(analyze(&processes, Some(100), &[], &[], &[], &[]).is_empty());
+    }
+
+    #[test]
     fn downloads_decoding_bits_and_wmi_are_observed() {
         let processes = vec![
             process(100, 0, "sample.exe", None),
@@ -2781,6 +2812,72 @@ mod tests {
             connection("203.0.113.11:445", 100),
         ];
         assert!(analyze_network(&[], &two, false).is_empty());
+    }
+
+    #[test]
+    fn one_smb_host_on_three_ports_is_not_a_scan() {
+        let connections = vec![
+            connection("203.0.113.10:445", 100),
+            connection("203.0.113.10:139", 100),
+            connection("203.0.113.10:135", 100),
+        ];
+
+        assert!(analyze_network(&[], &connections, false).is_empty());
+    }
+
+    #[test]
+    fn bracketed_ipv6_smb_hosts_are_parsed() {
+        let connections = vec![
+            connection("[2001:db8::1]:445", 100),
+            connection("[2001:db8::2]:445", 100),
+            connection("[2001:db8::3]:139", 100),
+            connection("[::1]:445", 100),
+        ];
+
+        let findings = analyze_network(&[], &connections, false);
+
+        assert_eq!(techniques(&findings), vec!["T1046"]);
+        assert!(findings[0].detail.contains("[2001:db8::3]:139"));
+    }
+
+    #[test]
+    fn a_blocked_scan_in_synsent_is_not_claimed() {
+        let synsent = |remote: &str| SandboxConnection {
+            remote: remote.to_string(),
+            pid: 100,
+            state: "SynSent".to_string(),
+            first_seen_ms: Some(0),
+        };
+        let connections = vec![
+            synsent("203.0.113.10:445"),
+            synsent("203.0.113.11:445"),
+            synsent("203.0.113.12:135"),
+        ];
+
+        assert!(analyze_network(&[], &connections, false).is_empty());
+    }
+
+    #[test]
+    fn a_scan_without_an_attributed_process_is_not_claimed() {
+        let connections = vec![
+            connection("203.0.113.10:445", 100),
+            connection("203.0.113.11:445", 100),
+            connection("203.0.113.12:135", 100),
+        ];
+
+        let findings = analyze_with_connections(
+            &[],
+            None,
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            NetworkEvidence::new(&connections, false),
+        );
+
+        assert!(findings.is_empty());
     }
 
     #[test]
@@ -3888,6 +3985,14 @@ mod tests {
 
         assert_eq!(techniques(&findings), vec!["T1574.002", "T1129"]);
         assert!(findings[0].detail.contains("version.dll"));
+    }
+
+    #[test]
+    fn a_listed_dll_in_system32_is_not_a_sideload_candidate() {
+        let processes = vec![process(100, 0, "sample.exe", None)];
+        let events = vec![etw("image-load", 100, r"C:\Windows\System32\version.dll")];
+
+        assert!(analyze(&processes, Some(100), &events, &[], &[], &[]).is_empty());
     }
 
     #[test]
