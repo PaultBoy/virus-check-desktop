@@ -686,4 +686,9 @@ behavior test covers the three titles and the `.sys` gate. Live probe after the
 fix: 43.7 s, one `driver-load-failed` with the %TEMP% path and the findings
 "Kernel driver dropped" and "Kernel driver load attempted from a user folder",
 no ETW error. 256 core tests (2 ignored), 2 jail + 3 SNI + 1 parser integration
-tests, 9 app tests, fmt and clippy clean. Released as v0.9.9.
+tests, 9 app tests, fmt and clippy clean. Released as v0.9.9 (tag `v0.9.9`,
+commit f61ee78), CI run 48260063406 passed; `vcd.exe` SHA-256
+`9b2750cbf6854442091981d38c3c41bc771f433371a0050b83dd1197880d37f8` (18,853,888
+bytes) and `virus-check-desktop.exe` SHA-256
+`963059dda7193dd649748293248bd60e9eb25932ba82a7550a971a1906f34a32` (29,102,592
+bytes).
