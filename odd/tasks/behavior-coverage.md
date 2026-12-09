@@ -713,4 +713,9 @@ through one. Live Windows Sandbox probe (`probes/ads-reparse-probe.cmd`):
 findings. Sandboxie: 37.9 s, the box paths for the same stream and a junction
 whose target is virtualized inside the box, both findings, no collection
 errors. 259 core tests (2 ignored), 1 ETW parser + 2 jail + 3 SNI integration
-tests, 9 app tests, fmt and clippy clean. Released as v0.9.10.
+tests, 9 app tests, fmt and clippy clean. Released as v0.9.10 (tag `v0.9.10`,
+commit 888a5db), CI run 48263558229 passed; `vcd.exe` SHA-256
+`758d20501d2bf6e3ed223a07ad6a8544178dbf7b6c9ca30f225c8d7f0fdccb33` (18,882,560
+bytes) and `virus-check-desktop.exe` SHA-256
+`a9e19cf5632b8992ca2d47ef7176f7daab0f00787232b578eb099ac7512e5258` (29,132,288
+bytes).
