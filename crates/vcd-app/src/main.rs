@@ -16,10 +16,10 @@ use std::time::Duration;
 use eframe::egui::{self, Color32, RichText};
 use i18n::Strings;
 use vcd_core::{
-    Backend, ClamavStatus, Coverage, DetonateOptions, Detonation, InstallStep, SandboxSupport,
-    ScanReport, Severity, Summary, TimelineEvent, TimelineKind, Verdict, clamav_status,
-    configure_sandboxie_now, configure_sandboxie_ui, detect_support, enable_windows_sandbox,
-    stop_sbie_ctrl,
+    Backend, Campaign, ClamavStatus, Coverage, DetonateOptions, Detonation, InstallStep,
+    SandboxSupport, ScanReport, Severity, Summary, TimelineEvent, TimelineKind, Verdict,
+    clamav_status, configure_sandboxie_now, configure_sandboxie_ui, detect_support,
+    enable_windows_sandbox, stop_sbie_ctrl,
 };
 
 use worker::{Command, Event, Worker};
@@ -174,6 +174,7 @@ struct App {
     detonating: bool,
     detonation: Option<Detonation>,
     detonation_view: Option<DetonationView>,
+    campaign: Option<Campaign>,
     support: SandboxSupport,
     clamav: ClamavStatus,
     installing_clamav: bool,
@@ -195,6 +196,7 @@ struct App {
     elevated_setup_launched: bool,
     memory_capture: bool,
     network_jail: bool,
+    run_count: u32,
 }
 
 impl App {
@@ -225,6 +227,7 @@ impl App {
             detonating: false,
             detonation: None,
             detonation_view: None,
+            campaign: None,
             support: {
                 let support = detect_support();
                 // Configure on install files, not on the service: Sandboxie
@@ -264,6 +267,7 @@ impl App {
             elevated_setup_launched: false,
             memory_capture: false,
             network_jail: false,
+            run_count: 1,
         };
 
         app.show_clamav_prompt = !app.clamav.available();
@@ -297,6 +301,7 @@ impl App {
     fn clear_detonation(&mut self) {
         self.detonation = None;
         self.detonation_view = None;
+        self.campaign = None;
     }
 
     fn reset(&mut self, path: &Path) {
@@ -406,6 +411,19 @@ impl App {
                     self.sandbox_error = Some(error.clone());
                     self.failure = Some(error);
                 }
+                Event::Campaign(campaign) => {
+                    self.detonating = false;
+                    self.campaign = Some(*campaign);
+                    self.detonation = None;
+                    self.detonation_view = None;
+                    self.show_sandbox_prompt = false;
+                    self.sandbox_error = None;
+                }
+                Event::CampaignFailed(error) => {
+                    self.detonating = false;
+                    self.sandbox_error = Some(error.clone());
+                    self.failure = Some(error);
+                }
                 Event::SandboxieInstalled => {
                     self.installing_sandboxie = false;
                     // The install finished, so the open dialog can list the new
@@ -471,7 +489,16 @@ impl App {
             network_jail: self.network_jail,
             ..Default::default()
         };
-        self.worker.send(Command::Detonate(path, options, backend));
+        if self.run_count > 1 {
+            self.worker.send(Command::DetonateCampaign(
+                path,
+                options,
+                backend,
+                self.run_count,
+            ));
+        } else {
+            self.worker.send(Command::Detonate(path, options, backend));
+        }
     }
 
     /// Backend choice for detonation, shown over the window when the sample is
@@ -509,6 +536,7 @@ impl App {
         let mut install = false;
         let mut memory = self.memory_capture;
         let mut jail = self.network_jail;
+        let mut runs = self.run_count;
 
         egui::Modal::new(egui::Id::new("sandbox_prompt")).show(ctx, |ui| {
             ui.set_max_width(520.0);
@@ -535,6 +563,14 @@ impl App {
                     ui.label(self.strings.installing_sandboxie());
                 });
             } else {
+                ui.horizontal(|ui| {
+                    ui.label(self.strings.runs_label());
+                    for count in 1..=3u32 {
+                        ui.selectable_value(&mut runs, count, count.to_string());
+                    }
+                });
+                ui.label(RichText::new(self.strings.runs_hint()).weak());
+                ui.add_space(4.0);
                 ui.checkbox(&mut memory, self.strings.memory_capture());
                 ui.label(RichText::new(self.strings.memory_hint()).weak());
                 ui.add_space(4.0);
@@ -596,6 +632,7 @@ impl App {
 
         self.memory_capture = memory;
         self.network_jail = jail;
+        self.run_count = runs.clamp(1, 3);
 
         if !detonating && !installing && ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
             close = true;
@@ -1004,7 +1041,9 @@ impl App {
                     });
                 }
 
-                if let Some(detonation) = &self.detonation {
+                if let Some(campaign) = &self.campaign {
+                    render_campaign(ui, campaign, &self.strings);
+                } else if let Some(detonation) = &self.detonation {
                     render_detonation(ui, detonation, self.detonation_view.as_ref(), &self.strings);
                 }
 
@@ -1145,10 +1184,42 @@ fn timeline_time(at_ms: Option<i64>, kind: TimelineKind) -> String {
     }
 }
 
+struct BehaviorLine<'a> {
+    technique: &'a str,
+    detail: &'a str,
+    runs: &'a [u32],
+}
+
 /// The behavior findings are the part a person reads first: what the sample
 /// did inside the container, in plain language. They sit in a tinted frame at
 /// the top of the detonation report, before the technical evidence.
 fn render_behaviors(ui: &mut egui::Ui, detonation: &Detonation, strings: &Strings) {
+    let lines: Vec<BehaviorLine<'_>> = detonation
+        .behaviors
+        .iter()
+        .map(|finding| BehaviorLine {
+            technique: &finding.technique,
+            detail: &finding.detail,
+            runs: &[],
+        })
+        .collect();
+    render_behavior_frame(ui, &lines, strings);
+}
+
+fn render_campaign_behaviors(ui: &mut egui::Ui, campaign: &Campaign, strings: &Strings) {
+    let lines: Vec<BehaviorLine<'_>> = campaign
+        .behaviors
+        .iter()
+        .map(|finding| BehaviorLine {
+            technique: &finding.technique,
+            detail: &finding.detail,
+            runs: &finding.runs,
+        })
+        .collect();
+    render_behavior_frame(ui, &lines, strings);
+}
+
+fn render_behavior_frame(ui: &mut egui::Ui, lines: &[BehaviorLine<'_>], strings: &Strings) {
     // Theme colors only: a hardcoded fill reads as a bright card on some
     // themes. The border and the small accent dot are enough to separate the
     // summary without fighting the rest of the window.
@@ -1164,7 +1235,7 @@ fn render_behaviors(ui: &mut egui::Ui, detonation: &Detonation, strings: &String
             ui.horizontal(|ui| {
                 ui.label(RichText::new("●").color(accent).size(14.0));
                 ui.label(
-                    RichText::new(strings.behavior(detonation.behaviors.len()))
+                    RichText::new(strings.behavior(lines.len()))
                         .strong()
                         .size(16.0),
                 );
@@ -1173,8 +1244,8 @@ fn render_behaviors(ui: &mut egui::Ui, detonation: &Detonation, strings: &String
             ui.add_space(4.0);
 
             let mut categories: Vec<&str> = Vec::new();
-            for finding in &detonation.behaviors {
-                let category = strings.behavior_category(&finding.technique);
+            for line in lines {
+                let category = strings.behavior_category(line.technique);
                 if !categories.contains(&category) {
                     categories.push(category);
                 }
@@ -1183,23 +1254,34 @@ fn render_behaviors(ui: &mut egui::Ui, detonation: &Detonation, strings: &String
                 ui.add_space(4.0);
                 ui.label(RichText::new(category).strong());
                 let mut described: Vec<&str> = Vec::new();
-                for finding in detonation
-                    .behaviors
+                for line in lines
                     .iter()
-                    .filter(|finding| strings.behavior_category(&finding.technique) == category)
+                    .filter(|line| strings.behavior_category(line.technique) == category)
                 {
-                    if !described.contains(&finding.technique.as_str()) {
-                        described.push(finding.technique.as_str());
+                    if !described.contains(&line.technique) {
+                        described.push(line.technique);
                         ui.label(format!(
                             "• {}",
-                            strings.behavior_description(&finding.technique)
+                            strings.behavior_description(line.technique)
                         ));
                     }
+                    let runs = if line.runs.is_empty() {
+                        String::new()
+                    } else {
+                        format!(
+                            "  [runs {}]",
+                            line.runs
+                                .iter()
+                                .map(u32::to_string)
+                                .collect::<Vec<_>>()
+                                .join(",")
+                        )
+                    };
                     ui.label(
                         RichText::new(format!(
-                            "  {}  {}",
-                            finding.technique,
-                            shorten(&finding.detail, 80)
+                            "  {}  {}{runs}",
+                            line.technique,
+                            shorten(line.detail, 80)
                         ))
                         .monospace()
                         .weak(),
@@ -1209,6 +1291,66 @@ fn render_behaviors(ui: &mut egui::Ui, detonation: &Detonation, strings: &String
             ui.add_space(4.0);
             ui.label(RichText::new(strings.behavior_note()).weak().italics());
         });
+    ui.add_space(6.0);
+}
+
+fn render_campaign(ui: &mut egui::Ui, campaign: &Campaign, strings: &Strings) {
+    ui.separator();
+    ui.label(RichText::new(strings.campaign_title(campaign.runs.len())).strong());
+    ui.label(format!(
+        "{}: {}",
+        strings.sample(),
+        campaign.sample.display()
+    ));
+    if !campaign.behaviors.is_empty() {
+        render_campaign_behaviors(ui, campaign, strings);
+    }
+    ui.label(format!(
+        "{}: {}",
+        strings.backend(),
+        campaign.backend.as_str()
+    ));
+    ui.label(strings.campaign_summary(
+        campaign.runs.len(),
+        campaign.plan.len(),
+        campaign.failures.len(),
+        campaign.duration_ms as f64 / 1000.0,
+    ));
+    for failure in &campaign.failures {
+        ui.colored_label(
+            malicious_color(),
+            strings.campaign_failed(failure.run, &failure.error),
+        );
+    }
+
+    if !campaign.runs.is_empty() {
+        ui.add_space(4.0);
+        for run in &campaign.runs {
+            ui.label(strings.campaign_run_line(
+                run.run,
+                run.report.executed,
+                run.report.timed_out,
+                run.report.duration_ms as f64 / 1000.0,
+                run.report.behaviors.len(),
+            ));
+            if let Some(error) = &run.report.error {
+                ui.colored_label(malicious_color(), format!("  {error}"));
+            }
+        }
+    }
+
+    for run in &campaign.runs {
+        egui::CollapsingHeader::new(strings.campaign_run_details(run.run)).show(ui, |ui| {
+            render_detonation(ui, &run.report, None, strings);
+        });
+    }
+
+    if !campaign.caveats.is_empty() {
+        ui.add_space(4.0);
+        for caveat in &campaign.caveats {
+            ui.label(RichText::new(format!("- {caveat}")).weak());
+        }
+    }
     ui.add_space(6.0);
 }
 

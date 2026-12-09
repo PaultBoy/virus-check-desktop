@@ -102,6 +102,54 @@ impl Default for DetonateOptions {
     }
 }
 
+/// A campaign starts at most this many full sandbox runs.
+pub const MAX_CAMPAIGN_RUNS: u32 = 5;
+
+/// One run of a campaign. Later runs last longer so a payload that waits
+/// before acting is still observed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CampaignPlan {
+    pub run: u32,
+    pub duration_s: u64,
+    pub timeout_s: u64,
+}
+
+fn campaign_plans(base: &DetonateOptions, runs: u32) -> Vec<CampaignPlan> {
+    (1..=runs)
+        .map(|run| {
+            let multiplier = u64::from(run);
+            let duration_s = base
+                .duration
+                .as_secs()
+                .max(1)
+                .saturating_mul(multiplier)
+                .min(300);
+            let timeout_s = base
+                .timeout
+                .as_secs()
+                .max(1)
+                .saturating_mul(multiplier)
+                .max(duration_s + 30)
+                .min(900);
+            CampaignPlan {
+                run,
+                duration_s,
+                timeout_s,
+            }
+        })
+        .collect()
+}
+
+fn options_for_plan(base: &DetonateOptions, plan: CampaignPlan) -> DetonateOptions {
+    DetonateOptions {
+        duration: Duration::from_secs(plan.duration_s),
+        timeout: Duration::from_secs(plan.timeout_s),
+        network: base.network,
+        memory: base.memory,
+        network_jail: base.network_jail,
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum SandboxError {
     #[error("cannot prepare the sandbox: {0}")]
@@ -110,6 +158,8 @@ pub enum SandboxError {
     Launch(String),
     #[error("the sandbox reported no result within {0} s")]
     NoResult(u64),
+    #[error("a campaign needs between 1 and 5 runs")]
+    InvalidRuns,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -465,6 +515,46 @@ pub struct Detonation {
     pub caveats: Vec<String>,
 }
 
+/// One observed behavior kept once for the whole campaign, with the 1-based
+/// runs where it appeared.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CampaignBehavior {
+    pub technique: String,
+    pub title: String,
+    pub detail: String,
+    pub runs: Vec<u32>,
+}
+
+/// A run that could not complete. The other runs keep their evidence.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CampaignFailure {
+    pub run: u32,
+    pub error: String,
+}
+
+/// One completed run and its full report. The workspace path inside `report`
+/// is that run's own workspace.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CampaignRun {
+    pub run: u32,
+    pub report: Detonation,
+}
+
+/// Several runs of the same sample, each in a fresh sandbox. The campaign is
+/// orchestration: every run keeps its own evidence and caveats.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Campaign {
+    pub sample: PathBuf,
+    pub backend: Backend,
+    pub plan: Vec<CampaignPlan>,
+    pub runs: Vec<CampaignRun>,
+    #[serde(default)]
+    pub failures: Vec<CampaignFailure>,
+    pub behaviors: Vec<CampaignBehavior>,
+    pub duration_ms: u64,
+    pub caveats: Vec<String>,
+}
+
 /// One event in the run's timeline. `at_ms` is milliseconds after the sample
 /// started; `None` marks an end-of-run snapshot that has no time of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -736,11 +826,55 @@ pub fn detonate_with(
     options: &DetonateOptions,
     backend: Backend,
 ) -> Result<Detonation, SandboxError> {
-    // One detonation at a time per session: two runs would share the Sandboxie
-    // box, and the VM teardown cannot tell whose session it is looking at.
-    let _lock = DetonationLock::acquire()
-        .ok_or_else(|| SandboxError::Launch("another detonation is already running".to_string()))?;
+    let _lock = detonation_lock()?;
+    detonate_locked(sample, options, backend)
+}
 
+/// Run the sample several times, each in a fresh sandbox, and return the union
+/// of observed behavior. The lock is held for the whole campaign so another
+/// detonation cannot start between runs.
+pub fn detonate_campaign(
+    sample: &Path,
+    options: &DetonateOptions,
+    backend: Backend,
+    runs: u32,
+) -> Result<Campaign, SandboxError> {
+    if !(1..=MAX_CAMPAIGN_RUNS).contains(&runs) {
+        return Err(SandboxError::InvalidRuns);
+    }
+    let plan = campaign_plans(options, runs);
+    let _lock = detonation_lock()?;
+    let mut completed = Vec::new();
+    let mut failures = Vec::new();
+    for entry in &plan {
+        let run_options = options_for_plan(options, *entry);
+        match detonate_locked(sample, &run_options, backend) {
+            Ok(report) => completed.push(CampaignRun {
+                run: entry.run,
+                report,
+            }),
+            Err(error) => failures.push(CampaignFailure {
+                run: entry.run,
+                error: error.to_string(),
+            }),
+        }
+    }
+    Ok(campaign_from_reports(
+        sample, backend, plan, completed, failures,
+    ))
+}
+
+fn detonation_lock() -> Result<DetonationLock, SandboxError> {
+    DetonationLock::acquire()
+        .ok_or_else(|| SandboxError::Launch("another detonation is already running".to_string()))
+}
+
+/// The body of one detonation. The caller owns the detonation mutex.
+fn detonate_locked(
+    sample: &Path,
+    options: &DetonateOptions,
+    backend: Backend,
+) -> Result<Detonation, SandboxError> {
     let mut detonation = match backend {
         Backend::WindowsSandbox => detonate_windows(sample, options)?,
         Backend::Sandboxie => {
@@ -828,6 +962,98 @@ pub fn detonate_with(
     }
     add_transfer_caveats(&mut detonation);
     Ok(detonation)
+}
+
+fn campaign_from_reports(
+    sample: &Path,
+    backend: Backend,
+    plan: Vec<CampaignPlan>,
+    runs: Vec<CampaignRun>,
+    failures: Vec<CampaignFailure>,
+) -> Campaign {
+    let behaviors = merge_campaign_behaviors(runs.iter().flat_map(|run| {
+        run.report
+            .behaviors
+            .iter()
+            .map(move |finding| (run.run, finding))
+    }));
+    let duration_ms = runs.iter().map(|run| run.report.duration_ms).sum();
+    let plan_text = plan
+        .iter()
+        .map(|entry| format!("run {}: {} s", entry.run, entry.duration_s))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut caveats = vec![
+        "each run used a fresh workspace and a fresh sandbox; a run's evidence stays in its own workspace"
+            .to_string(),
+        "behaviors are the union across the campaign; the run numbers show where each was observed, each run's report keeps its own pid and source, and a behavior absent from a run is not proof it cannot happen"
+            .to_string(),
+        format!("run plan: {plan_text}; later runs last longer to catch a payload that waits before acting"),
+    ];
+    if !failures.is_empty() {
+        caveats.push(format!(
+            "{} of {} runs failed; their errors are listed and they contributed no evidence",
+            failures.len(),
+            plan.len()
+        ));
+    }
+    if runs.is_empty() {
+        caveats.push("no run completed; the campaign has no evidence".to_string());
+    }
+    Campaign {
+        sample: sample.to_path_buf(),
+        backend,
+        plan,
+        runs,
+        failures,
+        behaviors,
+        duration_ms,
+        caveats,
+    }
+}
+
+/// Keep one entry per technique/title/normalized detail and collect the runs
+/// that saw it. The pid is per-run evidence and the source suffix is per-run
+/// reporting, so the union drops both from the identity; each run's report
+/// keeps its own pid and source.
+fn merge_campaign_behaviors<'a>(
+    entries: impl IntoIterator<Item = (u32, &'a BehaviorFinding)>,
+) -> Vec<CampaignBehavior> {
+    let mut merged: Vec<CampaignBehavior> = Vec::new();
+    for (run, finding) in entries {
+        let key = campaign_behavior_key(&finding.detail);
+        if let Some(existing) = merged.iter_mut().find(|item| {
+            item.technique == finding.technique
+                && item.title == finding.title
+                && campaign_behavior_key(&item.detail) == key
+        }) {
+            if !existing.runs.contains(&run) {
+                existing.runs.push(run);
+            }
+            continue;
+        }
+        merged.push(CampaignBehavior {
+            technique: finding.technique.clone(),
+            title: finding.title.clone(),
+            detail: campaign_behavior_detail(&finding.detail),
+            runs: vec![run],
+        });
+    }
+    merged
+}
+
+fn campaign_behavior_detail(detail: &str) -> String {
+    let mut detail = detail.to_string();
+    if let Some(index) = detail.find(" (pid ") {
+        detail.truncate(index);
+    }
+    detail
+}
+
+fn campaign_behavior_key(detail: &str) -> String {
+    campaign_behavior_detail(detail)
+        .trim_end_matches(" (snapshot)")
+        .to_ascii_lowercase()
 }
 
 fn defender_caveat(disabled: Option<bool>) -> Option<&'static str> {
@@ -2192,6 +2418,192 @@ mod tests {
             sample_exit_ms: None,
             sample_exit_code: None,
             caveats: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_campaign_plan_escalates_and_caps() {
+        let base = DetonateOptions {
+            duration: Duration::from_secs(30),
+            timeout: Duration::from_secs(120),
+            ..DetonateOptions::default()
+        };
+        let plan = campaign_plans(&base, 5);
+        assert_eq!(
+            plan.iter()
+                .map(|entry| entry.duration_s)
+                .collect::<Vec<_>>(),
+            vec![30, 60, 90, 120, 150]
+        );
+        assert_eq!(
+            plan.iter().map(|entry| entry.timeout_s).collect::<Vec<_>>(),
+            vec![120, 240, 360, 480, 600]
+        );
+
+        let capped = DetonateOptions {
+            duration: Duration::from_secs(250),
+            timeout: Duration::from_secs(400),
+            ..DetonateOptions::default()
+        };
+        let plan = campaign_plans(&capped, 4);
+        assert_eq!(plan[2].duration_s, 300);
+        assert_eq!(plan[3].duration_s, 300);
+        assert_eq!(plan[2].timeout_s, 900);
+    }
+
+    #[test]
+    fn a_campaign_keeps_one_behavior_with_its_runs() {
+        let finding = BehaviorFinding {
+            technique: "T1547.001".to_string(),
+            title: "Run/RunOnce registry key".to_string(),
+            detail: r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run\VCD".to_string(),
+        };
+        let mut first = detonation(Vec::new(), Vec::new());
+        first.duration_ms = 1_000;
+        first.behaviors = vec![finding.clone()];
+        let mut second = detonation(Vec::new(), Vec::new());
+        second.duration_ms = 2_000;
+        second.behaviors = vec![
+            finding.clone(),
+            BehaviorFinding {
+                technique: "T1053.005".to_string(),
+                title: "Scheduled task".to_string(),
+                detail: "task: \\VCD".to_string(),
+            },
+        ];
+        let campaign = campaign_from_reports(
+            Path::new(r"C:\samples\sample.exe"),
+            Backend::Sandboxie,
+            campaign_plans(&DetonateOptions::default(), 2),
+            vec![
+                CampaignRun {
+                    run: 1,
+                    report: first,
+                },
+                CampaignRun {
+                    run: 2,
+                    report: second,
+                },
+            ],
+            Vec::new(),
+        );
+
+        assert_eq!(campaign.behaviors.len(), 2);
+        assert_eq!(campaign.behaviors[0].runs, vec![1, 2]);
+        assert_eq!(campaign.behaviors[1].runs, vec![2]);
+        assert_eq!(campaign.duration_ms, 3_000);
+        assert!(
+            campaign
+                .caveats
+                .iter()
+                .any(|caveat| caveat.contains("union"))
+        );
+    }
+
+    #[test]
+    fn a_campaign_merges_the_same_finding_with_different_pids() {
+        let finding = |pid: u32| BehaviorFinding {
+            technique: "T1547.001".to_string(),
+            title: "Run/RunOnce registry key".to_string(),
+            detail: format!(r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run\VCD (pid {pid})"),
+        };
+        let mut first = detonation(Vec::new(), Vec::new());
+        first.behaviors = vec![finding(4244)];
+        let mut second = detonation(Vec::new(), Vec::new());
+        second.behaviors = vec![finding(2224)];
+        let campaign = campaign_from_reports(
+            Path::new(r"C:\samples\sample.exe"),
+            Backend::Sandboxie,
+            campaign_plans(&DetonateOptions::default(), 2),
+            vec![
+                CampaignRun {
+                    run: 1,
+                    report: first,
+                },
+                CampaignRun {
+                    run: 2,
+                    report: second,
+                },
+            ],
+            Vec::new(),
+        );
+
+        assert_eq!(campaign.behaviors.len(), 1);
+        assert_eq!(campaign.behaviors[0].runs, vec![1, 2]);
+        assert!(!campaign.behaviors[0].detail.contains("pid"));
+    }
+
+    #[test]
+    fn a_failed_campaign_run_does_not_discard_the_others() {
+        let mut report = detonation(Vec::new(), Vec::new());
+        report.behaviors = vec![BehaviorFinding {
+            technique: "T1547.001".to_string(),
+            title: "Run/RunOnce registry key".to_string(),
+            detail: r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run\VCD".to_string(),
+        }];
+        let campaign = campaign_from_reports(
+            Path::new(r"C:\samples\sample.exe"),
+            Backend::Sandboxie,
+            campaign_plans(&DetonateOptions::default(), 2),
+            vec![CampaignRun { run: 2, report }],
+            vec![CampaignFailure {
+                run: 1,
+                error: "the sandbox did not start".to_string(),
+            }],
+        );
+
+        assert_eq!(campaign.behaviors[0].runs, vec![2]);
+        assert_eq!(campaign.failures.len(), 1);
+        assert!(
+            campaign
+                .caveats
+                .iter()
+                .any(|caveat| caveat.contains("1 of 2 runs failed"))
+        );
+    }
+
+    #[test]
+    fn a_campaign_without_completed_runs_has_no_evidence() {
+        let campaign = campaign_from_reports(
+            Path::new(r"C:\samples\sample.exe"),
+            Backend::Sandboxie,
+            campaign_plans(&DetonateOptions::default(), 2),
+            Vec::new(),
+            vec![
+                CampaignFailure {
+                    run: 1,
+                    error: "failed".to_string(),
+                },
+                CampaignFailure {
+                    run: 2,
+                    error: "failed".to_string(),
+                },
+            ],
+        );
+
+        assert!(campaign.runs.is_empty());
+        assert!(campaign.behaviors.is_empty());
+        assert!(
+            campaign
+                .caveats
+                .iter()
+                .any(|caveat| caveat.contains("no run completed"))
+        );
+    }
+
+    #[test]
+    fn a_campaign_rejects_an_out_of_range_run_count() {
+        let options = DetonateOptions::default();
+        for runs in [0, MAX_CAMPAIGN_RUNS + 1] {
+            assert!(matches!(
+                detonate_campaign(
+                    Path::new(r"C:\samples\sample.exe"),
+                    &options,
+                    Backend::Sandboxie,
+                    runs
+                ),
+                Err(SandboxError::InvalidRuns)
+            ));
         }
     }
 

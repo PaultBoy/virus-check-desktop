@@ -1,0 +1,90 @@
+# Campaign runs (phase 4)
+
+Objective: run a sample several times in fresh sandboxes, with later runs lasting
+longer, and report the union of observed behavior with the run numbers where each
+finding appeared. Branch: `main`. Delivery: work-unit commits on `main` plus a
+release, as in the previous phases. Runner: `cargo test --workspace`.
+
+## Specs
+
+S1. A campaign is opt-in. `vcd detonate <path> --runs N` accepts N from 1 to 5
+(default 1). With N=1 the command is the existing single run: same output shape,
+same exit codes, same behavior. With N=2..5 the command runs the sample N times
+sequentially and prints or serializes a campaign. `--runs 0`, `--runs 6`, a
+non-numeric value and a missing value are rejected with exit 2 and a message.
+The desktop app offers 1 to 3 runs in the detonation dialog; 1 keeps the current
+single-run view.
+
+S2. Every run is isolated. Each run gets a fresh timestamped workspace and a
+fresh sandbox; no process, box or file state is shared. The existing
+detonation mutex is held for the whole campaign, so another detonation cannot
+start between the runs. The run plan escalates: run k (1-based) uses
+`duration = base duration × k` capped at 300 s and
+`timeout = max(base timeout × k, duration + 30 s)` capped at 900 s. The plan is
+part of the campaign output and its caveat.
+
+S3. The campaign is a new object, not a mutated single report:
+`Campaign { sample, backend, plan, runs, failures, behaviors, duration_ms,
+caveats }`. Each completed run keeps its full `Detonation` as
+`runs: [{ run, report }]`; a failed run is recorded as
+`failures: [{ run, error }]` and does not discard the other runs. `behaviors` is
+the union of the runs' findings, deduplicated by technique, title and a detail
+normalized without the per-run pid and `(snapshot)` suffix, with the 1-based run
+numbers where each was observed in order; every run's report keeps its own pid
+and source. A campaign with no completed run exits 2. A campaign where every
+completed run has an error, or timed out before acting, also exits 2. JSON with
+`--runs N>1` serializes the campaign; the text output prints the plan, the union
+findings with run numbers, one line per run, failures and caveats, and points to
+the JSON for full per-run evidence.
+
+S4. The desktop app supports the campaign without changing the single-run view.
+The dialog has a runs selector (1-3). With 1 it calls the existing path. With
+2-3 the worker runs `detonate_campaign`, and the report area shows the campaign
+title, the union behaviors with their run numbers, one summary line per run,
+failures and the campaign caveats, plus each completed run's full report in a
+collapsed section. UI copy follows the existing English/Spanish i18n.
+
+S5. Tests cover: the plan caps and timeout floor, behavior union with run
+numbers and stable order, a failed run preserved next to completed ones, a
+campaign with no completed run, CLI `--runs` parsing (1, 5, 0, 6, missing,
+non-numeric) and the live path. A live Sandboxie campaign of 2 runs on
+`probes/hive-probe.cmd` proves distinct workspaces and the same finding with
+runs [1,2] in both runs.
+
+S6. Documentation and release: README detonation options and campaign
+semantics, this document, version 0.10.0, release with asset hashes in the log.
+No change to the phase 3 evidence contract: a campaign is orchestration, and
+every run keeps the existing per-run caveats.
+
+## Tasks
+
+- T1 Core campaign: plan, aggregation, campaign execution under one mutex, exports and tests. S1-S3, S5. Done (0.10.0): `Campaign`, `CampaignPlan`, `CampaignRun`, `CampaignBehavior`, `CampaignFailure`, `detonate_campaign`; one mutex for the whole campaign; six core tests.
+- T2 CLI: `--runs`, campaign output and exit codes, help text and parser tests. S1, S3, S5. Done (0.10.0): `--runs 1-5`, JSON campaign, text summary, exit 2 when no usable run, `parse_runs` test.
+- T3 App: runs selector, worker event, campaign view, i18n and tests/check. S4, S5. Done (0.10.0): 1-3 selector in the backend dialog, `DetonateCampaign`/`Campaign` events, union view with run badges and collapsible per-run reports, English/Spanish strings; compiles and clippy clean.
+- T4 Docs, live campaign, version 0.10.0 and release. S6. Done (0.10.0): README and this document; live Sandboxie campaign of 2 runs; release recorded in the log.
+
+## Log
+
+L1. User request: "Si, arma la fase 4". The accepted proposal is multiple runs
+plus anti-evasion profiles (escalating durations) reusing the existing host
+orchestration, not the network C2 work or new rule families. Forecast: roughly
+600-800 authored lines across core, CLI, app and docs; delivery stays on `main`
+with work-unit commits and one release, as in phases 2 and 3.
+
+L2. Design decisions. A campaign is a separate object, so the single-run report
+shape and exit codes stay unchanged. The detonation mutex is acquired once by
+`detonate_campaign` and the per-run body moved to `detonate_locked`, so another
+process cannot interleave between runs. Run k lasts duration × k (cap 300 s)
+with timeout = max(timeout × k, duration + 30 s) (cap 900 s). The union keeps
+the first detail but drops the per-run pid and normalizes the key without the
+pid and `(snapshot)` suffix: the first live campaign exposed that the ETW pid
+made the same finding look different in each run. Each run's report keeps its
+own pid and source.
+
+L3. Live evidence. `vcd detonate probes\hive-probe.cmd --backend sandboxie
+--duration 10 --timeout 120 --runs 2 --json`: 103.8 s, plan 10 s/120 s and
+20 s/240 s, two completed runs, no failures, distinct workspaces, and the union
+shows `T1547.001` with `runs [1,2]`. `--runs 0` exits 2. 280 core tests
+(3 ignored: manual ClamAV, Sandboxie installer download and the live hive),
+1 CLI parser test, 1 walker + 1 ETW parser + 2 jail + 3 SNI integration tests,
+9 app tests; fmt and clippy clean.

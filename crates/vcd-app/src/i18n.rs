@@ -187,6 +187,87 @@ impl Strings {
         self.pick("Sandbox detonation", "Detonación en aislamiento")
     }
 
+    pub fn runs_label(&self) -> &'static str {
+        self.pick("Runs", "Corridas")
+    }
+
+    pub fn runs_hint(&self) -> &'static str {
+        self.pick(
+            "each run starts a fresh sandbox; later runs last longer",
+            "cada corrida inicia un sandbox nuevo; las siguientes duran más",
+        )
+    }
+
+    pub fn campaign_title(&self, runs: usize) -> String {
+        match self.lang {
+            Lang::En => format!("Detonation campaign ({runs} runs)"),
+            Lang::Es => format!("Campaña de detonación ({runs} corridas)"),
+        }
+    }
+
+    pub fn campaign_summary(
+        &self,
+        completed: usize,
+        planned: usize,
+        failed: usize,
+        seconds: f64,
+    ) -> String {
+        match self.lang {
+            Lang::En => format!(
+                "{completed}/{planned} runs completed, {failed} failed, {seconds:.1} s of evidence"
+            ),
+            Lang::Es => format!(
+                "{completed}/{planned} corridas completadas, {failed} fallidas, {seconds:.1} s de evidencia"
+            ),
+        }
+    }
+
+    pub fn campaign_failed(&self, run: u32, error: &str) -> String {
+        match self.lang {
+            Lang::En => format!("Run {run} failed: {error}"),
+            Lang::Es => format!("La corrida {run} falló: {error}"),
+        }
+    }
+
+    pub fn campaign_run_line(
+        &self,
+        run: u32,
+        executed: bool,
+        timed_out: bool,
+        seconds: f64,
+        observations: usize,
+    ) -> String {
+        let status = match (self.lang, executed) {
+            (Lang::En, true) => "executed",
+            (Lang::En, false) => "not executed",
+            (Lang::Es, true) => "ejecutada",
+            (Lang::Es, false) => "no ejecutada",
+        };
+        let timed = if timed_out {
+            match self.lang {
+                Lang::En => ", timed out (partial data)",
+                Lang::Es => ", se agotó el tiempo (datos parciales)",
+            }
+        } else {
+            ""
+        };
+        match self.lang {
+            Lang::En => {
+                format!("Run {run}: {status}, {seconds:.1} s, {observations} observation(s){timed}")
+            }
+            Lang::Es => format!(
+                "Corrida {run}: {status}, {seconds:.1} s, {observations} observación(es){timed}"
+            ),
+        }
+    }
+
+    pub fn campaign_run_details(&self, run: u32) -> String {
+        match self.lang {
+            Lang::En => format!("Run {run} details"),
+            Lang::Es => format!("Detalle de la corrida {run}"),
+        }
+    }
+
     pub fn backend(&self) -> &'static str {
         self.pick("backend", "aislamiento")
     }

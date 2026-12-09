@@ -9,9 +9,10 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use vcd_core::{
-    Backend, Coverage, DetonateOptions, Detonation, DirectoryReport, EngineReport, EngineStatus,
-    ScanReport, ScanScope, Scanner, TimelineKind, Verdict, clamav_status, detect_support,
-    detonate_with, enable_windows_sandbox, install_portable_clamav,
+    Backend, Campaign, Coverage, DetonateOptions, Detonation, DirectoryReport, EngineReport,
+    EngineStatus, MAX_CAMPAIGN_RUNS, ScanReport, ScanScope, Scanner, TimelineKind, Verdict,
+    clamav_status, detect_support, detonate_campaign, detonate_with, enable_windows_sandbox,
+    install_portable_clamav,
 };
 
 fn main() -> ExitCode {
@@ -156,6 +157,7 @@ fn detonate_command(args: &[String]) -> ExitCode {
 
     let mut options = DetonateOptions::default();
     let mut backend: Option<Backend> = None;
+    let mut runs: u32 = 1;
     let mut json = false;
     let mut index = 1;
 
@@ -165,6 +167,16 @@ fn detonate_command(args: &[String]) -> ExitCode {
             "--network" => options.network = true,
             "--memory" => options.memory = true,
             "--net-jail" => options.network_jail = true,
+            "--runs" => {
+                index += 1;
+                match parse_runs(args.get(index).map(String::as_str)) {
+                    Some(value) => runs = value,
+                    None => {
+                        eprintln!("error: --runs expects 1 to {MAX_CAMPAIGN_RUNS}");
+                        return ExitCode::from(2);
+                    }
+                }
+            }
             "--backend" => {
                 index += 1;
                 backend = match args.get(index).map(String::as_str) {
@@ -226,6 +238,39 @@ fn detonate_command(args: &[String]) -> ExitCode {
         }
     };
 
+    if runs > 1 {
+        return match detonate_campaign(Path::new(path), &options, backend, runs) {
+            Ok(campaign) => {
+                if json {
+                    match serde_json::to_string_pretty(&campaign) {
+                        Ok(text) => println!("{text}"),
+                        Err(error) => {
+                            eprintln!("error: cannot serialize campaign: {error}");
+                            return ExitCode::from(2);
+                        }
+                    }
+                } else {
+                    print_campaign(&campaign);
+                }
+                let usable = campaign.runs.iter().any(|run| {
+                    run.report.error.is_none()
+                        && !(!run.report.executed
+                            && run.report.timed_out
+                            && run.report.unsupported.is_none())
+                });
+                if usable {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::from(2)
+                }
+            }
+            Err(error) => {
+                eprintln!("error: {error}");
+                ExitCode::from(2)
+            }
+        };
+    }
+
     match detonate_with(Path::new(path), &options, backend) {
         Ok(report) => {
             if json {
@@ -278,6 +323,93 @@ fn timeline_kind(kind: TimelineKind) -> &'static str {
         TimelineKind::Registry => "registry",
         TimelineKind::Dns => "dns",
     }
+}
+
+fn parse_runs(value: Option<&str>) -> Option<u32> {
+    value
+        .and_then(|value| value.parse::<u32>().ok())
+        .filter(|runs| (1..=MAX_CAMPAIGN_RUNS).contains(runs))
+}
+
+fn print_campaign(campaign: &Campaign) {
+    println!("Sample     {}", campaign.sample.display());
+    println!("Backend    {}", campaign.backend.as_str());
+    println!(
+        "Runs       {}/{} completed",
+        campaign.runs.len(),
+        campaign.plan.len()
+    );
+    println!(
+        "Result     {:.1} s across the completed runs",
+        campaign.duration_ms as f64 / 1000.0
+    );
+    for failure in &campaign.failures {
+        println!("Failed     run {}: {}", failure.run, failure.error);
+    }
+
+    println!();
+    if campaign.behaviors.is_empty() {
+        println!("Behavior   no observations in any run");
+    } else {
+        println!(
+            "Behavior   {} observation(s) across the campaign",
+            campaign.behaviors.len()
+        );
+        for finding in campaign.behaviors.iter().take(40) {
+            let runs = finding
+                .runs
+                .iter()
+                .map(u32::to_string)
+                .collect::<Vec<_>>()
+                .join(",");
+            println!(
+                "  {}  {}: {} (run {})",
+                finding.technique, finding.title, finding.detail, runs
+            );
+        }
+        println!("  (observations, not a verdict; benign software can do the same)");
+    }
+
+    println!();
+    println!("Plan");
+    for entry in &campaign.plan {
+        println!(
+            "  run {}: duration {} s, timeout {} s",
+            entry.run, entry.duration_s, entry.timeout_s
+        );
+    }
+    println!();
+    for run in &campaign.runs {
+        println!(
+            "Run {:<2} {}  {:.1} s  {} observation(s)  {}",
+            run.run,
+            if run.report.executed {
+                "executed"
+            } else {
+                "not executed"
+            },
+            run.report.duration_ms as f64 / 1000.0,
+            run.report.behaviors.len(),
+            run.report.workspace.display()
+        );
+        if run.report.timed_out {
+            println!("        timed out (partial data)");
+        }
+        if let Some(error) = &run.report.error {
+            println!("        error: {error}");
+        }
+    }
+    for failure in &campaign.failures {
+        println!("Run {:<2} failed: {}", failure.run, failure.error);
+    }
+
+    println!();
+    println!("Caveats");
+    for caveat in &campaign.caveats {
+        println!("  - {caveat}");
+    }
+    println!();
+    println!("Full per-run evidence is in the JSON output (--json).");
 }
 
 fn print_detonation(report: &Detonation) {
@@ -762,8 +894,10 @@ vcd - local malware triage. No upload, no size cap of its own.
 
 Usage:
   vcd scan <path> [--json]   Analyze a file or a directory tree
-  vcd detonate <path> [--duration N] [--timeout N] [--backend windows|sandboxie] [--network] [--memory] [--net-jail] [--json]
+  vcd detonate <path> [--duration N] [--timeout N] [--backend windows|sandboxie] [--runs N] [--network] [--memory] [--net-jail] [--json]
                              Run the sample in a sandbox
+                             --runs 2-5 repeats it in fresh sandboxes; later runs last longer
+                             and the output is a campaign with the union of observed behavior
   vcd sandbox status         Show which backends this machine can use
   vcd sandbox enable         Enable Windows Sandbox (Pro/Enterprise, needs admin + reboot)
   vcd clamav install         Download ClamAV into your profile (no administrator needed)
@@ -775,4 +909,19 @@ Exit codes:
   1  malicious or suspicious finding
   2  an engine failed, content was skipped, or a file could not be read"
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn runs_accepts_only_one_to_five() {
+        assert_eq!(parse_runs(Some("1")), Some(1));
+        assert_eq!(parse_runs(Some("5")), Some(5));
+        for value in ["0", "6", "-1", "two", ""] {
+            assert_eq!(parse_runs(Some(value)), None, "{value}");
+        }
+        assert_eq!(parse_runs(None), None);
+    }
 }

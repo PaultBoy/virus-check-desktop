@@ -21,10 +21,11 @@ pub mod verdict;
 pub(crate) mod test_support;
 
 pub use sandbox::{
-    Backend, BehaviorFinding, DetonateOptions, Detonation, Edition, ProcessTreeLine, SandboxError,
-    SandboxFileEvent, SandboxSupport, TimelineEvent, TimelineKind, configure_sandboxie_now,
-    configure_sandboxie_ui, detect_support, detonate, detonate_with, enable_windows_sandbox,
-    install_sandboxie, stop_sbie_ctrl,
+    Backend, BehaviorFinding, Campaign, CampaignBehavior, CampaignFailure, CampaignPlan,
+    CampaignRun, DetonateOptions, Detonation, Edition, MAX_CAMPAIGN_RUNS, ProcessTreeLine,
+    SandboxError, SandboxFileEvent, SandboxSupport, TimelineEvent, TimelineKind,
+    configure_sandboxie_now, configure_sandboxie_ui, detect_support, detonate, detonate_campaign,
+    detonate_with, enable_windows_sandbox, install_sandboxie, stop_sbie_ctrl,
 };
 
 pub use clamav_install::{

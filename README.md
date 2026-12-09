@@ -160,6 +160,13 @@ polling and the report says ETW was not captured. In the guest, services,
 scheduled tasks and permanent WMI subscriptions are compared before and after
 the run; Sandboxie states that host-level persistence is not attributed.
 
+`--runs N` (1 to 5) repeats the sample in fresh sandboxes and prints a campaign:
+the union of the runs' behavior with the run numbers where each finding
+appeared, each run's own full report, and any run that failed. Run k lasts
+`duration × k` seconds (capped at 300 s) with its own timeout, so a payload that
+waits before acting is still observed; `--runs 1` is the existing single run.
+The desktop app offers 1 to 3 runs in the same backend dialog.
+
 The report answers what the sample did, not only what was observed: a process
 tree with command lines, a timeline ordered by milliseconds after the sample
 started (process starts, connections, file creation/modification, exit, and the

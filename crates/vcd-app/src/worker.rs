@@ -11,15 +11,16 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 
 use vcd_core::{
-    Backend, DetonateOptions, Detonation, InstallStep, ScanControl, ScanProgress, ScanReport,
-    ScanScope, Scanner, Summary, configure_sandboxie_ui, install_portable_clamav_with,
-    install_sandboxie,
+    Backend, Campaign, DetonateOptions, Detonation, InstallStep, ScanControl, ScanProgress,
+    ScanReport, ScanScope, Scanner, Summary, configure_sandboxie_ui, detonate_campaign,
+    install_portable_clamav_with, install_sandboxie,
 };
 
 pub enum Command {
     ScanFile(PathBuf),
     ScanFolder(PathBuf),
     Detonate(PathBuf, DetonateOptions, Backend),
+    DetonateCampaign(PathBuf, DetonateOptions, Backend, u32),
     InstallClamav,
     InstallSandboxie,
 }
@@ -39,6 +40,8 @@ pub enum Event {
     Failed(String),
     Detonation(Box<Detonation>),
     DetonationFailed(String),
+    Campaign(Box<Campaign>),
+    CampaignFailed(String),
     SandboxieInstalled,
     SandboxieInstallFailed(String),
     ClamavProgress(InstallStep),
@@ -111,6 +114,16 @@ fn run(commands: Receiver<Command>, events: Sender<Event>, cancel: Arc<AtomicBoo
                     }
                     Err(error) => {
                         let _ = events.send(Event::DetonationFailed(error.to_string()));
+                    }
+                }
+            }
+            Command::DetonateCampaign(path, options, backend, runs) => {
+                match detonate_campaign(&path, &options, backend, runs) {
+                    Ok(campaign) => {
+                        let _ = events.send(Event::Campaign(Box::new(campaign)));
+                    }
+                    Err(error) => {
+                        let _ = events.send(Event::CampaignFailed(error.to_string()));
                     }
                 }
             }
