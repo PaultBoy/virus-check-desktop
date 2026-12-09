@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::time::Instant;
 
 use super::{Backend, DetonateOptions, Detonation, SandboxError, read_report, workspace_dir};
@@ -70,13 +70,12 @@ pub fn suppress_startup_notices() -> io::Result<()> {
         .join("Sandboxie-Plus.ini");
     let changed = suppress_startup_notices_at(&path)?;
     let classic_changed = suppress_classic_notices(&paths);
-    if changed {
-        restart_sandman(&paths);
-    }
-    if classic_changed {
-        let _ = stop_sbicctrl(&paths);
-        // SandMan is the notification surface in Sandboxie-Plus; restart it so
-        // the hidden crash message is read on the next launch.
+    if changed || classic_changed {
+        if classic_changed {
+            let _ = stop_sbicctrl(&paths);
+        }
+        // One restart for both setting families. A high-integrity SandMan is
+        // left running and reads the written setting on its next start.
         restart_sandman(&paths);
     }
     Ok(())
@@ -123,19 +122,62 @@ fn restart_sandman(paths: &Sandboxie) {
     if !sandman.is_file() || process_id("SandMan.exe").is_none() {
         return;
     }
-    let _ = crate::download::hidden_command(crate::download::system32("taskkill.exe"))
+    let killed = crate::download::hidden_command(crate::download::system32("taskkill.exe"))
         .args(["/IM", "SandMan.exe", "/F"])
-        .output();
-    // The tray UI outlives the run. Launching it through `start` detaches it
-    // from the CLI's stdio, so a redirected output file is not kept open after
-    // the detonation returns.
-    let sandman_text = sandman.to_string_lossy().into_owned();
-    let _ = crate::download::hidden_command(crate::download::system32("cmd.exe"))
-        .args(["/C", "start", "", sandman_text.as_str(), "-autorun"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
+        .output()
+        .is_ok_and(|output| output.status.success());
+    // A high-integrity SandMan cannot be stopped from a medium process. Do
+    // not spawn a second instance against the single-instance UI: the written
+    // setting is read the next time Sandboxie starts.
+    if !killed || process_id("SandMan.exe").is_some() {
+        return;
+    }
+    let _ = launch_sandman_detached(&sandman);
+}
+
+/// Launch the tray UI through the shell. `cmd /c start` and a direct spawn
+/// inherit handles; a redirected CLI output file would stay open after the
+/// run. ShellExecute does not pass the caller's handles to the new process.
+fn launch_sandman_detached(sandman: &Path) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn ShellExecuteW(
+            window: *mut std::ffi::c_void,
+            operation: *const u16,
+            file: *const u16,
+            parameters: *const u16,
+            directory: *const u16,
+            show: i32,
+        ) -> *mut std::ffi::c_void;
+    }
+
+    fn wide(text: &str) -> Vec<u16> {
+        std::ffi::OsStr::new(text)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
+    }
+
+    let operation = wide("open");
+    let file: Vec<u16> = sandman
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let parameters = wide("-autorun");
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            operation.as_ptr(),
+            file.as_ptr(),
+            parameters.as_ptr(),
+            std::ptr::null(),
+            1,
+        )
+    };
+    result as isize > 32
 }
 
 fn process_id(image: &str) -> Option<u32> {
@@ -161,26 +203,27 @@ fn suppress_classic_notices(paths: &Sandboxie) -> bool {
     let Some(section) = section else {
         return false;
     };
-    let mut changed = false;
-    let current = crate::download::hidden_command(&paths.sbieini)
+    let compat = crate::download::hidden_command(&paths.sbieini)
         .args(["query", &section, "SbieCtrl_AutoRunSoftCompat"])
-        .output();
-    if !current.is_ok_and(|output| {
-        String::from_utf8_lossy(&output.stdout)
-            .trim()
-            .eq_ignore_ascii_case("n")
-    }) {
-        changed |= crate::download::hidden_command(&paths.sbieini)
-            .args(["set", &section, "SbieCtrl_AutoRunSoftCompat", "n"])
-            .output()
-            .is_ok_and(|output| output.status.success());
-    }
-
+        .output()
+        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+        .unwrap_or_default();
     let hidden = crate::download::hidden_command(&paths.sbieini)
         .args(["query", &section, "SbieCtrl_HideMessage"])
         .output()
         .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
         .unwrap_or_default();
+    if !classic_changes_needed(&compat, &hidden) {
+        return false;
+    }
+
+    let mut changed = false;
+    if !compat.trim().eq_ignore_ascii_case("n") {
+        changed |= crate::download::hidden_command(&paths.sbieini)
+            .args(["set", &section, "SbieCtrl_AutoRunSoftCompat", "n"])
+            .output()
+            .is_ok_and(|output| output.status.success());
+    }
     if !hidden_message_present(&hidden, "2224") {
         // Append preserves other hidden SBIE messages the user already set.
         changed |= crate::download::hidden_command(&paths.sbieini)
@@ -191,15 +234,14 @@ fn suppress_classic_notices(paths: &Sandboxie) -> bool {
     changed
 }
 
-/// `SbieCtrl_HideMessage` holds one message ID per line, optionally followed by
-/// a comma and a text filter. The ID is what has to be present.
+/// A bare `2224` entry hides every crash. A filtered `2224,<text>` only hides
+/// matching crashes, so it is not enough for the arbitrary-sample goal.
 fn hidden_message_present(output: &str, id: &str) -> bool {
-    output.lines().any(|line| {
-        line.split(',')
-            .next()
-            .map(str::trim)
-            .is_some_and(|candidate| candidate == id)
-    })
+    output.lines().any(|line| line.trim() == id)
+}
+
+fn classic_changes_needed(compat: &str, hidden: &str) -> bool {
+    !compat.trim().eq_ignore_ascii_case("n") || !hidden_message_present(hidden, "2224")
 }
 
 /// The classic control reads its compatibility key at startup. It is only the
@@ -1166,10 +1208,22 @@ mod tests {
     #[test]
     fn a_hidden_sbie_message_is_recognized() {
         assert!(hidden_message_present("2224", "2224"));
-        assert!(hidden_message_present("1101\n2224,rundll32.exe", "2224"));
+        assert!(hidden_message_present("2224\r\n", "2224"));
+        assert!(!hidden_message_present("1101\n2224,rundll32.exe", "2224"));
         assert!(!hidden_message_present("1101", "2224"));
         assert!(!hidden_message_present("12224", "2224"));
+        assert!(!hidden_message_present("2224foo", "2224"));
         assert!(!hidden_message_present("", "2224"));
+    }
+
+    #[test]
+    fn classic_settings_are_written_only_when_needed() {
+        assert!(!classic_changes_needed("n", "2224"));
+        assert!(!classic_changes_needed("N", "2224\r\n"));
+        assert!(classic_changes_needed("y", "2224"));
+        assert!(classic_changes_needed("n", "1101"));
+        assert!(classic_changes_needed("n", "2224,rundll32.exe"));
+        assert!(classic_changes_needed("", ""));
     }
 
     #[test]
