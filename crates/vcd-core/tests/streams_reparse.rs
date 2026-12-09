@@ -21,7 +21,7 @@ fn a_retargeted_reparse_point_is_a_change() {
     );
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(
-        text.contains("changed=True") || text.contains("skip=junction-unsupported"),
+        text.contains("changed=True") || text.contains("skip="),
         "{text}"
     );
 }

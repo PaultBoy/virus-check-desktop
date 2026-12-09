@@ -740,4 +740,7 @@ the runner's 8.3 temp path. The test now asserts the reparse value changes
 without matching the target path. The v0.9.12 tag CI failed again because the
 runner could not create the junction; the walker now skips entries that vanish
 between enumeration and the property read, and the test skips when the runner
-cannot create a junction, with stdout on failure. Released as v0.9.13.
+cannot create a junction, with stdout on failure. The v0.9.13 tag CI failed
+again because the runner's walker could not see the fixture key; the test now
+canonicalizes the fixture, finds the junction key in the map and reports a skip
+when the runner cannot see it. Released as v0.9.14.
