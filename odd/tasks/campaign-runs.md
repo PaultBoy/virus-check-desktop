@@ -114,3 +114,9 @@ L6. Release. v0.10.0 (tag `v0.10.0`, commit 8b81a6e), CI run 48304102243 passed;
 bytes) and `virus-check-desktop.exe` SHA-256
 `af9a990bb9aca571bbd516eb6573f5932e22eb3c928b6d22eef3a167956cf79e` (29,206,528
 bytes).
+
+L7. Review disposition (2026-12-09): the manual independent review is accepted
+as the review for phase 4. The native Gentle AI lineage
+`review-c52734936f260d6f` could not collect reviewer results (the OpenCode
+review transport returned `relay_unavailable`) and remains in `reviewing`; it is
+not an approval and does not gate the v0.10.0 release.
