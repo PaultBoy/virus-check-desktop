@@ -785,4 +785,9 @@ HKCU\Software\Microsoft\Windows\CurrentVersion\Run\VcdHiveProbe and the finding
 hive was the only source; the after hive is 32 KB and the before is absent when
 the box hive is first created by a write. 264 core tests (3 ignored: two manual
 ClamAV and the live hive), 1 walker + 1 ETW parser + 2 jail + 3 SNI integration
-tests, 9 app tests, fmt and clippy clean. Released as v0.9.15.
+tests, 9 app tests, fmt and clippy clean. Released as v0.9.15 (tag `v0.9.15`,
+commit ea18d29), CI run 48283622992 passed; `vcd.exe` SHA-256
+`f0f924d75c8dc72aedfc95f04bf50e082ac7ac2db47b9f037fa0208b370c25e6` (18,913,280
+bytes) and `virus-check-desktop.exe` SHA-256
+`828966874e4661925d422a7f5684cbe43baf2325f43c82df30b8f426846b6aef` (29,157,376
+bytes).
