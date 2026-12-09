@@ -820,4 +820,9 @@ persistence values, produced zero registry_changed entries and no parse-error ca
 (overlay baseline not triggered). Both runs used ETW polling. 274 core tests
 (3 ignored: manual ClamAV, Sandboxie installer download and the live hive),
 1 walker + 1 ETW parser + 2 jail + 3 SNI integration tests, 9 app tests, fmt and
-clippy clean. Released as v0.9.16.
+clippy clean. Released as v0.9.16 (tag `v0.9.16`, commit 24014bf), CI run
+48293643146 passed; `vcd.exe` SHA-256
+`79c0f9d3d7b04e4e89d3f4fac6c5287056f0c776804a60425291ff2069e260ce` (18,917,888
+bytes) and `virus-check-desktop.exe` SHA-256
+`aefe70ce7ec66bf135d7d09cb0381b50e5de3cd50bb98cde3795c153e86511bf` (29,164,544
+bytes).
