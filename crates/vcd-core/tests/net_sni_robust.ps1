@@ -19,10 +19,10 @@ try {
     $proc = Start-Process -FilePath $ps -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$scriptPath`"", '-LogPath', "`"$log`"" -PassThru -WindowStyle Hidden
     $deadline = (Get-Date).AddSeconds(10)
     while ((Get-Date) -lt $deadline) {
-        if ((Test-Path $log) -and (Select-String -LiteralPath $log -Pattern '^sni-bind$' -Quiet)) { break }
+        if ((Test-Path $log) -and (Select-String -LiteralPath $log -Pattern '^sni-bind$' -Quiet -ErrorAction SilentlyContinue)) { break }
         Start-Sleep -Milliseconds 100
     }
-    if (-not (Select-String -LiteralPath $log -Pattern '^sni-bind$' -Quiet)) { throw 'listener did not bind' }
+    if (-not (Select-String -LiteralPath $log -Pattern '^sni-bind$' -Quiet -ErrorAction SilentlyContinue)) { throw 'listener did not bind' }
 
     function Send-Raw([byte[]]$bytes) {
         $client = New-Object System.Net.Sockets.TcpClient

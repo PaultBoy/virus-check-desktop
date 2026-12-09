@@ -127,6 +127,7 @@ pub(super) fn analyze_with_connections(
         &scope,
         network.dns_telemetry,
     );
+    service_scanning(&mut findings, &mut seen, network.connections, &scope);
     dropped_executables(&mut findings, &mut seen, etw_events, &scope);
     dropped_drivers(&mut findings, &mut seen, etw_events, &scope);
     driver_loads(&mut findings, &mut seen, etw_events, &scope);
@@ -631,6 +632,48 @@ fn command_lines(
                 seen,
                 "T1218.009",
                 "Regasm/Regsvcs proxy execution",
+                detail.clone(),
+            );
+        }
+        if name == "cmstp.exe"
+            && (has_switch(&lower, "s") || has_switch(&lower, "ni"))
+            && (is_user_writable_path(&lower) || has_url(&lower))
+        {
+            push(
+                findings,
+                seen,
+                "T1218.003",
+                "CMSTP proxy execution",
+                detail.clone(),
+            );
+        }
+        if name == "odbcconf.exe"
+            && has_switch(&lower, "a")
+            && (is_user_writable_path(&lower) || lower.contains("regsvr"))
+        {
+            push(
+                findings,
+                seen,
+                "T1218.008",
+                "Odbcconf proxy execution",
+                detail.clone(),
+            );
+        }
+        if name == "mmc.exe" && is_user_writable_path(&lower) && lower.contains(".msc") {
+            push(
+                findings,
+                seen,
+                "T1218.012",
+                "MMC proxy execution",
+                detail.clone(),
+            );
+        }
+        if name == "msbuild.exe" && is_user_writable_path(&lower) {
+            push(
+                findings,
+                seen,
+                "T1127.001",
+                "MSBuild proxy execution",
                 detail.clone(),
             );
         }
@@ -1210,6 +1253,66 @@ fn network_behavior(
     dga_queries(findings, seen, etw_events);
     dns_tunneling(findings, seen, etw_events);
     direct_ip_connections(findings, seen, connections, etw_events, scope);
+}
+
+/// A worm or scanner touches several hosts on the SMB/RPC ports. One host is
+/// normal file-share or RPC traffic; the rule needs three distinct ones. The
+/// evidence is the connection snapshot, so a scan that never connects is not
+/// claimed.
+fn service_scanning(
+    findings: &mut Vec<BehaviorFinding>,
+    seen: &mut HashSet<String>,
+    connections: &[SandboxConnection],
+    scope: &HashSet<u32>,
+) {
+    const PORTS: [u16; 3] = [135, 139, 445];
+    const HOSTS: usize = 3;
+    let mut hosts: HashSet<String> = HashSet::new();
+    let mut examples: Vec<String> = Vec::new();
+    for connection in connections {
+        if !scope.is_empty() && !scope.contains(&connection.pid) {
+            continue;
+        }
+        let Some(port) = remote_port(&connection.remote) else {
+            continue;
+        };
+        if !PORTS.contains(&port) {
+            continue;
+        }
+        let Some(ip) = remote_ip(&connection.remote) else {
+            continue;
+        };
+        if is_loopback(&ip) {
+            continue;
+        }
+        if hosts.insert(ip) && examples.len() < HOSTS {
+            examples.push(connection.remote.clone());
+        }
+    }
+    if hosts.len() >= HOSTS {
+        examples.sort();
+        push(
+            findings,
+            seen,
+            "T1046",
+            "SMB/RPC service discovery",
+            format!(
+                "{} distinct hosts on 135/139/445, e.g. {}",
+                hosts.len(),
+                examples.join(", ")
+            ),
+        );
+    }
+}
+
+fn remote_port(remote: &str) -> Option<u16> {
+    let (_, port) = remote.rsplit_once(':')?;
+    port.trim_matches(']').parse().ok()
+}
+
+fn is_loopback(ip: &str) -> bool {
+    let ip = ip.to_ascii_lowercase();
+    ip == "::1" || ip.starts_with("127.")
 }
 
 /// DNS tunneling pushes encoded data in long labels under one parent domain.
@@ -1870,14 +1973,41 @@ fn image_loads(
             .pid
             .map(|pid| format!(" (pid {pid})"))
             .unwrap_or_default();
+        let (technique, title) = if is_sideload_name(&event.detail) {
+            ("T1574.002", "DLL sideloading candidate")
+        } else {
+            ("T1129", "Shared module from a user folder")
+        };
         push(
             findings,
             seen,
-            "T1129",
-            "Shared module from a user folder",
+            technique,
+            title,
             format!("{}{pid}", event.detail),
         );
     }
+}
+
+/// DLLs that Windows and signed applications commonly load by name. A copy in a
+/// user-writable folder is a sideloading candidate; a portable app can ship the
+/// same DLL, so the report says candidate, not hijack.
+fn is_sideload_name(path: &str) -> bool {
+    const NAMES: &[&str] = &[
+        "version.dll",
+        "winmm.dll",
+        "dbghelp.dll",
+        "cryptbase.dll",
+        "profapi.dll",
+        "uxtheme.dll",
+        "dwmapi.dll",
+        "wtsapi32.dll",
+        "secur32.dll",
+        "netapi32.dll",
+    ];
+    let name = path.rsplit(['\\', '/']).next().unwrap_or("");
+    NAMES
+        .iter()
+        .any(|candidate| name.eq_ignore_ascii_case(candidate))
 }
 
 /// A shared module is a library the process loaded, not its own executable
@@ -2303,6 +2433,45 @@ mod tests {
     }
 
     #[test]
+    fn the_missing_proxy_execution_binaries_are_observed() {
+        let processes = vec![
+            process(100, 0, "sample.exe", None),
+            process(
+                101,
+                100,
+                "cmstp.exe",
+                Some(r"cmstp.exe /s C:\Users\a\AppData\Local\Temp\vcd.inf"),
+            ),
+            process(
+                102,
+                100,
+                "odbcconf.exe",
+                Some(r"odbcconf.exe /a {regsvr C:\Users\a\AppData\Local\Temp\vcd.dll}"),
+            ),
+            process(
+                103,
+                100,
+                "mmc.exe",
+                Some(r"mmc.exe C:\Users\a\AppData\Local\Temp\vcd.msc"),
+            ),
+            process(
+                104,
+                100,
+                "msbuild.exe",
+                Some(r"msbuild.exe C:\Users\a\AppData\Local\Temp\vcd.proj"),
+            ),
+        ];
+
+        let findings = analyze(&processes, Some(100), &[], &[], &[], &[]);
+
+        assert_eq!(
+            techniques(&findings),
+            vec!["T1218.003", "T1218.008", "T1218.012", "T1127.001"]
+        );
+        assert!(findings[0].detail.contains("vcd.inf"));
+    }
+
+    #[test]
     fn downloads_decoding_bits_and_wmi_are_observed() {
         let processes = vec![
             process(100, 0, "sample.exe", None),
@@ -2590,6 +2759,42 @@ mod tests {
         let findings = analyze_network(&[], &connections, true);
 
         assert!(findings.is_empty());
+    }
+
+    #[test]
+    fn an_smb_scan_needs_three_distinct_hosts() {
+        let connections = vec![
+            connection("203.0.113.10:445", 100),
+            connection("203.0.113.11:445", 100),
+            connection("203.0.113.12:135", 100),
+            connection("203.0.113.10:139", 100),
+        ];
+
+        let findings = analyze_network(&[], &connections, false);
+
+        assert_eq!(techniques(&findings), vec!["T1046"]);
+        assert!(findings[0].detail.contains("3 distinct hosts"));
+        assert!(findings[0].detail.contains("203.0.113.12:135"));
+
+        let two = vec![
+            connection("203.0.113.10:445", 100),
+            connection("203.0.113.11:445", 100),
+        ];
+        assert!(analyze_network(&[], &two, false).is_empty());
+    }
+
+    #[test]
+    fn smb_connections_outside_the_sample_tree_or_loopback_are_not_a_scan() {
+        let connections = vec![
+            connection("203.0.113.10:445", 200),
+            connection("203.0.113.11:445", 200),
+            connection("203.0.113.12:445", 200),
+            connection("127.0.0.1:445", 100),
+            connection("127.0.0.2:445", 100),
+            connection("127.0.0.3:445", 100),
+        ];
+
+        assert!(analyze_network(&[], &connections, false).is_empty());
     }
 
     #[test]
@@ -3661,6 +3866,28 @@ mod tests {
 
         assert_eq!(techniques(&findings), vec!["T1129"]);
         assert!(findings[0].detail.contains("payload.dll"), "{findings:?}");
+    }
+
+    #[test]
+    fn a_dll_sideload_candidate_is_not_the_generic_module() {
+        let processes = vec![process(100, 0, "sample.exe", None)];
+        let events = vec![
+            etw(
+                "image-load",
+                100,
+                r"C:\Users\a\AppData\Local\Temp\version.dll",
+            ),
+            etw(
+                "image-load",
+                100,
+                r"C:\Users\a\AppData\Local\Temp\payload.dll",
+            ),
+        ];
+
+        let findings = analyze(&processes, Some(100), &events, &[], &[], &[]);
+
+        assert_eq!(techniques(&findings), vec!["T1574.002", "T1129"]);
+        assert!(findings[0].detail.contains("version.dll"));
     }
 
     #[test]

@@ -20,7 +20,7 @@ try {
     $listener = Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$scriptPath`"", '-LogPath', "`"$log`"" -PassThru -WindowStyle Hidden
     $deadline = (Get-Date).AddSeconds(10)
     while ((Get-Date) -lt $deadline) {
-        if ((Test-Path $log) -and (Select-String -LiteralPath $log -Pattern '^sni-bind$' -Quiet)) { break }
+        if ((Test-Path $log) -and (Select-String -LiteralPath $log -Pattern '^sni-bind$' -Quiet -ErrorAction SilentlyContinue)) { break }
         Start-Sleep -Milliseconds 200
     }
 

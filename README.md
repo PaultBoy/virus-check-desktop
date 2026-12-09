@@ -183,7 +183,8 @@ Observed behavior maps direct, attributed evidence (Run keys, Startup folder,
 Winlogon, IFEO, COM and Defender keys, services, scheduled tasks and WMI
 subscriptions, AppInit, Netsh helpers and LSA packages, an Office application
 spawning a shell, encoded PowerShell and Windows Script Host, installer and
-proxy-execution command lines, discovery commands (whoami, net, nltest,
+proxy-execution command lines (including CMSTP, Odbcconf, MMC and MSBuild), DLL
+sideloading candidates, SMB/RPC service discovery, discovery commands (whoami, net, nltest,
 systeminfo, tasklist, netstat, ipconfig/arp), lateral movement command lines
 (RDP, SMB, WinRM, remote copy), system names running outside the
 system folders, direct-IP connections and DGA-like NXDOMAIN bursts, long-label

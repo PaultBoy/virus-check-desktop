@@ -74,6 +74,12 @@ following the junction, and report T1564.004.
 `hive-probe.cmd` writes a Run value so the Sandboxie box RegHive snapshot has a
 persistence key to find without mounting the hive on the host.
 
+`leftover-rules-probe.cmd` runs a minimal MSBuild project, copies `version.dll`
+into a user temp folder and loads it with `rundll32.exe`, and attempts SMB/RPC
+connections to three TEST-NET hosts. The report observes MSBuild proxy execution
+and the sideload candidate when image-load ETW is available; failed scans that
+never establish a connection are not claimed.
+
 `benign-probe.cmd` is the negative probe: it creates a text file, runs
 `whoami`, lists a directory and calls plain PowerShell. A report with any
 finding from it is a false positive to fix.
