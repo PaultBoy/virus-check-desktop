@@ -62,7 +62,7 @@ every run keeps the existing per-run caveats.
 - T1 Core campaign: plan, aggregation, campaign execution under one mutex, exports and tests. S1-S3, S5. Done (0.10.0): `Campaign`, `CampaignPlan`, `CampaignRun`, `CampaignBehavior`, `CampaignFailure`, `detonate_campaign`; one mutex for the whole campaign; six core tests.
 - T2 CLI: `--runs`, campaign output and exit codes, help text and parser tests. S1, S3, S5. Done (0.10.0): `--runs 1-5`, JSON campaign, text summary, exit 2 when no usable run, `parse_runs` test.
 - T3 App: runs selector, worker event, campaign view, i18n and tests/check. S4, S5. Done (0.10.0): 1-3 selector in the backend dialog, `DetonateCampaign`/`Campaign` events, union view with run badges and collapsible per-run reports, English/Spanish strings; compiles and clippy clean.
-- T4 Docs, live campaign, version 0.10.0 and release. S6. Docs and live campaign done (0.10.0); release pending.
+- T4 Docs, live campaign, version 0.10.0 and release. S6. Done (0.10.0): README and this document, live Sandboxie campaign of 2 runs, tag `v0.10.0` and assets recorded below.
 
 ## Log
 
@@ -102,3 +102,15 @@ a trailing ` (pid N)` instead of truncating at any literal; the CLI text notes
 the 40-finding display cap; the campaign title uses the planned count. No new
 process spawn was added: the high-risk `process_boundary` signal came from the
 app's `worker::Command` enum name, not from a shell.
+
+L5. Recheck at 8b81a6e: the three blockers are fixed and no new blocker
+appeared. Non-blocking note kept as is: each run's `DetonationView` is built
+before the collapsed header opens, so it is computed on every repaint; the view
+is small and capped by the run count.
+
+L6. Release. v0.10.0 (tag `v0.10.0`, commit 8b81a6e), CI run 48304102243 passed;
+`vcd.exe` SHA-256
+`6c60b4d495ba7ec67db525251c0fd843ddf161a1af8a1877fcceed55264b77b6` (18,954,240
+bytes) and `virus-check-desktop.exe` SHA-256
+`af9a990bb9aca571bbd516eb6573f5932e22eb3c928b6d22eef3a167956cf79e` (29,206,528
+bytes).
