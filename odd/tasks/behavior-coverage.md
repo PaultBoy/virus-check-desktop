@@ -743,4 +743,9 @@ between enumeration and the property read, and the test skips when the runner
 cannot create a junction, with stdout on failure. The v0.9.13 tag CI failed
 again because the runner's walker could not see the fixture key; the test now
 canonicalizes the fixture, finds the junction key in the map and reports a skip
-when the runner cannot see it. Released as v0.9.14.
+when the runner cannot see it. Released as v0.9.14 (tag `v0.9.14`, commit
+382a68a), CI run 48271296042 passed; `vcd.exe` SHA-256
+`245b9c3e4f598f727c0716aabfec22c07e9c9ac931fc45d9e264c5b69bd5e64b` (18,882,560
+bytes) and `virus-check-desktop.exe` SHA-256
+`a8276fa618ec8e16aaa0bf4797d0ec80f9cd151944722caebd9c5f2340e7804f` (29,132,800
+bytes).
