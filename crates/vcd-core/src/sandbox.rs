@@ -2039,6 +2039,22 @@ mod tests {
     }
 
     #[test]
+    fn malformed_stream_and_reparse_entries_are_counted() {
+        let path = report_path("malformed-streams-reparse");
+        fs::write(
+            &path,
+            r#"{"executed":true,"finished":true,"streams":["ok|secret|3",1,null],"reparse":["C:\\j|C:\\Windows",false]}"#,
+        )
+        .expect("write report");
+        let report = read_report(&path).expect("the report still parses");
+        assert_eq!(report.streams.items, vec!["ok|secret|3".to_string()]);
+        assert_eq!(report.streams.ignored, 2);
+        assert_eq!(report.reparse.items, vec![r"C:\j|C:\Windows".to_string()]);
+        assert_eq!(report.reparse.ignored, 1);
+        fs::remove_file(&path).ok();
+    }
+
+    #[test]
     fn a_malformed_network_sni_entry_is_skipped_not_fatal() {
         let path = report_path("malformed-network-sni");
         fs::write(

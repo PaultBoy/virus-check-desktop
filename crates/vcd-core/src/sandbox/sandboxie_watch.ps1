@@ -158,7 +158,7 @@ function Get-BoxFile([string]$root) {
 $beforeFiles = @{}
 if (Test-Path $BoxRoot) {
     Get-BoxFile $BoxRoot | ForEach-Object {
-        if ($_.Reparse) { $beforeFiles[$_.FullName] = 'reparse' }
+        if ($_.Reparse) { $beforeFiles[$_.FullName] = "reparse|$($_.Target)" }
         else { $beforeFiles[$_.FullName] = "$($_.Length)|$($_.LastWriteTimeUtc.Ticks)" }
     }
 }
@@ -1047,7 +1047,7 @@ $state.udp = @($state.udp | Where-Object { $inScope.ContainsKey([int]$_.pid) })
 $afterFiles = @{}
 if (Test-Path $BoxRoot) {
     Get-BoxFile $BoxRoot | ForEach-Object {
-        if ($_.Reparse) { $afterFiles[$_.FullName] = 'reparse' }
+        if ($_.Reparse) { $afterFiles[$_.FullName] = "reparse|$($_.Target)" }
         else { $afterFiles[$_.FullName] = "$($_.Length)|$($_.LastWriteTimeUtc.Ticks)" }
     }
 }
@@ -1057,7 +1057,7 @@ $copyAttempts = 0
 $hashed = 0
 $startTicks = $sampleStarted.ToUniversalTime().Ticks
 $paths = @($afterFiles.Keys | Sort-Object {
-    if ([string]$afterFiles[$_] -eq 'reparse') { return [int64]::MaxValue }
+    if ([string]$afterFiles[$_] -like 'reparse*') { return [int64]::MaxValue }
     $ticks = [int64](($afterFiles[$_] -split '\|')[1])
     $relative = $ticks - $startTicks
     if ($relative -lt 0) { [int64]::MaxValue } else { $relative }
@@ -1082,9 +1082,9 @@ foreach ($path in $paths) {
         $state.files_created += $path
     }
 
-    if ([string]$afterFiles[$path] -eq 'reparse' -or ($null -ne $info -and ($info.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
-        $target = ''
-        try { $target = [string]$info.Target } catch { }
+    $afterValue = [string]$afterFiles[$path]
+    if ($afterValue -like 'reparse*' -or ($null -ne $info -and ($info.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+        $target = if ($afterValue -like 'reparse|*') { $afterValue.Substring(8) } else { '' }
         if ($state.reparse.Count -lt 200) {
             $state.reparse += if ($target) { "$path|$target" } else { $path }
         }

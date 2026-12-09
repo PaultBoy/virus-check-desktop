@@ -81,7 +81,7 @@ reparse points and record a reparse point created or modified with its target.
 Created or modified regular files have every named stream recorded as
 path|name|size; a named stream other than Zone.Identifier and a created reparse
 point are T1564.004 findings. The host never reads or copies through a reparse
-point.
+point. Directory streams are not enumerated.
 
 ## Tasks
 
@@ -102,7 +102,7 @@ point.
 - T12c Sandboxie default-deny and DNS block. S12. Done (0.9.4): box-scoped `NetworkAccess=*,Block` by default and the BlockDNS template with `--net-jail`; TCP and direct UDP 53 blocked live, `--network` restores access, host resolver remains a caveat.
 - T12d Review of T12/T12.3 and sink hardening. S12. Done (0.9.5): readiness gate (no block without a listening sink), EDNS0-clean responses, malformed network_dns counted, DGA caveat, connections wording; a direct harness now covers the real sink failure path.
 - T13 Driver load evidence. S13. Done (0.9.8, corrected 0.9.9): Kernel-PnP 213 with status, CodeIntegrity kernel events via FileNameBuffer, `.sys` gate, T1014 load/attempt/policy; the live probe reported the drop and the failed load attempt.
-- T14 ADS and reparse points. S14. Done (0.9.10): both snapshots walk without following reparse points, record streams and reparse targets, and the T1564.004 rule flags non-Zone.Identifier streams and created reparse points; live runs captured both in Windows Sandbox and Sandboxie.
+- T14 ADS and reparse points. S14. Done (0.9.10, corrected 0.9.11): both snapshots walk without following reparse points, record streams and reparse targets, and the T1564.004 rule flags non-Zone.Identifier streams (including names with `|`) and created or retargeted reparse points; live runs captured both in Windows Sandbox and Sandboxie.
 
 ## Coverage matrix
 
@@ -180,7 +180,7 @@ keeps only what it can attribute safely.
 | Guest network jail + DNS/SNI sink | guest firewall, DNS sink after readiness and a loopback TLS listener on 443, no host egress | box-scoped NetworkAccess default-deny and UDP 53 block; no sink (shared host resolver) | done (T12, T12b, T12c) |
 | Driver load ETW | Kernel-PnP/CodeIntegrity inside the guest: done | not planned: a boxed driver is a host driver | done WS / not planned SBX |
 | Box RegHive snapshot | not needed: the guest snapshot covers it | elevated helper loads the box hive | pending |
-| ADS and reparse points | manual walker records named streams and reparse targets without following; T1564.004 | box diff records the same without following | done both |
+| ADS and reparse points | manual walker records named streams on files and reparse targets without following; T1564.004 | box diff records the same without following | done both (directory ADS not covered) |
 | Multiple runs and anti-evasion profiles | host orchestration | host orchestration | later | These are candidates, not promises.
 
 ## Log
@@ -719,3 +719,20 @@ commit 888a5db), CI run 48263558229 passed; `vcd.exe` SHA-256
 bytes) and `virus-check-desktop.exe` SHA-256
 `a9e19cf5632b8992ca2d47ef7176f7daab0f00787232b578eb099ac7512e5258` (29,132,288
 bytes).
+
+L36. Review of 0.9.10 and ADS/reparse fix (0.9.11). The verifier found two
+blockers: stream names containing `|` were misparsed (a stream named
+`Zone.Identifier|hidden` was skipped as the MOTW exemption), and a reparse point
+retargeted at a path that already existed was considered unchanged because both
+snapshots stored only the literal `reparse`. The rule now takes the name between
+the first and last `|`, and both snapshots store `reparse|<target>` so a retarget
+is a modification; the `out`/`payload` exclusion now matches the exact directory
+instead of any sibling with that prefix. Tests add the `|` stream cases, the
+malformed streams/reparse host counts, and a walker harness that retargets a
+junction and asserts the value changes. The Sandboxie/guest caveats and the
+timeline doc are corrected: reparse points are recorded but never followed, and
+directory streams are not enumerated. Live re-run after the fix: Windows Sandbox
+47.2 s and Sandboxie 52.2 s, the stream, the reparse target and both findings in
+each, no collection errors. 261 core tests (2 ignored), 1 walker + 1 ETW parser
++ 2 jail + 3 SNI integration tests, 9 app tests, fmt and clippy clean. Released
+as v0.9.11.

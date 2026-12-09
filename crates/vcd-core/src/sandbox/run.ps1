@@ -170,9 +170,11 @@ function Snapshot-Files {
         while ($stack.Count -gt 0) {
             $directory = $stack.Pop()
             foreach ($entry in Get-ChildItem -LiteralPath $directory -Force -ErrorAction SilentlyContinue) {
-                if ($entry.FullName -like "$out*" -or $entry.FullName -like "$payload*") { continue }
+                $excluded = ($entry.FullName -eq $out) -or ($entry.FullName -like "$out\*") -or
+                    ($entry.FullName -eq $payload) -or ($entry.FullName -like "$payload\*")
+                if ($excluded) { continue }
                 if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-                    $map[$entry.FullName] = 'reparse'
+                    $map[$entry.FullName] = "reparse|$($entry.Target)"
                     continue
                 }
                 if ($entry.PSIsContainer) {
@@ -1041,7 +1043,7 @@ $copyAttempts = 0
 $hashed = 0
 $startTicks = $sampleStarted.ToUniversalTime().Ticks
 $paths = @($afterFiles.Keys | Sort-Object {
-    if ([string]$afterFiles[$_] -eq 'reparse') { return [int64]::MaxValue }
+    if ([string]$afterFiles[$_] -like 'reparse*') { return [int64]::MaxValue }
     $ticks = [int64](($afterFiles[$_] -split '\|')[1])
     $relative = $ticks - $startTicks
     if ($relative -lt 0) { [int64]::MaxValue } else { $relative }
@@ -1058,9 +1060,9 @@ foreach ($path in $paths) {
         $state.files_created += $path
     }
 
-    if ([string]$afterFiles[$path] -eq 'reparse' -or ($null -ne $info -and ($info.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
-        $target = ''
-        try { $target = [string]$info.Target } catch { }
+    $afterValue = [string]$afterFiles[$path]
+    if ($afterValue -like 'reparse*' -or ($null -ne $info -and ($info.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+        $target = if ($afterValue -like 'reparse|*') { $afterValue.Substring(8) } else { '' }
         if ($state.reparse.Count -lt 200) {
             $state.reparse += if ($target) { "$path|$target" } else { $path }
         }

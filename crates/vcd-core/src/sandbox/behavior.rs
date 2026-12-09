@@ -1762,7 +1762,18 @@ fn file_metadata(
     reparse: &[String],
 ) {
     for item in streams {
-        let name = item.split('|').nth(1).unwrap_or_default();
+        // path|name|size, but a stream name may itself contain '|'. The path
+        // cannot, and the size is the last segment.
+        let Some(first) = item.find('|') else {
+            continue;
+        };
+        let Some(last) = item.rfind('|') else {
+            continue;
+        };
+        if last <= first {
+            continue;
+        }
+        let name = &item[first + 1..last];
         if name.is_empty() || name.eq_ignore_ascii_case("Zone.Identifier") {
             continue;
         }
@@ -3699,6 +3710,45 @@ mod tests {
                 .iter()
                 .any(|finding| finding.detail.contains("System32")
                     || finding.detail.ends_with(".dll"))
+        );
+    }
+
+    #[test]
+    fn stream_names_with_a_pipe_are_not_zone_identifier() {
+        let processes = vec![process(100, 0, "sample.exe", None)];
+        let streams = vec![
+            r"C:\f||leading|8".to_string(),
+            r"C:\f|Zone.Identifier|hidden|3".to_string(),
+            r"C:\f|Zone.Identifier|3".to_string(),
+        ];
+        let findings = analyze_with_connections(
+            &processes,
+            Some(100),
+            &[],
+            &[],
+            &[],
+            &[],
+            &streams,
+            &[],
+            NetworkEvidence::new(&[], false),
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.title == "Alternate data stream"
+                    && finding.detail.contains("|leading"))
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.title == "Alternate data stream"
+                    && finding.detail.contains("Zone.Identifier|hidden"))
+        );
+        assert!(
+            !findings
+                .iter()
+                .any(|finding| finding.title == "Alternate data stream"
+                    && finding.detail.ends_with("Zone.Identifier|3"))
         );
     }
 
