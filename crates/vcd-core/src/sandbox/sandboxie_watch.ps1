@@ -136,20 +136,24 @@ function Get-BoxFile([string]$root) {
     while ($stack.Count -gt 0) {
         $directory = $stack.Pop()
         foreach ($entry in Get-ChildItem -LiteralPath $directory -Force -ErrorAction SilentlyContinue) {
-            if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-                [pscustomobject]@{
-                    FullName         = $entry.FullName
-                    Reparse          = $true
-                    Length           = [int64]0
-                    LastWriteTimeUtc = $entry.LastWriteTimeUtc
-                    Target           = $entry.Target
+            try {
+                if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                    [pscustomobject]@{
+                        FullName         = $entry.FullName
+                        Reparse          = $true
+                        Length           = [int64]0
+                        LastWriteTimeUtc = $entry.LastWriteTimeUtc
+                        Target           = $entry.Target
+                    }
+                    continue
                 }
+                if ($entry.PSIsContainer) {
+                    $stack.Push($entry.FullName)
+                } else {
+                    $entry
+                }
+            } catch {
                 continue
-            }
-            if ($entry.PSIsContainer) {
-                $stack.Push($entry.FullName)
-            } else {
-                $entry
             }
         }
     }

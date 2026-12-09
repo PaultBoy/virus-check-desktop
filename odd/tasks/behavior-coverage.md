@@ -737,4 +737,7 @@ each, no collection errors. 261 core tests (2 ignored), 1 walker + 1 ETW parser
 + 2 jail + 3 SNI integration tests, 9 app tests, fmt and clippy clean. The
 v0.9.11 tag CI failed on the new walker test: its target substring check used
 the runner's 8.3 temp path. The test now asserts the reparse value changes
-without matching the target path. Released as v0.9.12.
+without matching the target path. The v0.9.12 tag CI failed again because the
+runner could not create the junction; the walker now skips entries that vanish
+between enumeration and the property read, and the test skips when the runner
+cannot create a junction, with stdout on failure. Released as v0.9.13.

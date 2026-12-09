@@ -170,17 +170,22 @@ function Snapshot-Files {
         while ($stack.Count -gt 0) {
             $directory = $stack.Pop()
             foreach ($entry in Get-ChildItem -LiteralPath $directory -Force -ErrorAction SilentlyContinue) {
-                $excluded = ($entry.FullName -eq $out) -or ($entry.FullName -like "$out\*") -or
-                    ($entry.FullName -eq $payload) -or ($entry.FullName -like "$payload\*")
-                if ($excluded) { continue }
-                if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-                    $map[$entry.FullName] = "reparse|$($entry.Target)"
+                try {
+                    $excluded = ($entry.FullName -eq $out) -or ($entry.FullName -like "$out\*") -or
+                        ($entry.FullName -eq $payload) -or ($entry.FullName -like "$payload\*")
+                    if ($excluded) { continue }
+                    if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                        $map[$entry.FullName] = "reparse|$($entry.Target)"
+                        continue
+                    }
+                    if ($entry.PSIsContainer) {
+                        $stack.Push($entry.FullName)
+                    } else {
+                        $map[$entry.FullName] = "$($entry.Length)|$($entry.LastWriteTimeUtc.Ticks)"
+                    }
+                } catch {
+                    # A file can vanish between enumeration and the property read.
                     continue
-                }
-                if ($entry.PSIsContainer) {
-                    $stack.Push($entry.FullName)
-                } else {
-                    $map[$entry.FullName] = "$($entry.Length)|$($entry.LastWriteTimeUtc.Ticks)"
                 }
             }
         }
