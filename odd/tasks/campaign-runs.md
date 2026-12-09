@@ -28,10 +28,11 @@ S3. The campaign is a new object, not a mutated single report:
 caveats }`. Each completed run keeps its full `Detonation` as
 `runs: [{ run, report }]`; a failed run is recorded as
 `failures: [{ run, error }]` and does not discard the other runs. `behaviors` is
-the union of the runs' findings, deduplicated by technique, title and a detail
-normalized without the per-run pid and `(snapshot)` suffix, with the 1-based run
-numbers where each was observed in order; every run's report keeps its own pid
-and source. A campaign with no completed run exits 2. A campaign where every
+the union of the runs' findings, deduplicated by technique, title and an
+identity normalized without the per-run pid and `(snapshot)` suffix, with the
+1-based run numbers where each was observed in order; the union keeps the first
+detail (without its trailing pid) and every run's report keeps its own pid and
+source. A campaign with no completed run exits 2. A campaign where every
 completed run has an error, or timed out before acting, also exits 2. JSON with
 `--runs N>1` serializes the campaign; the text output prints the plan, the union
 findings with run numbers, one line per run, failures and caveats, and points to
@@ -61,7 +62,7 @@ every run keeps the existing per-run caveats.
 - T1 Core campaign: plan, aggregation, campaign execution under one mutex, exports and tests. S1-S3, S5. Done (0.10.0): `Campaign`, `CampaignPlan`, `CampaignRun`, `CampaignBehavior`, `CampaignFailure`, `detonate_campaign`; one mutex for the whole campaign; six core tests.
 - T2 CLI: `--runs`, campaign output and exit codes, help text and parser tests. S1, S3, S5. Done (0.10.0): `--runs 1-5`, JSON campaign, text summary, exit 2 when no usable run, `parse_runs` test.
 - T3 App: runs selector, worker event, campaign view, i18n and tests/check. S4, S5. Done (0.10.0): 1-3 selector in the backend dialog, `DetonateCampaign`/`Campaign` events, union view with run badges and collapsible per-run reports, English/Spanish strings; compiles and clippy clean.
-- T4 Docs, live campaign, version 0.10.0 and release. S6. Done (0.10.0): README and this document; live Sandboxie campaign of 2 runs; release recorded in the log.
+- T4 Docs, live campaign, version 0.10.0 and release. S6. Docs and live campaign done (0.10.0); release pending.
 
 ## Log
 
@@ -88,3 +89,16 @@ shows `T1547.001` with `runs [1,2]`. `--runs 0` exits 2. 280 core tests
 (3 ignored: manual ClamAV, Sandboxie installer download and the live hive),
 1 CLI parser test, 1 walker + 1 ETW parser + 2 jail + 3 SNI integration tests,
 9 app tests; fmt and clippy clean.
+
+L4. Independent review of 4237129..190afb7 found three blockers: the campaign's
+per-run collapsible report passed no view, so the process tree and timeline were
+empty; no test reached the timeout floor; and the release was claimed before it
+existed. Fixed: `render_campaign` builds each run's `DetonationView`; tests cover
+the plan floor/caps, pid plus snapshot normalization, distinct evidence and a
+JSON round trip; the i18n campaign labels have a test. Advisories fixed: the
+workspace path now carries a process-local sequence so two runs cannot share a
+directory even if the first fails in the same millisecond; the union strips only
+a trailing ` (pid N)` instead of truncating at any literal; the CLI text notes
+the 40-finding display cap; the campaign title uses the planned count. No new
+process spawn was added: the high-risk `process_boundary` signal came from the
+app's `worker::Command` enum name, not from a shell.

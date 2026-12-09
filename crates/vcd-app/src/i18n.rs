@@ -1032,4 +1032,27 @@ mod tests {
         assert!(es.summary(&summary, 1.5).contains("3 archivos"));
         assert_ne!(en.summary(&summary, 1.5), es.summary(&summary, 1.5));
     }
+
+    #[test]
+    fn the_campaign_labels_are_translated() {
+        let en = Strings { lang: Lang::En };
+        let es = Strings { lang: Lang::Es };
+        assert_ne!(en.runs_label(), es.runs_label());
+        assert_ne!(en.runs_hint(), es.runs_hint());
+        assert_ne!(en.campaign_title(2), es.campaign_title(2));
+        assert!(en.campaign_summary(1, 2, 1, 3.5).contains("1/2"));
+        assert!(es.campaign_summary(1, 2, 1, 3.5).contains("1/2"));
+        assert!(en.campaign_failed(1, "boom").contains("Run 1"));
+        assert!(es.campaign_failed(1, "boom").contains("corrida 1"));
+        assert!(
+            en.campaign_run_line(2, false, true, 1.5, 0)
+                .contains("not executed")
+        );
+        assert!(
+            es.campaign_run_line(2, false, true, 1.5, 0)
+                .contains("no ejecutada")
+        );
+        assert_eq!(en.campaign_run_details(3), "Run 3 details");
+        assert_eq!(es.campaign_run_details(3), "Detalle de la corrida 3");
+    }
 }

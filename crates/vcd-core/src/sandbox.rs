@@ -18,6 +18,7 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::de::DeserializeOwned;
@@ -1043,11 +1044,16 @@ fn merge_campaign_behaviors<'a>(
 }
 
 fn campaign_behavior_detail(detail: &str) -> String {
-    let mut detail = detail.to_string();
-    if let Some(index) = detail.find(" (pid ") {
-        detail.truncate(index);
+    if let Some(index) = detail.rfind(" (pid ") {
+        let suffix = &detail[index + " (pid ".len()..];
+        if let Some(digits) = suffix.strip_suffix(')')
+            && !digits.is_empty()
+            && digits.chars().all(|character| character.is_ascii_digit())
+        {
+            return detail[..index].to_string();
+        }
     }
-    detail
+    detail.to_string()
 }
 
 fn campaign_behavior_key(detail: &str) -> String {
@@ -1520,16 +1526,18 @@ fn detonate_windows(sample: &Path, options: &DetonateOptions) -> Result<Detonati
 }
 
 pub(crate) fn workspace_dir() -> PathBuf {
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_millis())
         .unwrap_or(0);
+    let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
     base.join("VirusCheckDesktop")
         .join("detonations")
-        .join(stamp.to_string())
+        .join(format!("{stamp}-{sequence}"))
 }
 
 fn sanitize(name: &str) -> String {
@@ -2449,6 +2457,124 @@ mod tests {
         assert_eq!(plan[2].duration_s, 300);
         assert_eq!(plan[3].duration_s, 300);
         assert_eq!(plan[2].timeout_s, 900);
+    }
+
+    #[test]
+    fn every_campaign_plan_caps_and_keeps_the_timeout_above_the_duration() {
+        for (duration, timeout) in [(1u64, 31u64), (30, 31), (30, 120), (250, 400), (300, 900)] {
+            let base = DetonateOptions {
+                duration: Duration::from_secs(duration),
+                timeout: Duration::from_secs(timeout),
+                network: true,
+                memory: true,
+                network_jail: true,
+            };
+            for entry in campaign_plans(&base, 5) {
+                assert!((1..=300).contains(&entry.duration_s), "{entry:?}");
+                assert!(entry.timeout_s <= 900, "{entry:?}");
+                assert!(entry.timeout_s >= entry.duration_s + 30, "{entry:?}");
+                let run = options_for_plan(&base, entry);
+                assert_eq!(run.duration, Duration::from_secs(entry.duration_s));
+                assert_eq!(run.timeout, Duration::from_secs(entry.timeout_s));
+                assert!(run.network && run.memory && run.network_jail);
+            }
+        }
+    }
+
+    #[test]
+    fn workspace_directories_are_unique() {
+        assert_ne!(workspace_dir(), workspace_dir());
+    }
+
+    #[test]
+    fn a_campaign_normalizes_pid_and_snapshot_and_keeps_distinct_evidence() {
+        let finding = |detail: &str| BehaviorFinding {
+            technique: "T1547.001".to_string(),
+            title: "Run/RunOnce registry key".to_string(),
+            detail: detail.to_string(),
+        };
+        let mut first = detonation(Vec::new(), Vec::new());
+        first.behaviors = vec![finding(r"HKCU\Software\Run\VCD (pid 11)")];
+        let mut second = detonation(Vec::new(), Vec::new());
+        second.behaviors = vec![
+            finding(r"HKCU\Software\Run\VCD (snapshot)"),
+            finding(r"HKCU\Software\Run\Other (snapshot)"),
+            finding(r"HKCU\Software\Run\VCD (snapshot)"),
+        ];
+        let mut third = detonation(Vec::new(), Vec::new());
+        third.behaviors = vec![finding(r"HKCU\Software\Run\VCD (pid 33)")];
+        let campaign = campaign_from_reports(
+            Path::new(r"C:\samples\sample.exe"),
+            Backend::Sandboxie,
+            campaign_plans(&DetonateOptions::default(), 3),
+            vec![
+                CampaignRun {
+                    run: 1,
+                    report: first,
+                },
+                CampaignRun {
+                    run: 2,
+                    report: second,
+                },
+                CampaignRun {
+                    run: 3,
+                    report: third,
+                },
+            ],
+            Vec::new(),
+        );
+
+        assert_eq!(
+            campaign.behaviors.len(),
+            2,
+            "one entry per normalized detail"
+        );
+        assert_eq!(campaign.behaviors[0].runs, vec![1, 2, 3]);
+        assert_eq!(campaign.behaviors[0].detail, r"HKCU\Software\Run\VCD");
+        assert_eq!(campaign.behaviors[1].runs, vec![2]);
+        assert_eq!(
+            campaign.behaviors[1].detail,
+            r"HKCU\Software\Run\Other (snapshot)"
+        );
+        assert_eq!(
+            campaign_behavior_detail(r"cmd.exe /c echo (pid 4) hello"),
+            r"cmd.exe /c echo (pid 4) hello"
+        );
+    }
+
+    #[test]
+    fn a_campaign_round_trips_through_json() {
+        let mut report = detonation(Vec::new(), Vec::new());
+        report.workspace = PathBuf::from(r"C:\work\run-1");
+        report.duration_ms = 1_000;
+        report.behaviors = vec![BehaviorFinding {
+            technique: "T1547.001".to_string(),
+            title: "Run/RunOnce registry key".to_string(),
+            detail: r"HKCU\Software\Run\VCD (pid 7)".to_string(),
+        }];
+        let campaign = campaign_from_reports(
+            Path::new(r"C:\samples\sample.exe"),
+            Backend::Sandboxie,
+            campaign_plans(&DetonateOptions::default(), 2),
+            vec![CampaignRun { run: 1, report }],
+            vec![CampaignFailure {
+                run: 2,
+                error: "the sandbox did not start".to_string(),
+            }],
+        );
+
+        let text = serde_json::to_string(&campaign).expect("campaign serializes");
+        let back: Campaign = serde_json::from_str(&text).expect("campaign deserializes");
+        assert_eq!(back.sample, campaign.sample);
+        assert_eq!(back.backend, campaign.backend);
+        assert_eq!(back.plan, campaign.plan);
+        assert_eq!(back.behaviors, campaign.behaviors);
+        assert_eq!(back.failures, campaign.failures);
+        assert_eq!(back.duration_ms, campaign.duration_ms);
+        assert_eq!(
+            back.runs[0].report.workspace,
+            campaign.runs[0].report.workspace
+        );
     }
 
     #[test]

@@ -367,6 +367,12 @@ fn print_campaign(campaign: &Campaign) {
                 finding.technique, finding.title, finding.detail, runs
             );
         }
+        if campaign.behaviors.len() > 40 {
+            println!(
+                "  ... {} more; the full list is in the JSON output",
+                campaign.behaviors.len() - 40
+            );
+        }
         println!("  (observations, not a verdict; benign software can do the same)");
     }
 

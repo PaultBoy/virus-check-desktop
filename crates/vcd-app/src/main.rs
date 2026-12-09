@@ -1296,7 +1296,7 @@ fn render_behavior_frame(ui: &mut egui::Ui, lines: &[BehaviorLine<'_>], strings:
 
 fn render_campaign(ui: &mut egui::Ui, campaign: &Campaign, strings: &Strings) {
     ui.separator();
-    ui.label(RichText::new(strings.campaign_title(campaign.runs.len())).strong());
+    ui.label(RichText::new(strings.campaign_title(campaign.plan.len())).strong());
     ui.label(format!(
         "{}: {}",
         strings.sample(),
@@ -1340,8 +1340,12 @@ fn render_campaign(ui: &mut egui::Ui, campaign: &Campaign, strings: &Strings) {
     }
 
     for run in &campaign.runs {
+        let view = DetonationView {
+            timeline: run.report.timeline(),
+            tree: run.report.process_tree_indices(),
+        };
         egui::CollapsingHeader::new(strings.campaign_run_details(run.run)).show(ui, |ui| {
-            render_detonation(ui, &run.report, None, strings);
+            render_detonation(ui, &run.report, Some(&view), strings);
         });
     }
 
