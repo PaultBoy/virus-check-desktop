@@ -58,6 +58,8 @@ $state = [ordered]@{
     hash_errors      = @()
     copy_skipped     = 0
     hash_skipped     = 0
+    streams          = @()
+    reparse          = @()
     registry_changed = @()
     memory           = @()
     etw_events       = @()
@@ -134,7 +136,16 @@ function Get-BoxFile([string]$root) {
     while ($stack.Count -gt 0) {
         $directory = $stack.Pop()
         foreach ($entry in Get-ChildItem -LiteralPath $directory -Force -ErrorAction SilentlyContinue) {
-            if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+            if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                [pscustomobject]@{
+                    FullName         = $entry.FullName
+                    Reparse          = $true
+                    Length           = [int64]0
+                    LastWriteTimeUtc = $entry.LastWriteTimeUtc
+                    Target           = $entry.Target
+                }
+                continue
+            }
             if ($entry.PSIsContainer) {
                 $stack.Push($entry.FullName)
             } else {
@@ -147,7 +158,8 @@ function Get-BoxFile([string]$root) {
 $beforeFiles = @{}
 if (Test-Path $BoxRoot) {
     Get-BoxFile $BoxRoot | ForEach-Object {
-        $beforeFiles[$_.FullName] = "$($_.Length)|$($_.LastWriteTimeUtc.Ticks)"
+        if ($_.Reparse) { $beforeFiles[$_.FullName] = 'reparse' }
+        else { $beforeFiles[$_.FullName] = "$($_.Length)|$($_.LastWriteTimeUtc.Ticks)" }
     }
 }
 
@@ -1035,7 +1047,8 @@ $state.udp = @($state.udp | Where-Object { $inScope.ContainsKey([int]$_.pid) })
 $afterFiles = @{}
 if (Test-Path $BoxRoot) {
     Get-BoxFile $BoxRoot | ForEach-Object {
-        $afterFiles[$_.FullName] = "$($_.Length)|$($_.LastWriteTimeUtc.Ticks)"
+        if ($_.Reparse) { $afterFiles[$_.FullName] = 'reparse' }
+        else { $afterFiles[$_.FullName] = "$($_.Length)|$($_.LastWriteTimeUtc.Ticks)" }
     }
 }
 
@@ -1044,6 +1057,7 @@ $copyAttempts = 0
 $hashed = 0
 $startTicks = $sampleStarted.ToUniversalTime().Ticks
 $paths = @($afterFiles.Keys | Sort-Object {
+    if ([string]$afterFiles[$_] -eq 'reparse') { return [int64]::MaxValue }
     $ticks = [int64](($afterFiles[$_] -split '\|')[1])
     $relative = $ticks - $startTicks
     if ($relative -lt 0) { [int64]::MaxValue } else { $relative }
@@ -1066,6 +1080,24 @@ foreach ($path in $paths) {
         $state.files_modified += $path
     } else {
         $state.files_created += $path
+    }
+
+    if ([string]$afterFiles[$path] -eq 'reparse' -or ($null -ne $info -and ($info.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+        $target = ''
+        try { $target = [string]$info.Target } catch { }
+        if ($state.reparse.Count -lt 200) {
+            $state.reparse += if ($target) { "$path|$target" } else { $path }
+        }
+        continue
+    }
+    if ($null -ne $info) {
+        $named = @(Get-Item -LiteralPath $path -Stream * -ErrorAction SilentlyContinue |
+            Where-Object { $_.Stream -ne ':$DATA' })
+        foreach ($stream in $named) {
+            if ($state.streams.Count -lt 200) {
+                $state.streams += "$path|$($stream.Stream)|$($stream.Length)"
+            }
+        }
     }
 
     $hash = $null

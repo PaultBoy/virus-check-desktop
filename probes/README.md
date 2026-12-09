@@ -67,6 +67,10 @@ service. The start can fail on the duplicate driver object; the load attempt is
 the evidence. Sandboxie does not attribute driver loads: a boxed driver is a
 host driver.
 
+`ads-reparse-probe.cmd` creates a file with a named alternate data stream and a
+junction. Both backends record the stream and the reparse target without
+following the junction, and report T1564.004.
+
 `benign-probe.cmd` is the negative probe: it creates a text file, runs
 `whoami`, lists a directory and calls plain PowerShell. A report with any
 finding from it is a false positive to fix.

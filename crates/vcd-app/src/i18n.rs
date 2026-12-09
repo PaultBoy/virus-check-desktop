@@ -287,6 +287,7 @@ impl Strings {
             || technique.starts_with("T1070")
             || technique.starts_with("T1014")
             || technique.starts_with("T1036")
+            || technique.starts_with("T1564")
         {
             ("Defense evasion", "Evasión de defensas")
         } else if technique.starts_with("T1071") || technique.starts_with("T1568") {
@@ -373,6 +374,10 @@ impl Strings {
             "T1014" => (
                 "loaded, attempted to load or dropped a kernel driver, which can hide files, processes or registry keys",
                 "cargó, intentó cargar o dejó un driver de kernel, que puede ocultar archivos, procesos o claves del registro",
+            ),
+            "T1564.004" => (
+                "used an alternate data stream or a reparse point to hide or redirect a file",
+                "usó un flujo alternativo o un punto de reanálisis para ocultar o redirigir un archivo",
             ),
             "T1053.005" => (
                 "created or changed a scheduled task",
@@ -844,6 +849,7 @@ mod tests {
             "T1546.015",
             "T1543.003",
             "T1014",
+            "T1564.004",
             "T1053.005",
             "T1546.003",
             "T1003.001",

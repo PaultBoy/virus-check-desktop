@@ -337,6 +337,10 @@ pub(crate) struct SandboxReport {
     pub(crate) network_dns: TolerantList<String>,
     #[serde(default)]
     pub(crate) network_sni: TolerantList<String>,
+    #[serde(default)]
+    pub(crate) streams: TolerantList<String>,
+    #[serde(default)]
+    pub(crate) reparse: TolerantList<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -445,6 +449,12 @@ pub struct Detonation {
     /// SNI names read by the guest's loopback TLS listener on port 443.
     #[serde(default)]
     pub network_sni: Vec<String>,
+    /// Alternate data streams on created or modified files: path|name|size.
+    #[serde(default)]
+    pub streams: Vec<String>,
+    /// Reparse points created or modified: path|target.
+    #[serde(default)]
+    pub reparse: Vec<String>,
     #[serde(default)]
     pub sample_pid: Option<u32>,
     #[serde(default)]
@@ -754,6 +764,8 @@ pub fn detonate_with(
         &detonation.registry_changed,
         &detonation.persistence,
         &detonation.file_events,
+        &detonation.streams,
+        &detonation.reparse,
         behavior::NetworkEvidence::new(&detonation.connections, detonation.etw_error.is_none()),
     );
     add_behavior_caveats(&mut detonation);
@@ -1170,6 +1182,8 @@ fn detonate_windows(sample: &Path, options: &DetonateOptions) -> Result<Detonati
     let malformed_list_entries = report.dns.ignored
         + report.network_dns.ignored
         + report.network_sni.ignored
+        + report.streams.ignored
+        + report.reparse.ignored
         + report.files_created.ignored
         + report.files_modified.ignored
         + report.registry_changed.ignored
@@ -1269,6 +1283,8 @@ fn detonate_windows(sample: &Path, options: &DetonateOptions) -> Result<Detonati
         network_jailed: report.network_jailed,
         network_dns: report.network_dns.items,
         network_sni: report.network_sni.items,
+        streams: report.streams.items,
+        reparse: report.reparse.items,
         sample_pid: report.sample_pid,
         sample_exit_ms: report.sample_exit_ms,
         sample_exit_code: report.sample_exit_code,
@@ -1374,6 +1390,8 @@ pub(crate) fn read_report(path: &Path) -> Option<SandboxReport> {
     report.memory.items.truncate(MAX_REPORT_ENTRIES);
     report.network_dns.items.truncate(MAX_REPORT_ENTRIES);
     report.network_sni.items.truncate(MAX_REPORT_ENTRIES);
+    report.streams.items.truncate(MAX_REPORT_ENTRIES);
+    report.reparse.items.truncate(MAX_REPORT_ENTRIES);
     report.etw_events.items.truncate(MAX_REPORT_ENTRIES);
     Some(report)
 }
@@ -1826,6 +1844,14 @@ mod tests {
     }
 
     #[test]
+    fn the_guest_script_records_streams_and_reparse_points() {
+        assert!(RUN_SCRIPT.contains("$entry.Attributes -band [IO.FileAttributes]::ReparsePoint"));
+        assert!(RUN_SCRIPT.contains("streams"));
+        assert!(RUN_SCRIPT.contains("reparse"));
+        assert!(RUN_SCRIPT.contains("-Stream *"));
+    }
+
+    #[test]
     fn the_guest_script_reports_driver_loads_and_blocks() {
         assert!(RUN_SCRIPT.contains("9C205A39-1250-487D-ABD7-E831C6290539"));
         assert!(RUN_SCRIPT.contains("4EE76BD8-3CF4-44A0-A0AC-3937643E37A3"));
@@ -2143,6 +2169,8 @@ mod tests {
             network_jailed: false,
             network_dns: Vec::new(),
             network_sni: Vec::new(),
+            streams: Vec::new(),
+            reparse: Vec::new(),
             sample_pid: None,
             sample_exit_ms: None,
             sample_exit_code: None,

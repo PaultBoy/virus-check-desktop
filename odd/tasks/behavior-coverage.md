@@ -76,6 +76,13 @@ failure from a user-writable folder is a T1014 finding. Driver events carry no
 process and bypass the sample-tree PID filter. Sandboxie does not attribute
 driver loads: a boxed driver is a host driver.
 
+S14. ADS and reparse points: both backends walk the file tree without following
+reparse points and record a reparse point created or modified with its target.
+Created or modified regular files have every named stream recorded as
+path|name|size; a named stream other than Zone.Identifier and a created reparse
+point are T1564.004 findings. The host never reads or copies through a reparse
+point.
+
 ## Tasks
 
 - T1 Coverage matrix and description test. S1, S3. Done (0.7.13).
@@ -95,6 +102,7 @@ driver loads: a boxed driver is a host driver.
 - T12c Sandboxie default-deny and DNS block. S12. Done (0.9.4): box-scoped `NetworkAccess=*,Block` by default and the BlockDNS template with `--net-jail`; TCP and direct UDP 53 blocked live, `--network` restores access, host resolver remains a caveat.
 - T12d Review of T12/T12.3 and sink hardening. S12. Done (0.9.5): readiness gate (no block without a listening sink), EDNS0-clean responses, malformed network_dns counted, DGA caveat, connections wording; a direct harness now covers the real sink failure path.
 - T13 Driver load evidence. S13. Done (0.9.8, corrected 0.9.9): Kernel-PnP 213 with status, CodeIntegrity kernel events via FileNameBuffer, `.sys` gate, T1014 load/attempt/policy; the live probe reported the drop and the failed load attempt.
+- T14 ADS and reparse points. S14. Done (0.9.10): both snapshots walk without following reparse points, record streams and reparse targets, and the T1564.004 rule flags non-Zone.Identifier streams and created reparse points; live runs captured both in Windows Sandbox and Sandboxie.
 
 ## Coverage matrix
 
@@ -113,6 +121,7 @@ driver loads: a boxed driver is a host driver.
 | Persistence | T1053.005 | scheduled task snapshot, `schtasks /s` | snapshot + command line | command line (host-level snapshot excluded) | behavior tests | yes |
 | Persistence | T1546.003 | WMI subscription snapshot | snapshot | not attributed | behavior tests | yes |
 | Defense evasion | T1014 | `.sys`/`.drv` drop, driver load or policy failure | ETW file-create + Kernel-PnP/CodeIntegrity | ETW file-create | behavior tests | yes |
+| Defense evasion | T1564.004 | named alternate data stream or reparse point | file snapshot streams/reparse | box diff streams/reparse | behavior tests | yes |
 | Defense evasion | T1036.005 | system process name outside the system directories | process-start ETW | process-start ETW | behavior tests | yes |
 | Defense evasion | T1562.001 | Defender disable keys, exclusion keys, exclusions on the command line, stopped service | ETW | ETW | behavior tests | yes |
 | Defense evasion | T1562.002 | audit policy clear, event log disable | command line | command line | behavior tests | yes |
@@ -171,7 +180,7 @@ keeps only what it can attribute safely.
 | Guest network jail + DNS/SNI sink | guest firewall, DNS sink after readiness and a loopback TLS listener on 443, no host egress | box-scoped NetworkAccess default-deny and UDP 53 block; no sink (shared host resolver) | done (T12, T12b, T12c) |
 | Driver load ETW | Kernel-PnP/CodeIntegrity inside the guest: done | not planned: a boxed driver is a host driver | done WS / not planned SBX |
 | Box RegHive snapshot | not needed: the guest snapshot covers it | elevated helper loads the box hive | pending |
-| ADS and reparse points | file snapshot and collection | box diff | pending |
+| ADS and reparse points | manual walker records named streams and reparse targets without following; T1564.004 | box diff records the same without following | done both |
 | Multiple runs and anti-evasion profiles | host orchestration | host orchestration | later | These are candidates, not promises.
 
 ## Log
@@ -692,3 +701,16 @@ commit f61ee78), CI run 48260063406 passed; `vcd.exe` SHA-256
 bytes) and `virus-check-desktop.exe` SHA-256
 `963059dda7193dd649748293248bd60e9eb25932ba82a7550a971a1906f34a32` (29,102,592
 bytes).
+
+L35. T14, ADS and reparse points (0.9.10). Both file snapshots now walk the tree
+without following reparse points and record a created or modified reparse point
+with its target. Created or modified regular files have every named stream
+recorded as path|name|size; the rule reports a named stream other than
+Zone.Identifier and a created reparse point as T1564.004. The guest walker and
+the box diff skip the reparse traversal, and the host never reads or copies
+through one. Live Windows Sandbox probe (`probes/ads-reparse-probe.cmd`):
+40.9 s, streams=vcd-ads.txt|secret|9, reparse=vcd-junction|C:\Windows, both
+findings. Sandboxie: 37.9 s, the box paths for the same stream and a junction
+whose target is virtualized inside the box, both findings, no collection
+errors. 259 core tests (2 ignored), 1 ETW parser + 2 jail + 3 SNI integration
+tests, 9 app tests, fmt and clippy clean. Released as v0.9.10.

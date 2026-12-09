@@ -60,12 +60,15 @@ pub(super) fn analyze(
         registry_changed,
         persistence,
         file_events,
+        &[],
+        &[],
         NetworkEvidence::new(&[], false),
     )
 }
 
 /// Compute the observed behavior from the report's evidence, including the
 /// network rules when DNS telemetry was active.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn analyze_with_connections(
     processes: &[SandboxProcess],
     sample_pid: Option<u32>,
@@ -73,6 +76,8 @@ pub(super) fn analyze_with_connections(
     registry_changed: &[String],
     persistence: &[String],
     file_events: &[SandboxFileEvent],
+    streams: &[String],
+    reparse: &[String],
     network: NetworkEvidence<'_>,
 ) -> Vec<BehaviorFinding> {
     let mut findings = Vec::new();
@@ -125,6 +130,7 @@ pub(super) fn analyze_with_connections(
     dropped_executables(&mut findings, &mut seen, etw_events, &scope);
     dropped_drivers(&mut findings, &mut seen, etw_events, &scope);
     driver_loads(&mut findings, &mut seen, etw_events, &scope);
+    file_metadata(&mut findings, &mut seen, streams, reparse);
     image_loads(&mut findings, &mut seen, etw_events, &scope);
 
     findings
@@ -1746,6 +1752,33 @@ fn has_extension(path: &str, expected: &str) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case(expected))
 }
 
+/// A named stream is hidden data on a file; Zone.Identifier is the normal
+/// Mark of the Web and stays out. A reparse point created by the sample hides
+/// or redirects a path without storing the bytes there.
+fn file_metadata(
+    findings: &mut Vec<BehaviorFinding>,
+    seen: &mut HashSet<String>,
+    streams: &[String],
+    reparse: &[String],
+) {
+    for item in streams {
+        let name = item.split('|').nth(1).unwrap_or_default();
+        if name.is_empty() || name.eq_ignore_ascii_case("Zone.Identifier") {
+            continue;
+        }
+        push(
+            findings,
+            seen,
+            "T1564.004",
+            "Alternate data stream",
+            item.clone(),
+        );
+    }
+    for item in reparse {
+        push(findings, seen, "T1564.004", "Reparse point", item.clone());
+    }
+}
+
 /// A driver loaded from a user-writable folder is kernel code the sample put
 /// there; Windows' own drivers live under System32. A blocked load is the same
 /// attempt stopped by signature policy. The key keeps this separate from the
@@ -1961,6 +1994,8 @@ mod tests {
             &processes,
             Some(100),
             events,
+            &[],
+            &[],
             &[],
             &[],
             &[],
@@ -3664,6 +3699,46 @@ mod tests {
                 .iter()
                 .any(|finding| finding.detail.contains("System32")
                     || finding.detail.ends_with(".dll"))
+        );
+    }
+
+    #[test]
+    fn alternate_streams_and_reparse_points_are_observed() {
+        let processes = vec![process(100, 0, "sample.exe", None)];
+        let streams = vec![
+            r"C:\Users\a\AppData\Local\Temp\vcd-ads.txt|secret|8".to_string(),
+            r"C:\Users\a\AppData\Local\Temp\vcd-ads.txt|Zone.Identifier|3".to_string(),
+        ];
+        let reparse = vec![r"C:\Users\a\AppData\Local\Temp\vcd-junction|C:\Windows".to_string()];
+
+        let findings = analyze_with_connections(
+            &processes,
+            Some(100),
+            &[],
+            &[],
+            &[],
+            &[],
+            &streams,
+            &reparse,
+            NetworkEvidence::new(&[], false),
+        );
+
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.title == "Alternate data stream"
+                    && finding.detail.contains("secret"))
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.title == "Reparse point"
+                    && finding.detail.contains("junction"))
+        );
+        assert!(
+            !findings
+                .iter()
+                .any(|finding| finding.detail.contains("Zone.Identifier"))
         );
     }
 }

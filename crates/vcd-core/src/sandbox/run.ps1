@@ -85,6 +85,8 @@ $state = [ordered]@{
     network_jailed   = $false
     network_dns      = @()
     network_sni      = @()
+    streams          = @()
+    reparse          = @()
     collection_errors = @()
     etw_events       = @()
     etw_error        = $null
@@ -163,9 +165,23 @@ public static class VcdMemDump {
 function Snapshot-Files {
     $map = @{}
     foreach ($root in @($env:USERPROFILE, 'C:\Users\Public', 'C:\Windows\Temp')) {
-        Get-ChildItem -LiteralPath $root -Recurse -File -Force -ErrorAction SilentlyContinue |
-            Where-Object { $_.FullName -notlike "$out*" -and $_.FullName -notlike "$payload*" } |
-            ForEach-Object { $map[$_.FullName] = "$($_.Length)|$($_.LastWriteTimeUtc.Ticks)" }
+        $stack = New-Object System.Collections.Stack
+        $stack.Push($root)
+        while ($stack.Count -gt 0) {
+            $directory = $stack.Pop()
+            foreach ($entry in Get-ChildItem -LiteralPath $directory -Force -ErrorAction SilentlyContinue) {
+                if ($entry.FullName -like "$out*" -or $entry.FullName -like "$payload*") { continue }
+                if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                    $map[$entry.FullName] = 'reparse'
+                    continue
+                }
+                if ($entry.PSIsContainer) {
+                    $stack.Push($entry.FullName)
+                } else {
+                    $map[$entry.FullName] = "$($entry.Length)|$($entry.LastWriteTimeUtc.Ticks)"
+                }
+            }
+        }
     }
     return $map
 }
@@ -1025,6 +1041,7 @@ $copyAttempts = 0
 $hashed = 0
 $startTicks = $sampleStarted.ToUniversalTime().Ticks
 $paths = @($afterFiles.Keys | Sort-Object {
+    if ([string]$afterFiles[$_] -eq 'reparse') { return [int64]::MaxValue }
     $ticks = [int64](($afterFiles[$_] -split '\|')[1])
     $relative = $ticks - $startTicks
     if ($relative -lt 0) { [int64]::MaxValue } else { $relative }
@@ -1039,6 +1056,24 @@ foreach ($path in $paths) {
         $state.files_modified += $path
     } else {
         $state.files_created += $path
+    }
+
+    if ([string]$afterFiles[$path] -eq 'reparse' -or ($null -ne $info -and ($info.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+        $target = ''
+        try { $target = [string]$info.Target } catch { }
+        if ($state.reparse.Count -lt 200) {
+            $state.reparse += if ($target) { "$path|$target" } else { $path }
+        }
+        continue
+    }
+    if ($null -ne $info) {
+        $named = @(Get-Item -LiteralPath $path -Stream * -ErrorAction SilentlyContinue |
+            Where-Object { $_.Stream -ne ':$DATA' })
+        foreach ($stream in $named) {
+            if ($state.streams.Count -lt 200) {
+                $state.streams += "$path|$($stream.Stream)|$($stream.Length)"
+            }
+        }
     }
 
     $hash = $null

@@ -488,6 +488,8 @@ pub(crate) fn detonate(
     let malformed_connections = report.connections.ignored;
     let malformed_udp = report.udp.ignored;
     let malformed_list_entries = report.dns.ignored
+        + report.streams.ignored
+        + report.reparse.ignored
         + report.files_created.ignored
         + report.files_modified.ignored
         + report.registry_changed.ignored
@@ -507,7 +509,7 @@ pub(crate) fn detonate(
         network_caveat.to_string(),
         "registry writes are virtualized into the box's RegHive; the report names the HKCU keys and values the trace saw".to_string(),
         "services, scheduled tasks and WMI subscriptions are host-level and are not attributed by this backend".to_string(),
-        "reparse points inside the box are not enumerated; a file behind one is not reported or copied".to_string(),
+        "reparse points inside the box are recorded but not followed; a file behind one is not reported or copied".to_string(),
         super::POLLING_CAVEAT.to_string(),
         format!(
             "the box is kept at {} until it is deleted",
@@ -595,6 +597,8 @@ pub(crate) fn detonate(
         network_jailed: false,
         network_dns: Vec::new(),
         network_sni: Vec::new(),
+        streams: report.streams.items,
+        reparse: report.reparse.items,
         sample_pid: report.sample_pid,
         sample_exit_ms: report.sample_exit_ms,
         sample_exit_code: report.sample_exit_code,
@@ -688,6 +692,14 @@ fn cmd_launcher_would_expand(sample: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_watcher_records_streams_and_reparse_points() {
+        assert!(WATCH_SCRIPT.contains("Reparse"));
+        assert!(WATCH_SCRIPT.contains("streams"));
+        assert!(WATCH_SCRIPT.contains("reparse"));
+        assert!(WATCH_SCRIPT.contains("-Stream *"));
+    }
 
     #[test]
     fn the_watcher_launches_each_type_through_its_own_host() {
