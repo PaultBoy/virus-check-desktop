@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::Instant;
 
 use super::{Backend, DetonateOptions, Detonation, SandboxError, read_report, workspace_dir};
@@ -75,6 +75,9 @@ pub fn suppress_startup_notices() -> io::Result<()> {
     }
     if classic_changed {
         let _ = stop_sbicctrl(&paths);
+        // SandMan is the notification surface in Sandboxie-Plus; restart it so
+        // the hidden crash message is read on the next launch.
+        restart_sandman(&paths);
     }
     Ok(())
 }
@@ -123,7 +126,16 @@ fn restart_sandman(paths: &Sandboxie) {
     let _ = crate::download::hidden_command(crate::download::system32("taskkill.exe"))
         .args(["/IM", "SandMan.exe", "/F"])
         .output();
-    let _ = Command::new(&sandman).arg("-autorun").spawn();
+    // The tray UI outlives the run. Launching it through `start` detaches it
+    // from the CLI's stdio, so a redirected output file is not kept open after
+    // the detonation returns.
+    let sandman_text = sandman.to_string_lossy().into_owned();
+    let _ = crate::download::hidden_command(crate::download::system32("cmd.exe"))
+        .args(["/C", "start", "", sandman_text.as_str(), "-autorun"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
 }
 
 fn process_id(image: &str) -> Option<u32> {
@@ -136,9 +148,10 @@ fn process_id(image: &str) -> Option<u32> {
     line.split("\",\"").nth(1)?.parse().ok()
 }
 
-/// Write `SbieCtrl_AutoRunSoftCompat=n` into the current user's classic
-/// section. A missing file, section or service is not an error: the classic
-/// control is optional and this must never block a scan.
+/// Write `SbieCtrl_AutoRunSoftCompat=n` and hide the crash notification
+/// `SBIE2224` in the current user's classic section. A missing file, section or
+/// service is not an error: the classic control is optional and this must never
+/// block a scan.
 fn suppress_classic_notices(paths: &Sandboxie) -> bool {
     // Prefer the service's current user section: the file can still contain a
     // stale section from the guest image.
@@ -148,20 +161,45 @@ fn suppress_classic_notices(paths: &Sandboxie) -> bool {
     let Some(section) = section else {
         return false;
     };
+    let mut changed = false;
     let current = crate::download::hidden_command(&paths.sbieini)
         .args(["query", &section, "SbieCtrl_AutoRunSoftCompat"])
         .output();
-    if current.is_ok_and(|output| {
+    if !current.is_ok_and(|output| {
         String::from_utf8_lossy(&output.stdout)
             .trim()
             .eq_ignore_ascii_case("n")
     }) {
-        return false;
+        changed |= crate::download::hidden_command(&paths.sbieini)
+            .args(["set", &section, "SbieCtrl_AutoRunSoftCompat", "n"])
+            .output()
+            .is_ok_and(|output| output.status.success());
     }
-    crate::download::hidden_command(&paths.sbieini)
-        .args(["set", &section, "SbieCtrl_AutoRunSoftCompat", "n"])
+
+    let hidden = crate::download::hidden_command(&paths.sbieini)
+        .args(["query", &section, "SbieCtrl_HideMessage"])
         .output()
-        .is_ok_and(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+        .unwrap_or_default();
+    if !hidden_message_present(&hidden, "2224") {
+        // Append preserves other hidden SBIE messages the user already set.
+        changed |= crate::download::hidden_command(&paths.sbieini)
+            .args(["append", &section, "SbieCtrl_HideMessage", "2224"])
+            .output()
+            .is_ok_and(|output| output.status.success());
+    }
+    changed
+}
+
+/// `SbieCtrl_HideMessage` holds one message ID per line, optionally followed by
+/// a comma and a text filter. The ID is what has to be present.
+fn hidden_message_present(output: &str, id: &str) -> bool {
+    output.lines().any(|line| {
+        line.split(',')
+            .next()
+            .map(str::trim)
+            .is_some_and(|candidate| candidate == id)
+    })
 }
 
 /// The classic control reads its compatibility key at startup. It is only the
@@ -1123,6 +1161,15 @@ mod tests {
     fn several_classic_user_sections_without_the_agent_key_are_not_guessed() {
         let text = "[UserSettings_A]\nSbieCtrl_ShowTray=1\n[UserSettings_B]\nSbieCtrl_ShowTray=0\n";
         assert_eq!(classic_user_section(text), None);
+    }
+
+    #[test]
+    fn a_hidden_sbie_message_is_recognized() {
+        assert!(hidden_message_present("2224", "2224"));
+        assert!(hidden_message_present("1101\n2224,rundll32.exe", "2224"));
+        assert!(!hidden_message_present("1101", "2224"));
+        assert!(!hidden_message_present("12224", "2224"));
+        assert!(!hidden_message_present("", "2224"));
     }
 
     #[test]
