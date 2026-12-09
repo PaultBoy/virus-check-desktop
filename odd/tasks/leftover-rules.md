@@ -56,7 +56,7 @@ note stays "observations, not a verdict".
 - T1 Rules: behavior.rs additions and unit tests. S1-S3, S5. Done (0.11.0): CMSTP/Odbcconf/MMC (T1218.003/.008/.012), MSBuild (T1127.001), SMB/RPC discovery (T1046) and DLL sideloading candidates (T1574.002); four new tests.
 - T2 Probe and docs: leftover-rules probe, README and this document. S4. Done (0.11.0): `probes/leftover-rules-probe.cmd`, probes/README and the README behavior list.
 - T3 Live and review: run the probe on Sandboxie, record what was observable, independent review. S4. Live done: Windows Sandbox (ETW active, 38.3 s with the loader script) reported T1127.001 and T1574.002 for `version.dll`; Sandboxie (polling, 55.4 s with the first probe) reported T1127.001 and T1218.011. T1046 was not observed live because the TEST-NET attempts never appeared in the connection snapshot; its threshold, SynSent exclusion and attribution are covered by unit tests and S2 says failed scans are not claimed. Review pending.
-- T4 Release: version 0.11.0, tag, CI, assets and hashes. S4. Pending.
+- T4 Release: version 0.11.0, tag, CI, assets and hashes. S4. Done (0.11.0): tag `v0.11.0`, CI 48318175733, assets recorded in L4.
 
 ## Log
 
@@ -95,3 +95,10 @@ process; bracketed IPv6 and mapped-loopback addresses are handled; the new
 i18n categories/descriptions are covered; unit tests add the proxy, one-host,
 IPv6, blocked-scan and System32 negatives. 294 core tests (3 ignored), 11 app,
 1 CLI, integration green, fmt and clippy clean.
+
+L4. Release. v0.11.0 (tag `v0.11.0`, commit 4f04477), CI run 48318175733 passed;
+`vcd.exe` SHA-256
+`f28e3dad76298a95e9c8ca16341117796a059a36e013531b047d41b0b27e6b61` (18,966,016
+bytes) and `virus-check-desktop.exe` SHA-256
+`652c4e3b44264f01802b8b3a9f877689944046f8f25c93bb9280d14fa60fe4e0` (29,219,328
+bytes).
