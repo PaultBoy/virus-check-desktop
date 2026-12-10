@@ -9,6 +9,7 @@
 mod i18n;
 mod worker;
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -170,6 +171,46 @@ struct FileRow {
     status: RowStatus,
     report: Option<ScanReport>,
     error: Option<String>,
+    /// A dropped folder shown while the worker enumerates it; it is replaced
+    /// by the planned file rows.
+    container: bool,
+}
+
+fn dedupe_paths(paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut seen = HashSet::new();
+    paths
+        .into_iter()
+        .filter(|path| seen.insert(path.clone()))
+        .collect()
+}
+
+/// Append or re-plan the rows for a batch and return their indexes in batch
+/// order. Row order is the list order; `scan_queue` carries the batch order so
+/// re-planning an old row does not move the "processing" marker back.
+fn append_planned(files: &mut Vec<FileRow>, paths: &[PathBuf]) -> Vec<usize> {
+    let mut indexes = Vec::with_capacity(paths.len());
+    for path in paths {
+        if let Some(index) = files
+            .iter()
+            .position(|row| !row.container && row.path.as_path() == path.as_path())
+        {
+            let row = &mut files[index];
+            row.status = RowStatus::Pending;
+            row.report = None;
+            row.error = None;
+            indexes.push(index);
+        } else {
+            files.push(FileRow {
+                path: path.clone(),
+                status: RowStatus::Pending,
+                report: None,
+                error: None,
+                container: false,
+            });
+            indexes.push(files.len() - 1);
+        }
+    }
+    indexes
 }
 
 struct App {
@@ -181,6 +222,9 @@ struct App {
     finished: Option<Summary>,
     failure: Option<String>,
     root: Option<PathBuf>,
+    scan_started: Option<std::time::Instant>,
+    scan_elapsed: Option<Duration>,
+    scan_queue: Vec<usize>,
     detonating: bool,
     detonation: Option<Detonation>,
     detonation_view: Option<DetonationView>,
@@ -230,6 +274,9 @@ impl App {
             finished: None,
             failure: None,
             root: None,
+            scan_started: None,
+            scan_elapsed: None,
+            scan_queue: Vec::new(),
             detonating: false,
             detonation: None,
             detonation_view: None,
@@ -293,6 +340,7 @@ impl App {
     }
 
     fn start_files(&mut self, paths: Vec<PathBuf>) {
+        let paths = dedupe_paths(paths);
         if paths.is_empty() {
             return;
         }
@@ -301,11 +349,29 @@ impl App {
             .and_then(|path| path.parent())
             .map(Path::to_path_buf);
         self.begin_scan(root);
+        let indexes = append_planned(&mut self.files, &paths);
+        if let Some(selected) = self.selected
+            && indexes.contains(&selected)
+        {
+            self.selected = None;
+            self.clear_detonation();
+        }
+        self.scan_queue = indexes;
+        self.total = self.files.len();
         self.worker.send(Command::ScanFiles(paths));
     }
 
     fn start_folder(&mut self, path: PathBuf) {
         self.begin_scan(Some(path.clone()));
+        self.files.push(FileRow {
+            path: path.clone(),
+            status: RowStatus::Pending,
+            report: None,
+            error: None,
+            container: true,
+        });
+        self.scan_queue = vec![self.files.len() - 1];
+        self.total = self.files.len();
         self.worker.send(Command::ScanFolder(path));
     }
 
@@ -316,6 +382,9 @@ impl App {
         self.notice = None;
         self.finished = None;
         self.phase = Phase::Starting;
+        self.scan_started = Some(std::time::Instant::now());
+        self.scan_elapsed = None;
+        self.scan_queue.clear();
         if self.files.is_empty() {
             self.root = root;
         }
@@ -330,6 +399,9 @@ impl App {
         self.notice = None;
         self.root = None;
         self.phase = Phase::Idle;
+        self.scan_started = None;
+        self.scan_elapsed = None;
+        self.scan_queue.clear();
         self.clear_detonation();
     }
 
@@ -388,9 +460,19 @@ impl App {
     }
 
     fn current_pending(&self) -> Option<usize> {
-        self.files
+        self.scan_queue
             .iter()
-            .position(|row| row.status == RowStatus::Pending)
+            .copied()
+            .find(|index| {
+                self.files
+                    .get(*index)
+                    .is_some_and(|row| row.status == RowStatus::Pending)
+            })
+            .or_else(|| {
+                self.files
+                    .iter()
+                    .position(|row| row.status == RowStatus::Pending)
+            })
     }
 
     fn drain_events(&mut self) {
@@ -401,25 +483,29 @@ impl App {
                     self.failure = None;
                 }
                 Event::Planned { paths } => {
-                    for path in paths {
-                        if let Some(index) = self.files.iter().position(|row| row.path == path) {
-                            let row = &mut self.files[index];
-                            row.status = RowStatus::Pending;
-                            row.report = None;
-                            row.error = None;
-                            if self.selected == Some(index) {
+                    if let Some(index) = self
+                        .files
+                        .iter()
+                        .position(|row| row.container && row.status == RowStatus::Pending)
+                    {
+                        self.files.remove(index);
+                        if let Some(selected) = self.selected {
+                            if selected == index {
                                 self.selected = None;
                                 self.clear_detonation();
+                            } else if selected > index {
+                                self.selected = Some(selected - 1);
                             }
-                        } else {
-                            self.files.push(FileRow {
-                                path,
-                                status: RowStatus::Pending,
-                                report: None,
-                                error: None,
-                            });
                         }
                     }
+                    let indexes = append_planned(&mut self.files, &paths);
+                    if let Some(selected) = self.selected
+                        && indexes.contains(&selected)
+                    {
+                        self.selected = None;
+                        self.clear_detonation();
+                    }
+                    self.scan_queue = indexes;
                     self.total = self.files.len();
                 }
                 Event::Started { total } => {
@@ -442,8 +528,11 @@ impl App {
                                 status: RowStatus::Pending,
                                 report: None,
                                 error: None,
+                                container: false,
                             });
-                            self.files.len() - 1
+                            let index = self.files.len() - 1;
+                            self.scan_queue.push(index);
+                            index
                         };
                     let row = &mut self.files[index];
                     row.status = RowStatus::Done;
@@ -464,8 +553,11 @@ impl App {
                                 status: RowStatus::Pending,
                                 report: None,
                                 error: None,
+                                container: false,
                             });
-                            self.files.len() - 1
+                            let index = self.files.len() - 1;
+                            self.scan_queue.push(index);
+                            index
                         };
                     let row = &mut self.files[index];
                     row.status = RowStatus::Error;
@@ -483,6 +575,8 @@ impl App {
                     }
                     self.finished = Some(self.combined_summary());
                     self.phase = Phase::Done;
+                    self.scan_elapsed = self.scan_started.map(|start| start.elapsed());
+                    self.scan_queue.clear();
                     if self.selected.is_none() {
                         self.selected = self
                             .files
@@ -525,6 +619,8 @@ impl App {
                     }
                     self.failure = Some(error);
                     self.phase = Phase::Idle;
+                    self.scan_elapsed = self.scan_started.map(|start| start.elapsed());
+                    self.scan_queue.clear();
                 }
                 Event::Detonation(report) => {
                     self.detonating = false;
@@ -1007,7 +1103,10 @@ impl App {
                     }
                     Phase::Done => {
                         if let Some(summary) = &self.finished {
-                            let elapsed = summary.duration_ms as f64 / 1000.0;
+                            let elapsed = self
+                                .scan_elapsed
+                                .map(|elapsed| elapsed.as_secs_f64())
+                                .unwrap_or(summary.duration_ms as f64 / 1000.0);
                             ui.label(self.strings.summary(summary, elapsed));
                         }
                     }
@@ -1255,11 +1354,14 @@ impl App {
 
     fn display_path(&self, path: &Path) -> String {
         match &self.root {
-            Some(root) => path
-                .strip_prefix(root)
-                .unwrap_or(path)
-                .display()
-                .to_string(),
+            Some(root) => {
+                let stripped = path.strip_prefix(root).unwrap_or(path);
+                if stripped.as_os_str().is_empty() {
+                    path.display().to_string()
+                } else {
+                    stripped.display().to_string()
+                }
+            }
             None => path.display().to_string(),
         }
     }
@@ -2244,7 +2346,36 @@ fn is_windows_sandbox_user() -> bool {
 
 #[cfg(test)]
 mod notice_tests {
-    use super::{is_sandboxie_notice, is_sandboxie_path, stream_parts, system_powershell};
+    use std::path::PathBuf;
+
+    use super::{
+        FileRow, RowStatus, append_planned, dedupe_paths, is_sandboxie_notice, is_sandboxie_path,
+        stream_parts, system_powershell,
+    };
+
+    #[test]
+    fn planned_rows_append_and_keep_the_batch_order() {
+        let old = PathBuf::from(r"C:\samples\old.exe");
+        let new = PathBuf::from(r"C:\samples\new.exe");
+        let mut files = vec![FileRow {
+            path: old.clone(),
+            status: RowStatus::Done,
+            report: None,
+            error: None,
+            container: false,
+        }];
+
+        let indexes = append_planned(&mut files, &[new.clone(), old.clone()]);
+
+        assert_eq!(indexes, vec![1, 0]);
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[0].status, RowStatus::Pending);
+        assert_eq!(files[1].status, RowStatus::Pending);
+        assert_eq!(
+            dedupe_paths(vec![old.clone(), new.clone(), old]),
+            vec![PathBuf::from(r"C:\samples\old.exe"), new]
+        );
+    }
 
     #[test]
     fn stream_entries_keep_pipe_characters_in_the_name() {

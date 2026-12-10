@@ -34,6 +34,12 @@ pub enum ScanProgress<'a> {
         done: usize,
         total: usize,
     },
+    Failed {
+        path: &'a Path,
+        error: &'a str,
+        done: usize,
+        total: usize,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -162,10 +168,18 @@ impl Scanner {
                     }
                 }
                 Err(error) => {
-                    errors.push(FileError {
-                        path,
-                        error: error.to_string(),
+                    let text = error.to_string();
+                    let control = on_progress(ScanProgress::Failed {
+                        path: &path,
+                        error: &text,
+                        done: files.len(),
+                        total,
                     });
+                    errors.push(FileError { path, error: text });
+
+                    if control == ScanControl::Stop {
+                        break;
+                    }
                 }
             }
         }
@@ -241,10 +255,23 @@ impl Scanner {
                         break;
                     }
                 }
-                Err(error) => errors.push(FileError {
-                    path: path.clone(),
-                    error: error.to_string(),
-                }),
+                Err(error) => {
+                    let text = error.to_string();
+                    let control = on_progress(ScanProgress::Failed {
+                        path,
+                        error: &text,
+                        done: files.len(),
+                        total,
+                    });
+                    errors.push(FileError {
+                        path: path.clone(),
+                        error: text,
+                    });
+
+                    if control == ScanControl::Stop {
+                        break;
+                    }
+                }
             }
         }
 
@@ -520,10 +547,11 @@ mod tests {
         let b = TempFile::new("plan-b.txt", b"world");
         let missing = std::env::temp_dir().join("vcd-scan-paths-with-missing.bin");
         let _ = fs::remove_file(&missing);
-        let paths = vec![a.path.clone(), b.path.clone(), missing];
+        let paths = vec![a.path.clone(), b.path.clone(), missing.clone()];
 
         let mut planned = Vec::new();
         let mut finished = Vec::new();
+        let mut failed = Vec::new();
         let report = Scanner::with_builtin().scan_paths_with(
             &std::env::temp_dir(),
             &paths,
@@ -536,6 +564,12 @@ mod tests {
                     ScanProgress::File { report, done, .. } => {
                         finished.push((report.target.clone(), done));
                     }
+                    ScanProgress::Failed {
+                        path, done, total, ..
+                    } => {
+                        assert_eq!(total, 3);
+                        failed.push((path.to_path_buf(), done));
+                    }
                 }
                 ScanControl::Continue
             },
@@ -545,6 +579,7 @@ mod tests {
         assert_eq!(finished.len(), 2);
         assert_eq!(finished[0].1, 1);
         assert_eq!(finished[1].1, 2);
+        assert_eq!(failed, vec![(missing, 2)]);
         assert_eq!(report.files.len(), 2);
         assert_eq!(report.errors.len(), 1);
         assert_eq!(report.summary.files, 2);

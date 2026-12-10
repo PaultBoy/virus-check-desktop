@@ -156,7 +156,7 @@ fn run(commands: Receiver<Command>, events: Sender<Event>, cancel: Arc<AtomicBoo
                     .first()
                     .and_then(|path| path.parent())
                     .unwrap_or_else(|| Path::new(""));
-                let report = scanner.scan_paths_with(root, &paths, &mut |progress| {
+                let _ = scanner.scan_paths_with(root, &paths, &mut |progress| {
                     match progress {
                         ScanProgress::Planned { paths, total } => {
                             let _ = events.send(Event::Planned {
@@ -167,6 +167,12 @@ fn run(commands: Receiver<Command>, events: Sender<Event>, cancel: Arc<AtomicBoo
                         ScanProgress::File { report, .. } => {
                             let _ = events.send(Event::File(Box::new(report.clone())));
                         }
+                        ScanProgress::Failed { path, error, .. } => {
+                            let _ = events.send(Event::Error {
+                                path: path.to_path_buf(),
+                                error: error.to_string(),
+                            });
+                        }
                     }
 
                     if cancel.load(Ordering::SeqCst) {
@@ -175,12 +181,6 @@ fn run(commands: Receiver<Command>, events: Sender<Event>, cancel: Arc<AtomicBoo
                         ScanControl::Continue
                     }
                 });
-                for failure in &report.errors {
-                    let _ = events.send(Event::Error {
-                        path: failure.path.clone(),
-                        error: failure.error.clone(),
-                    });
-                }
                 let _ = events.send(Event::Finished);
             }
             Command::ScanFolder(path) => {
@@ -199,6 +199,12 @@ fn run(commands: Receiver<Command>, events: Sender<Event>, cancel: Arc<AtomicBoo
                         ScanProgress::File { report, .. } => {
                             let _ = events.send(Event::File(Box::new(report.clone())));
                         }
+                        ScanProgress::Failed { path, error, .. } => {
+                            let _ = events.send(Event::Error {
+                                path: path.to_path_buf(),
+                                error: error.to_string(),
+                            });
+                        }
                     }
 
                     if cancel.load(Ordering::SeqCst) {
@@ -209,13 +215,7 @@ fn run(commands: Receiver<Command>, events: Sender<Event>, cancel: Arc<AtomicBoo
                 });
 
                 match result {
-                    Ok(report) => {
-                        for failure in &report.errors {
-                            let _ = events.send(Event::Error {
-                                path: failure.path.clone(),
-                                error: failure.error.clone(),
-                            });
-                        }
+                    Ok(_) => {
                         let _ = events.send(Event::Finished);
                     }
                     Err(error) => {
