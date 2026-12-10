@@ -194,27 +194,53 @@ impl Strings {
         files: usize,
         registry: usize,
     ) -> String {
+        let process = if processes == 1 {
+            "process"
+        } else {
+            "processes"
+        };
+        let connection = if connections == 1 {
+            "connection"
+        } else {
+            "connections"
+        };
+        let file = if files == 1 { "file" } else { "files" };
+        let value = if registry == 1 { "value" } else { "values" };
+        let proceso = if processes == 1 {
+            "proceso"
+        } else {
+            "procesos"
+        };
+        let conexion = if connections == 1 {
+            "conexión"
+        } else {
+            "conexiones"
+        };
+        let archivo = if files == 1 { "archivo" } else { "archivos" };
+        let valor = if registry == 1 { "valor" } else { "valores" };
         match self.lang {
             Lang::En => format!(
-                "Run details: {processes} process(es), {connections} connection(s), {files} file(s) created or modified, {registry} registry value(s) changed."
+                "Run details: {processes} {process}, {connections} {connection}, {files} {file} created or modified, {registry} registry {value} changed."
             ),
             Lang::Es => format!(
-                "Detalles de la corrida: {processes} proceso(s), {connections} conexión(es), {files} archivo(s) creados o modificados, {registry} valor(es) de registro cambiados."
+                "Detalles de la corrida: {processes} {proceso}, {connections} {conexion}, {files} {archivo} creados o modificados, {registry} {valor} de registro cambiados."
             ),
         }
     }
 
     pub fn run_summary_dropped(&self, files: usize) -> String {
+        let file = if files == 1 { "file" } else { "files" };
+        let archivo = if files == 1 { "archivo" } else { "archivos" };
         match self.lang {
-            Lang::En => format!("{files} file(s) copied out for scanning."),
-            Lang::Es => format!("{files} archivo(s) copiados para escanear."),
+            Lang::En => format!("{files} {file} copied out for scanning."),
+            Lang::Es => format!("{files} {archivo} copiados para escanear."),
         }
     }
 
     pub fn run_summary_no_behavior(&self) -> &'static str {
         self.pick(
-            "No known technique matched the recorded evidence; the details below are the full run.",
-            "Ninguna técnica conocida coincide con la evidencia registrada; los detalles completos están abajo.",
+            "No known technique matched the recorded evidence; the evidence is listed below.",
+            "Ninguna técnica conocida coincide con la evidencia registrada; la evidencia está listada abajo.",
         )
     }
 
@@ -229,6 +255,113 @@ impl Strings {
         match self.lang {
             Lang::En => format!("Remote endpoints: {remotes}"),
             Lang::Es => format!("Destinos remotos: {remotes}"),
+        }
+    }
+
+    pub fn activity_title(&self) -> &'static str {
+        self.pick("Described activity", "Actividad descrita")
+    }
+
+    pub fn activity_note(&self) -> &'static str {
+        self.pick(
+            "the recorded evidence in plain language; techniques are listed above",
+            "la evidencia registrada en lenguaje llano; las técnicas están arriba",
+        )
+    }
+
+    pub fn activity_process(&self, name: &str, pid: u32, command: &str) -> String {
+        let command = if command.is_empty() {
+            String::new()
+        } else {
+            format!(": {command}")
+        };
+        match self.lang {
+            Lang::En => format!("Started {name} (pid {pid}){command}"),
+            Lang::Es => format!("Inició {name} (pid {pid}){command}"),
+        }
+    }
+
+    pub fn activity_connection(&self, remote: &str, pid: u32, state: &str) -> String {
+        match self.lang {
+            Lang::En => format!("Connected to {remote} (pid {pid}, {state})"),
+            Lang::Es => format!("Conectó a {remote} (pid {pid}, {state})"),
+        }
+    }
+
+    pub fn activity_udp(&self, local: &str, pid: u32) -> String {
+        match self.lang {
+            Lang::En => format!("Opened a UDP socket at {local} (pid {pid})"),
+            Lang::Es => format!("Abrió un socket UDP en {local} (pid {pid})"),
+        }
+    }
+
+    pub fn activity_dns(&self, name: &str) -> String {
+        match self.lang {
+            Lang::En => format!("DNS name in the final cache: {name}"),
+            Lang::Es => format!("Nombre DNS en la caché final: {name}"),
+        }
+    }
+
+    pub fn activity_created(&self, path: &str) -> String {
+        match self.lang {
+            Lang::En => format!("Created file {path}"),
+            Lang::Es => format!("Creó el archivo {path}"),
+        }
+    }
+
+    pub fn activity_modified(&self, path: &str) -> String {
+        match self.lang {
+            Lang::En => format!("Modified file {path}"),
+            Lang::Es => format!("Modificó el archivo {path}"),
+        }
+    }
+
+    pub fn activity_dropped(&self, path: &str) -> String {
+        match self.lang {
+            Lang::En => format!("Copied out for scanning: {path}"),
+            Lang::Es => format!("Copió para escanear: {path}"),
+        }
+    }
+
+    pub fn activity_registry(&self, path: &str) -> String {
+        match self.lang {
+            Lang::En => format!("Changed registry value {path}"),
+            Lang::Es => format!("Cambió el valor de registro {path}"),
+        }
+    }
+
+    pub fn activity_stream(&self, path: &str, name: &str, size: &str) -> String {
+        match self.lang {
+            Lang::En => format!("Added stream {name} to {path} ({size} bytes)"),
+            Lang::Es => format!("Agregó el flujo {name} a {path} ({size} bytes)"),
+        }
+    }
+
+    pub fn activity_reparse(&self, path: &str, target: &str) -> String {
+        match self.lang {
+            Lang::En => format!("Set a reparse point on {path} -> {target}"),
+            Lang::Es => format!("Creó un punto de reanálisis en {path} -> {target}"),
+        }
+    }
+
+    pub fn activity_memory(&self, name: &str, pid: u32, size: u64) -> String {
+        match self.lang {
+            Lang::En => format!("Dumped memory of {name} (pid {pid}, {size} bytes)"),
+            Lang::Es => format!("Volcó memoria de {name} (pid {pid}, {size} bytes)"),
+        }
+    }
+
+    pub fn activity_persistence(&self, entry: &str) -> String {
+        match self.lang {
+            Lang::En => format!("Persistence entry: {entry}"),
+            Lang::Es => format!("Entrada de persistencia: {entry}"),
+        }
+    }
+
+    pub fn activity_more(&self, count: usize) -> String {
+        match self.lang {
+            Lang::En => format!("... {count} more; the evidence sections are below"),
+            Lang::Es => format!("... {count} más; las secciones de evidencia están abajo"),
         }
     }
 
@@ -790,10 +923,10 @@ impl Strings {
 
     pub fn sandbox_body(&self) -> &'static str {
         self.pick(
-            "The sample runs isolated from your system. Pick the backend; the\n\
-             recommended one gives the stronger boundary.",
-            "La muestra se ejecuta aislada de tu sistema. Elige el tipo de\n\
-             aislamiento; el recomendado ofrece la barrera más fuerte.",
+            "The sample runs isolated from your system. Pick the backend; the VM gives the\n\
+             stronger boundary and Sandboxie is the shared-kernel fallback.",
+            "La muestra se ejecuta aislada de tu sistema. Elige el tipo de aislamiento; la VM\n\
+             ofrece la barrera más fuerte y Sandboxie es el fallback de kernel compartido.",
         )
     }
 
@@ -1150,6 +1283,17 @@ mod tests {
             es.run_summary_connections("1.2.3.4:443")
                 .contains("1.2.3.4:443")
         );
+        assert_ne!(en.activity_title(), es.activity_title());
+        assert!(
+            en.activity_process("a.exe", 7, "a.exe -x")
+                .contains("a.exe")
+        );
+        assert!(es.activity_process("a.exe", 7, "").contains("pid 7"));
+        assert!(
+            en.activity_connection("1.2.3.4:443", 7, "Established")
+                .contains("1.2.3.4:443")
+        );
+        assert!(es.activity_more(2).contains("2"));
     }
 
     #[test]

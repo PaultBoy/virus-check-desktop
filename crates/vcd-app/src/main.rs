@@ -1427,6 +1427,151 @@ fn render_run_summary(ui: &mut egui::Ui, detonation: &Detonation, strings: &Stri
     }
 }
 
+fn render_activity(ui: &mut egui::Ui, detonation: &Detonation, strings: &Strings) {
+    let has_evidence = !detonation.processes.is_empty()
+        || !detonation.connections.is_empty()
+        || !detonation.udp.is_empty()
+        || !detonation.dns.is_empty()
+        || !detonation.files_created.is_empty()
+        || !detonation.files_modified.is_empty()
+        || !detonation.dropped.is_empty()
+        || !detonation.registry_changed.is_empty()
+        || !detonation.streams.is_empty()
+        || !detonation.reparse.is_empty()
+        || !detonation.persistence.is_empty()
+        || !detonation.memory_dumps.is_empty();
+    if !has_evidence {
+        return;
+    }
+
+    egui::CollapsingHeader::new(strings.activity_title())
+        .default_open(true)
+        .show(ui, |ui| {
+            ui.label(RichText::new(strings.activity_note()).weak().italics());
+            ui.add_space(4.0);
+
+            for process in detonation.processes.iter().take(5) {
+                let name = process.name.as_deref().unwrap_or("?");
+                let command = process
+                    .command
+                    .as_deref()
+                    .map(|command| shorten(command, 80))
+                    .unwrap_or_default();
+                ui.label(strings.activity_process(name, process.pid, &command));
+            }
+            if detonation.processes.len() > 5 {
+                ui.label(
+                    RichText::new(strings.activity_more(detonation.processes.len() - 5)).weak(),
+                );
+            }
+
+            for connection in detonation.connections.iter().take(5) {
+                ui.label(strings.activity_connection(
+                    &connection.remote,
+                    connection.pid,
+                    &connection.state,
+                ));
+            }
+            if detonation.connections.len() > 5 {
+                ui.label(
+                    RichText::new(strings.activity_more(detonation.connections.len() - 5)).weak(),
+                );
+            }
+
+            for endpoint in detonation.udp.iter().take(5) {
+                ui.label(strings.activity_udp(&endpoint.local, endpoint.pid));
+            }
+            if detonation.udp.len() > 5 {
+                ui.label(RichText::new(strings.activity_more(detonation.udp.len() - 5)).weak());
+            }
+
+            for name in detonation.dns.iter().take(5) {
+                ui.label(strings.activity_dns(name));
+            }
+            if detonation.dns.len() > 5 {
+                ui.label(RichText::new(strings.activity_more(detonation.dns.len() - 5)).weak());
+            }
+
+            for path in detonation.files_created.iter().take(5) {
+                ui.label(strings.activity_created(path));
+            }
+            if detonation.files_created.len() > 5 {
+                ui.label(
+                    RichText::new(strings.activity_more(detonation.files_created.len() - 5)).weak(),
+                );
+            }
+            for path in detonation.files_modified.iter().take(5) {
+                ui.label(strings.activity_modified(path));
+            }
+            if detonation.files_modified.len() > 5 {
+                ui.label(
+                    RichText::new(strings.activity_more(detonation.files_modified.len() - 5))
+                        .weak(),
+                );
+            }
+            for path in detonation.dropped.iter().take(5) {
+                ui.label(strings.activity_dropped(&path.display().to_string()));
+            }
+            if detonation.dropped.len() > 5 {
+                ui.label(RichText::new(strings.activity_more(detonation.dropped.len() - 5)).weak());
+            }
+
+            for path in detonation.registry_changed.iter().take(5) {
+                ui.label(strings.activity_registry(path));
+            }
+            if detonation.registry_changed.len() > 5 {
+                ui.label(
+                    RichText::new(strings.activity_more(detonation.registry_changed.len() - 5))
+                        .weak(),
+                );
+            }
+
+            for entry in detonation.streams.iter().take(5) {
+                let mut parts = entry.split('|');
+                let path = parts.next().unwrap_or(entry);
+                let name = parts.next().unwrap_or("");
+                let size = parts.next().unwrap_or("");
+                ui.label(strings.activity_stream(path, name, size));
+            }
+            if detonation.streams.len() > 5 {
+                ui.label(RichText::new(strings.activity_more(detonation.streams.len() - 5)).weak());
+            }
+
+            for entry in detonation.reparse.iter().take(5) {
+                let mut parts = entry.split('|');
+                let path = parts.next().unwrap_or(entry);
+                let target = parts.next().unwrap_or("");
+                ui.label(strings.activity_reparse(path, target));
+            }
+            if detonation.reparse.len() > 5 {
+                ui.label(RichText::new(strings.activity_more(detonation.reparse.len() - 5)).weak());
+            }
+
+            for entry in detonation.persistence.iter().take(5) {
+                ui.label(strings.activity_persistence(entry));
+            }
+            if detonation.persistence.len() > 5 {
+                ui.label(
+                    RichText::new(strings.activity_more(detonation.persistence.len() - 5)).weak(),
+                );
+            }
+
+            for dump in detonation.memory_dumps.iter().take(5) {
+                ui.label(strings.activity_memory(
+                    dump.name.as_deref().unwrap_or("?"),
+                    dump.pid,
+                    dump.size,
+                ));
+            }
+            if detonation.memory_dumps.len() > 5 {
+                ui.label(
+                    RichText::new(strings.activity_more(detonation.memory_dumps.len() - 5)).weak(),
+                );
+            }
+        });
+    ui.add_space(4.0);
+}
+
 fn render_detonation(
     ui: &mut egui::Ui,
     detonation: &Detonation,
@@ -1463,6 +1608,7 @@ fn render_detonation(
     }
 
     render_run_summary(ui, detonation, strings);
+    render_activity(ui, detonation, strings);
 
     if !detonation.processes.is_empty() {
         ui.label(strings.process_tree(detonation.processes.len()));
