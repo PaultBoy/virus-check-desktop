@@ -100,12 +100,16 @@ cargo run -p vcd-app --release
 ```
 
 or run `target/release/virus-check-desktop.exe` (single file, no runtime to
-install). Drag a file or a folder onto the window, or use the buttons. The
-window never scans on the UI thread: a worker owns the engines, so they are
-built once and the list fills as files finish. It presents through Direct3D 12
-(with software WARP when there is no GPU, so it also runs inside a VM) and falls
-back to OpenGL when that is unavailable. Selecting a row shows the
-hashes, per-engine facts and findings; **Copy JSON** exports that report. If
+install). Drag files or a folder onto the window, or use the buttons. The window
+never scans on the UI thread: a worker owns the engines, so they are built once.
+It presents through Direct3D 12 (with software WARP when there is no GPU, so it
+also runs inside a VM) and falls back to OpenGL when that is unavailable.
+The file picker accepts multiple files; every selected file or folder is written
+into the list immediately with a queued or processing status, the current file is
+named in the status bar, and finished rows keep their verdict. Adding more files
+or folders appends to the same list instead of clearing it; **Clear list** starts
+over. Selecting a completed row shows the hashes, per-engine facts and findings;
+**Copy JSON** exports that report. If
 ClamAV is missing, the app opens a setup dialog that installs it into the user
 profile with visible progress and no administrator prompt. The interface follows
 the Windows UI language (English and Spanish are shipped; anything else falls

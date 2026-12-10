@@ -44,15 +44,47 @@ impl Strings {
     }
 
     pub fn scan_file(&self) -> &'static str {
-        self.pick("Scan file…", "Escanear archivo…")
+        self.pick("Add files…", "Añadir archivos…")
     }
 
     pub fn scan_folder(&self) -> &'static str {
-        self.pick("Scan folder…", "Escanear carpeta…")
+        self.pick("Add folder…", "Añadir carpeta…")
     }
 
     pub fn cancel(&self) -> &'static str {
         self.pick("Cancel", "Cancelar")
+    }
+
+    pub fn clear_list(&self) -> &'static str {
+        self.pick("Clear list", "Limpiar lista")
+    }
+
+    pub fn row_processing(&self, path: &str) -> String {
+        match self.lang {
+            Lang::En => format!("Processing  {path}"),
+            Lang::Es => format!("Procesando  {path}"),
+        }
+    }
+
+    pub fn row_queued(&self, path: &str) -> String {
+        match self.lang {
+            Lang::En => format!("Queued  {path}"),
+            Lang::Es => format!("En cola  {path}"),
+        }
+    }
+
+    pub fn processing_file(&self, name: &str) -> String {
+        match self.lang {
+            Lang::En => format!("Processing {name}"),
+            Lang::Es => format!("Procesando {name}"),
+        }
+    }
+
+    pub fn not_scanned(&self) -> &'static str {
+        self.pick(
+            "not scanned (the scan stopped)",
+            "no escaneado (el análisis se detuvo)",
+        )
     }
 
     pub fn clamav_ready(&self) -> &'static str {
@@ -118,13 +150,6 @@ impl Strings {
             "local only | nothing is uploaded",
             "solo local | no se sube nada",
         )
-    }
-
-    pub fn unreadable(&self, count: usize) -> String {
-        match self.lang {
-            Lang::En => format!("{count} files could not be read"),
-            Lang::Es => format!("no se pudieron leer {count} archivos"),
-        }
     }
 
     pub fn summary(&self, summary: &Summary, elapsed_seconds: f64) -> String {
@@ -578,10 +603,6 @@ impl Strings {
             "observations, not a verdict; benign software can do the same",
             "observaciones, no un veredicto; software legítimo puede hacer lo mismo",
         )
-    }
-
-    pub fn processing(&self) -> &'static str {
-        self.pick("scanning…", "procesando…")
     }
 
     pub fn behavior_category(&self, technique: &str) -> &'static str {
@@ -1154,8 +1175,8 @@ mod tests {
         assert!(es.behavior(3).contains("comportamiento observado"));
         assert_ne!(en.behavior_note(), es.behavior_note());
         assert_ne!(en.behavior_intro(), es.behavior_intro());
-        assert_eq!(en.processing(), "scanning…");
-        assert_eq!(es.processing(), "procesando…");
+        assert!(en.processing_file("a.exe").contains("Processing"));
+        assert!(es.processing_file("a.exe").contains("Procesando"));
         assert_eq!(en.behavior_category("T1003.001"), "Credentials");
         assert_eq!(es.behavior_category("T1003.001"), "Credenciales");
         assert_eq!(es.behavior_category("T1071"), "Red");

@@ -27,6 +27,7 @@ pub enum ScanScope {
 pub enum ScanProgress<'a> {
     Planned {
         total: usize,
+        paths: &'a [PathBuf],
     },
     File {
         report: &'a ScanReport,
@@ -116,7 +117,11 @@ impl Scanner {
         paths.sort();
 
         let total = paths.len();
-        if on_progress(ScanProgress::Planned { total }) == ScanControl::Stop {
+        if on_progress(ScanProgress::Planned {
+            total,
+            paths: &paths,
+        }) == ScanControl::Stop
+        {
             return Ok(empty_report(root, started.elapsed()));
         }
 
@@ -181,8 +186,26 @@ impl Scanner {
     /// dropped-files folder is written by the sample, so the caller passes the
     /// bounded, validated list instead of asking the scanner to recurse.
     pub fn scan_paths(&self, root: &Path, paths: &[PathBuf]) -> DirectoryReport {
+        self.scan_paths_with(root, paths, &mut |_| ScanControl::Continue)
+    }
+
+    /// Same as [`Scanner::scan_paths`], reporting the plan and each finished
+    /// file so a UI can show rows before the scan starts and update them in
+    /// order. Returning [`ScanControl::Stop`] ends the list and returns what
+    /// was scanned so far.
+    pub fn scan_paths_with(
+        &self,
+        root: &Path,
+        paths: &[PathBuf],
+        on_progress: &mut dyn FnMut(ScanProgress<'_>) -> ScanControl,
+    ) -> DirectoryReport {
         let started = Instant::now();
-        let mut files = Vec::with_capacity(paths.len());
+        let total = paths.len();
+        if on_progress(ScanProgress::Planned { total, paths }) == ScanControl::Stop {
+            return empty_report(root, started.elapsed());
+        }
+
+        let mut files = Vec::with_capacity(total);
         let mut errors = Vec::new();
         let mut summary = Summary {
             files: 0,
@@ -205,7 +228,18 @@ impl Scanner {
                         Verdict::Inconclusive => summary.inconclusive += 1,
                         Verdict::Unknown => summary.unknown += 1,
                     }
+
+                    let done = files.len() + 1;
+                    let control = on_progress(ScanProgress::File {
+                        report: &report,
+                        done,
+                        total,
+                    });
                     files.push(report);
+
+                    if control == ScanControl::Stop {
+                        break;
+                    }
                 }
                 Err(error) => errors.push(FileError {
                     path: path.clone(),
@@ -478,6 +512,43 @@ mod tests {
         assert_eq!(report.summary.files, 2);
         assert_eq!(report.summary.errors, 1);
         assert_eq!(report.errors[0].path, missing);
+    }
+
+    #[test]
+    fn scan_paths_with_reports_the_plan_and_each_finished_file() {
+        let a = TempFile::new("plan-a.txt", b"hello");
+        let b = TempFile::new("plan-b.txt", b"world");
+        let missing = std::env::temp_dir().join("vcd-scan-paths-with-missing.bin");
+        let _ = fs::remove_file(&missing);
+        let paths = vec![a.path.clone(), b.path.clone(), missing];
+
+        let mut planned = Vec::new();
+        let mut finished = Vec::new();
+        let report = Scanner::with_builtin().scan_paths_with(
+            &std::env::temp_dir(),
+            &paths,
+            &mut |progress| {
+                match progress {
+                    ScanProgress::Planned { total, paths } => {
+                        assert_eq!(total, 3);
+                        planned = paths.to_vec();
+                    }
+                    ScanProgress::File { report, done, .. } => {
+                        finished.push((report.target.clone(), done));
+                    }
+                }
+                ScanControl::Continue
+            },
+        );
+
+        assert_eq!(planned, paths);
+        assert_eq!(finished.len(), 2);
+        assert_eq!(finished[0].1, 1);
+        assert_eq!(finished[1].1, 2);
+        assert_eq!(report.files.len(), 2);
+        assert_eq!(report.errors.len(), 1);
+        assert_eq!(report.summary.files, 2);
+        assert_eq!(report.summary.errors, 1);
     }
 
     #[test]

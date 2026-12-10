@@ -156,21 +156,31 @@ struct DetonationView {
     tree: Vec<(usize, usize)>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RowStatus {
+    Pending,
+    Done,
+    Error,
+    Skipped,
+}
+
+#[derive(Debug, Clone)]
+struct FileRow {
+    path: PathBuf,
+    status: RowStatus,
+    report: Option<ScanReport>,
+    error: Option<String>,
+}
+
 struct App {
     worker: Worker,
     phase: Phase,
-    files: Vec<ScanReport>,
-    /// A dropped path shown as processing until its result arrives or the scan
-    /// ends. It is separate from `files` because a report does not exist yet.
-    pending: Option<PathBuf>,
-    errors: Vec<(PathBuf, String)>,
+    files: Vec<FileRow>,
     selected: Option<usize>,
     total: usize,
     finished: Option<Summary>,
     failure: Option<String>,
     root: Option<PathBuf>,
-    scan_started: Option<std::time::Instant>,
-    scan_elapsed: Option<Duration>,
     detonating: bool,
     detonation: Option<Detonation>,
     detonation_view: Option<DetonationView>,
@@ -215,15 +225,11 @@ impl App {
             worker: Worker::spawn(),
             phase: Phase::Idle,
             files: Vec::new(),
-            pending: None,
-            errors: Vec::new(),
             selected: None,
             total: 0,
             finished: None,
             failure: None,
             root: None,
-            scan_started: None,
-            scan_elapsed: None,
             detonating: false,
             detonation: None,
             detonation_view: None,
@@ -279,50 +285,58 @@ impl App {
             if path.is_dir() {
                 app.start_folder(path);
             } else {
-                app.start_file(path);
+                app.start_files(vec![path]);
             }
         }
 
         app
     }
 
-    fn start_file(&mut self, path: PathBuf) {
-        self.reset(&path);
-        self.pending = Some(path.clone());
-        self.worker.send(Command::ScanFile(path));
+    fn start_files(&mut self, paths: Vec<PathBuf>) {
+        if paths.is_empty() {
+            return;
+        }
+        let root = paths
+            .first()
+            .and_then(|path| path.parent())
+            .map(Path::to_path_buf);
+        self.begin_scan(root);
+        self.worker.send(Command::ScanFiles(paths));
     }
 
     fn start_folder(&mut self, path: PathBuf) {
-        self.reset(&path);
-        self.pending = Some(path.clone());
+        self.begin_scan(Some(path.clone()));
         self.worker.send(Command::ScanFolder(path));
+    }
+
+    /// Start a new batch without discarding the rows already on screen. A
+    /// later drop appends to the same list and is processed in order.
+    fn begin_scan(&mut self, root: Option<PathBuf>) {
+        self.failure = None;
+        self.notice = None;
+        self.finished = None;
+        self.phase = Phase::Starting;
+        if self.files.is_empty() {
+            self.root = root;
+        }
+    }
+
+    fn clear_results(&mut self) {
+        self.files.clear();
+        self.selected = None;
+        self.total = 0;
+        self.finished = None;
+        self.failure = None;
+        self.notice = None;
+        self.root = None;
+        self.phase = Phase::Idle;
+        self.clear_detonation();
     }
 
     fn clear_detonation(&mut self) {
         self.detonation = None;
         self.detonation_view = None;
         self.campaign = None;
-    }
-
-    fn reset(&mut self, path: &Path) {
-        self.files.clear();
-        self.pending = None;
-        self.errors.clear();
-        self.selected = None;
-        self.total = 0;
-        self.finished = None;
-        self.failure = None;
-        self.clear_detonation();
-        self.detonating = false;
-        self.notice = None;
-        self.root = if path.is_dir() {
-            Some(path.to_path_buf())
-        } else {
-            path.parent().map(Path::to_path_buf)
-        };
-        self.phase = Phase::Starting;
-        self.scan_started = Some(std::time::Instant::now());
-        self.scan_elapsed = None;
     }
 
     fn busy(&self) -> bool {
@@ -332,6 +346,53 @@ impl App {
             || self.installing_sandboxie
     }
 
+    fn combined_summary(&self) -> Summary {
+        let mut summary = Summary {
+            files: 0,
+            malicious: 0,
+            suspicious: 0,
+            undetected: 0,
+            inconclusive: 0,
+            unknown: 0,
+            errors: 0,
+            duration_ms: 0,
+        };
+        for row in &self.files {
+            if let Some(report) = &row.report {
+                summary.files += 1;
+                match report.verdict {
+                    Verdict::Malicious => summary.malicious += 1,
+                    Verdict::Suspicious => summary.suspicious += 1,
+                    Verdict::Undetected => summary.undetected += 1,
+                    Verdict::Inconclusive => summary.inconclusive += 1,
+                    Verdict::Unknown => summary.unknown += 1,
+                }
+                summary.duration_ms += report.duration_ms;
+            } else if row.status == RowStatus::Error {
+                summary.errors += 1;
+            }
+        }
+        summary
+    }
+
+    fn done_count(&self) -> usize {
+        self.files
+            .iter()
+            .filter(|row| {
+                matches!(
+                    row.status,
+                    RowStatus::Done | RowStatus::Error | RowStatus::Skipped
+                )
+            })
+            .count()
+    }
+
+    fn current_pending(&self) -> Option<usize> {
+        self.files
+            .iter()
+            .position(|row| row.status == RowStatus::Pending)
+    }
+
     fn drain_events(&mut self) {
         while let Some(event) = self.worker.try_recv() {
             match event {
@@ -339,44 +400,104 @@ impl App {
                     self.phase = Phase::Starting;
                     self.failure = None;
                 }
+                Event::Planned { paths } => {
+                    for path in paths {
+                        if let Some(index) = self.files.iter().position(|row| row.path == path) {
+                            let row = &mut self.files[index];
+                            row.status = RowStatus::Pending;
+                            row.report = None;
+                            row.error = None;
+                            if self.selected == Some(index) {
+                                self.selected = None;
+                                self.clear_detonation();
+                            }
+                        } else {
+                            self.files.push(FileRow {
+                                path,
+                                status: RowStatus::Pending,
+                                report: None,
+                                error: None,
+                            });
+                        }
+                    }
+                    self.total = self.files.len();
+                }
                 Event::Started { total } => {
                     self.phase = Phase::Scanning;
-                    self.total = total;
+                    self.total = if self.files.is_empty() {
+                        total
+                    } else {
+                        self.files.len()
+                    };
                 }
                 Event::File(report) => {
                     let report = *report;
-                    if self
-                        .pending
-                        .as_ref()
-                        .is_some_and(|pending| pending == &report.target)
-                    {
-                        self.pending = None;
+                    let path = report.target.clone();
+                    let index =
+                        if let Some(index) = self.files.iter().position(|row| row.path == path) {
+                            index
+                        } else {
+                            self.files.push(FileRow {
+                                path,
+                                status: RowStatus::Pending,
+                                report: None,
+                                error: None,
+                            });
+                            self.files.len() - 1
+                        };
+                    let row = &mut self.files[index];
+                    row.status = RowStatus::Done;
+                    row.report = Some(report);
+                    row.error = None;
+                    if self.selected.is_none() {
+                        self.selected = Some(index);
                     }
-                    self.files.push(report);
+                    self.total = self.files.len();
                 }
                 Event::Error { path, error } => {
-                    if self
-                        .pending
-                        .as_ref()
-                        .is_some_and(|pending| pending == &path)
-                    {
-                        self.pending = None;
-                    }
-                    self.errors.push((path, error));
+                    let index =
+                        if let Some(index) = self.files.iter().position(|row| row.path == path) {
+                            index
+                        } else {
+                            self.files.push(FileRow {
+                                path,
+                                status: RowStatus::Pending,
+                                report: None,
+                                error: None,
+                            });
+                            self.files.len() - 1
+                        };
+                    let row = &mut self.files[index];
+                    row.status = RowStatus::Error;
+                    row.report = None;
+                    row.error = Some(error);
+                    self.total = self.files.len();
                 }
-                Event::Finished(summary) => {
-                    self.pending = None;
-                    self.finished = Some(*summary);
+                Event::Finished => {
+                    let reason = self.strings.not_scanned().to_string();
+                    for row in &mut self.files {
+                        if row.status == RowStatus::Pending {
+                            row.status = RowStatus::Skipped;
+                            row.error = Some(reason.clone());
+                        }
+                    }
+                    self.finished = Some(self.combined_summary());
                     self.phase = Phase::Done;
-                    self.scan_elapsed = self.scan_started.map(|start| start.elapsed());
-                    if self.selected.is_none() && !self.files.is_empty() {
-                        self.selected = Some(0);
+                    if self.selected.is_none() {
+                        self.selected = self
+                            .files
+                            .iter()
+                            .position(|row| row.status == RowStatus::Done);
                     }
                     if self.smoke_detonate
                         && !self.detonating
                         && self.detonation.is_none()
                         && let Some(index) = self.selected
-                        && self.files.get(index).is_some_and(detonable)
+                        && self
+                            .files
+                            .get(index)
+                            .and_then(|row| row.report.as_ref())
+                            .is_some_and(detonable)
                         && let Some(backend) = self.smoke_backend.or(self.support.recommended())
                     {
                         self.start_detonation(index, backend);
@@ -384,14 +505,24 @@ impl App {
 
                     if self.smoke_sandbox_prompt
                         && let Some(index) = self.selected
-                        && self.files.get(index).is_some_and(detonable)
+                        && self
+                            .files
+                            .get(index)
+                            .and_then(|row| row.report.as_ref())
+                            .is_some_and(detonable)
                     {
                         self.sandbox_index = Some(index);
                         self.show_sandbox_prompt = true;
                     }
                 }
                 Event::Failed(error) => {
-                    self.pending = None;
+                    let reason = self.strings.not_scanned().to_string();
+                    for row in &mut self.files {
+                        if row.status == RowStatus::Pending {
+                            row.status = RowStatus::Skipped;
+                            row.error = Some(reason.clone());
+                        }
+                    }
                     self.failure = Some(error);
                     self.phase = Phase::Idle;
                 }
@@ -463,25 +594,44 @@ impl App {
             return;
         }
 
-        let dropped = ctx.input(|input| {
-            input
-                .raw
-                .dropped_files
-                .iter()
-                .find_map(|file| file.path.clone())
-        });
-
-        if let Some(path) = dropped {
-            if path.is_dir() {
-                self.start_folder(path);
-            } else {
-                self.start_file(path);
+        let mut paths = Vec::new();
+        ctx.input(|input| {
+            for file in &input.raw.dropped_files {
+                if let Some(path) = &file.path {
+                    paths.push(path.clone());
+                }
             }
+        });
+        if paths.is_empty() {
+            return;
+        }
+
+        let mut files = Vec::new();
+        let mut folders = Vec::new();
+        for path in paths {
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                files.push(path);
+            }
+        }
+        if !files.is_empty() {
+            self.start_files(files);
+        }
+        for folder in folders {
+            self.start_folder(folder);
         }
     }
 
     fn start_detonation(&mut self, index: usize, backend: Backend) {
-        let path = self.files[index].target.clone();
+        let Some(path) = self
+            .files
+            .get(index)
+            .and_then(|row| row.report.as_ref())
+            .map(|report| report.target.clone())
+        else {
+            return;
+        };
         self.clear_detonation();
         self.detonating = true;
         let options = DetonateOptions {
@@ -508,7 +658,11 @@ impl App {
             return;
         }
 
-        let Some(index) = self.sandbox_index.filter(|index| *index < self.files.len()) else {
+        let Some(index) = self.sandbox_index.filter(|index| {
+            self.files
+                .get(*index)
+                .is_some_and(|row| row.report.is_some())
+        }) else {
             self.show_sandbox_prompt = false;
             return;
         };
@@ -532,7 +686,7 @@ impl App {
         let installing = self.installing_sandboxie;
         let error = self.sandbox_error.clone();
         let sample = self.files[index]
-            .target
+            .path
             .file_name()
             .and_then(|name| name.to_str())
             .unwrap_or("sample")
@@ -762,9 +916,9 @@ impl App {
             if ui
                 .add_enabled(!self.busy(), egui::Button::new(self.strings.scan_file()))
                 .clicked()
-                && let Some(path) = rfd::FileDialog::new().pick_file()
+                && let Some(paths) = rfd::FileDialog::new().pick_files()
             {
-                self.start_file(path);
+                self.start_files(paths);
             }
 
             if ui
@@ -773,6 +927,13 @@ impl App {
                 && let Some(path) = rfd::FileDialog::new().pick_folder()
             {
                 self.start_folder(path);
+            }
+
+            if !self.files.is_empty()
+                && !self.busy()
+                && ui.button(self.strings.clear_list()).clicked()
+            {
+                self.clear_results();
             }
 
             if matches!(self.phase, Phase::Starting | Phase::Scanning)
@@ -820,12 +981,17 @@ impl App {
                     }
                     Phase::Scanning => {
                         ui.spinner();
-                        let done = self.files.len();
-                        ui.label(self.strings.scanned(done, self.total));
-                        let ratio = if self.total == 0 {
+                        if let Some(index) = self.current_pending() {
+                            let name = self.display_path(&self.files[index].path);
+                            ui.label(self.strings.processing_file(&name));
+                        }
+                        let done = self.done_count();
+                        let total = self.files.len().max(self.total);
+                        ui.label(RichText::new(self.strings.scanned(done, total)).weak());
+                        let ratio = if total == 0 {
                             0.0
                         } else {
-                            done as f32 / self.total as f32
+                            done as f32 / total as f32
                         };
                         // The default track is almost the panel colour, so the
                         // bar has no visible extent before it fills.
@@ -841,10 +1007,7 @@ impl App {
                     }
                     Phase::Done => {
                         if let Some(summary) = &self.finished {
-                            let elapsed = self
-                                .scan_elapsed
-                                .map(|elapsed| elapsed.as_secs_f64())
-                                .unwrap_or(summary.duration_ms as f64 / 1000.0);
+                            let elapsed = summary.duration_ms as f64 / 1000.0;
                             ui.label(self.strings.summary(summary, elapsed));
                         }
                     }
@@ -869,7 +1032,7 @@ impl App {
     fn results(&mut self, ui: &mut egui::Ui) {
         ui.add_space(4.0);
 
-        if self.files.is_empty() && self.errors.is_empty() && self.pending.is_none() {
+        if self.files.is_empty() {
             ui.vertical_centered(|ui| {
                 ui.add_space(90.0);
                 ui.label(RichText::new(self.strings.drop_here()).size(22.0).weak());
@@ -878,53 +1041,73 @@ impl App {
             return;
         }
 
-        if let Some(pending) = &self.pending {
-            let label = self.display_path(pending);
-            let label = if label.is_empty() {
-                pending
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| pending.display().to_string())
-            } else {
-                label
-            };
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label(RichText::new(self.strings.processing()).strong());
-                ui.label(RichText::new(label).monospace().weak());
-            });
-            ui.add_space(4.0);
-        }
-
-        let row_height = ui.text_style_height(&egui::TextStyle::Monospace) + 6.0;
+        let row_height = ui.text_style_height(&egui::TextStyle::Monospace) + 8.0;
         let mut clicked = None;
+        let processing = self.current_pending();
+        let scanning = self.phase == Phase::Scanning;
 
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show_rows(ui, row_height, self.files.len(), |ui, range| {
                 for index in range {
-                    let file = &self.files[index];
-                    let line = format!(
-                        "{:<12}  {:<58}  {}",
-                        self.strings.verdict(file.verdict),
-                        self.display_path(&file.target),
-                        findings(file)
-                    );
-                    let text = RichText::new(line)
-                        .monospace()
-                        .color(verdict_color(file.verdict));
+                    let row = &self.files[index];
+                    let path = self.display_path(&row.path);
+                    match row.status {
+                        RowStatus::Done => {
+                            let Some(report) = row.report.as_ref() else {
+                                continue;
+                            };
+                            let line = format!(
+                                "{:<12}  {:<58}  {}",
+                                self.strings.verdict(report.verdict),
+                                path,
+                                findings(report)
+                            );
+                            let text = RichText::new(line)
+                                .monospace()
+                                .color(verdict_color(report.verdict));
 
-                    if ui
-                        .scope(|ui| {
-                            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                            ui.visuals_mut().override_text_color =
-                                Some(verdict_color(file.verdict));
-                            ui.selectable_label(self.selected == Some(index), text)
-                        })
-                        .inner
-                        .clicked()
-                    {
-                        clicked = Some(index);
+                            if ui
+                                .scope(|ui| {
+                                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                                    ui.visuals_mut().override_text_color =
+                                        Some(verdict_color(report.verdict));
+                                    ui.selectable_label(self.selected == Some(index), text)
+                                })
+                                .inner
+                                .clicked()
+                            {
+                                clicked = Some(index);
+                            }
+                        }
+                        RowStatus::Error => {
+                            let error = row.error.as_deref().unwrap_or("");
+                            ui.label(
+                                RichText::new(format!("ERROR      {path}  {error}"))
+                                    .monospace()
+                                    .color(Color32::from_rgb(200, 190, 90)),
+                            );
+                        }
+                        RowStatus::Skipped => {
+                            let reason = row.error.as_deref().unwrap_or("");
+                            ui.label(
+                                RichText::new(format!("SKIPPED    {path}  {reason}"))
+                                    .monospace()
+                                    .weak(),
+                            );
+                        }
+                        RowStatus::Pending => {
+                            if scanning && processing == Some(index) {
+                                ui.horizontal(|ui| {
+                                    ui.spinner();
+                                    ui.label(
+                                        RichText::new(self.strings.row_processing(&path)).strong(),
+                                    );
+                                });
+                            } else {
+                                ui.label(RichText::new(self.strings.row_queued(&path)).weak());
+                            }
+                        }
                     }
                 }
             });
@@ -935,26 +1118,12 @@ impl App {
             }
             self.selected = Some(index);
         }
-
-        if !self.errors.is_empty() {
-            ui.separator();
-            egui::CollapsingHeader::new(self.strings.unreadable(self.errors.len())).show(
-                ui,
-                |ui| {
-                    for (path, error) in &self.errors {
-                        ui.label(
-                            RichText::new(format!("{}: {error}", path.display()))
-                                .monospace()
-                                .color(Color32::from_rgb(200, 190, 90)),
-                        );
-                    }
-                },
-            );
-        }
     }
 
     fn detail(&mut self, ui: &mut egui::Ui, index: usize) {
-        let file = self.files[index].clone();
+        let Some(file) = self.files[index].report.clone() else {
+            return;
+        };
         let mut request_sandbox_prompt = false;
 
         egui::ScrollArea::vertical()
@@ -1145,7 +1314,11 @@ impl eframe::App for App {
         egui::TopBottomPanel::top("top").show(ctx, |ui| self.top_bar(ui));
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| self.status_bar(ui));
 
-        if let Some(index) = self.selected.filter(|index| *index < self.files.len()) {
+        if let Some(index) = self.selected.filter(|index| {
+            self.files
+                .get(*index)
+                .is_some_and(|row| row.report.is_some())
+        }) {
             egui::SidePanel::right("detail")
                 .resizable(true)
                 .default_width(460.0)

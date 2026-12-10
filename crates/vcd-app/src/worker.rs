@@ -4,7 +4,7 @@
 //! daemon stays warm between scans. Engines are built lazily on the first scan:
 //! starting the daemon can take seconds and the window should appear instantly.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -12,12 +12,12 @@ use std::thread;
 
 use vcd_core::{
     Backend, Campaign, DetonateOptions, Detonation, InstallStep, ScanControl, ScanProgress,
-    ScanReport, ScanScope, Scanner, Summary, configure_sandboxie_ui, detonate_campaign,
+    ScanReport, ScanScope, Scanner, configure_sandboxie_ui, detonate_campaign,
     install_portable_clamav_with, install_sandboxie,
 };
 
 pub enum Command {
-    ScanFile(PathBuf),
+    ScanFiles(Vec<PathBuf>),
     ScanFolder(PathBuf),
     Detonate(PathBuf, DetonateOptions, Backend),
     DetonateCampaign(PathBuf, DetonateOptions, Backend, u32),
@@ -28,6 +28,9 @@ pub enum Command {
 pub enum Event {
     /// Engines are being prepared (ClamAV database, YARA rules).
     Starting,
+    Planned {
+        paths: Vec<PathBuf>,
+    },
     Started {
         total: usize,
     },
@@ -36,7 +39,7 @@ pub enum Event {
         path: PathBuf,
         error: String,
     },
-    Finished(Box<Summary>),
+    Finished,
     Failed(String),
     Detonation(Box<Detonation>),
     DetonationFailed(String),
@@ -136,22 +139,49 @@ fn run(commands: Receiver<Command>, events: Sender<Event>, cancel: Arc<AtomicBoo
                     let _ = events.send(Event::SandboxieInstallFailed(error));
                 }
             },
-            Command::ScanFile(path) => {
+            Command::ScanFiles(paths) => {
                 cancel.store(false, Ordering::SeqCst);
                 let _ = events.send(Event::Starting);
-                let scanner = scanner_for(&mut cached, ScanScope::SingleFile);
-                let _ = events.send(Event::Started { total: 1 });
-
-                match scanner.scan(&path) {
-                    Ok(report) => {
-                        let summary = summary_of(&report);
-                        let _ = events.send(Event::File(Box::new(report)));
-                        let _ = events.send(Event::Finished(Box::new(summary)));
-                    }
-                    Err(error) => {
-                        let _ = events.send(Event::Failed(error.to_string()));
-                    }
+                if paths.is_empty() {
+                    let _ = events.send(Event::Finished);
+                    continue;
                 }
+                let scope = if paths.len() > 1 {
+                    ScanScope::Tree
+                } else {
+                    ScanScope::SingleFile
+                };
+                let scanner = scanner_for(&mut cached, scope);
+                let root = paths
+                    .first()
+                    .and_then(|path| path.parent())
+                    .unwrap_or_else(|| Path::new(""));
+                let report = scanner.scan_paths_with(root, &paths, &mut |progress| {
+                    match progress {
+                        ScanProgress::Planned { paths, total } => {
+                            let _ = events.send(Event::Planned {
+                                paths: paths.to_vec(),
+                            });
+                            let _ = events.send(Event::Started { total });
+                        }
+                        ScanProgress::File { report, .. } => {
+                            let _ = events.send(Event::File(Box::new(report.clone())));
+                        }
+                    }
+
+                    if cancel.load(Ordering::SeqCst) {
+                        ScanControl::Stop
+                    } else {
+                        ScanControl::Continue
+                    }
+                });
+                for failure in &report.errors {
+                    let _ = events.send(Event::Error {
+                        path: failure.path.clone(),
+                        error: failure.error.clone(),
+                    });
+                }
+                let _ = events.send(Event::Finished);
             }
             Command::ScanFolder(path) => {
                 cancel.store(false, Ordering::SeqCst);
@@ -160,7 +190,10 @@ fn run(commands: Receiver<Command>, events: Sender<Event>, cancel: Arc<AtomicBoo
 
                 let result = scanner.scan_directory_with(&path, &mut |progress| {
                     match progress {
-                        ScanProgress::Planned { total } => {
+                        ScanProgress::Planned { total, paths } => {
+                            let _ = events.send(Event::Planned {
+                                paths: paths.to_vec(),
+                            });
                             let _ = events.send(Event::Started { total });
                         }
                         ScanProgress::File { report, .. } => {
@@ -183,7 +216,7 @@ fn run(commands: Receiver<Command>, events: Sender<Event>, cancel: Arc<AtomicBoo
                                 error: failure.error.clone(),
                             });
                         }
-                        let _ = events.send(Event::Finished(Box::new(report.summary)));
+                        let _ = events.send(Event::Finished);
                     }
                     Err(error) => {
                         let _ = events.send(Event::Failed(error.to_string()));
@@ -203,27 +236,4 @@ fn scanner_for(cached: &mut Option<(ScanScope, Scanner)>, scope: ScanScope) -> &
     }
 
     &cached.as_ref().expect("scanner just inserted").1
-}
-
-fn summary_of(report: &ScanReport) -> Summary {
-    let mut summary = Summary {
-        files: 1,
-        malicious: 0,
-        suspicious: 0,
-        undetected: 0,
-        inconclusive: 0,
-        unknown: 0,
-        errors: 0,
-        duration_ms: report.duration_ms,
-    };
-
-    match report.verdict {
-        vcd_core::Verdict::Malicious => summary.malicious = 1,
-        vcd_core::Verdict::Suspicious => summary.suspicious = 1,
-        vcd_core::Verdict::Undetected => summary.undetected = 1,
-        vcd_core::Verdict::Inconclusive => summary.inconclusive = 1,
-        vcd_core::Verdict::Unknown => summary.unknown = 1,
-    }
-
-    summary
 }
