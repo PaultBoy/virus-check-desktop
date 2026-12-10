@@ -18,3 +18,6 @@ eframe = { version = "0.31", default-features = false, features = ["glow", "wgpu
 wgpu = { version = "24", default-features = false, features = ["dx12"] }
 rfd = "0.18"
 serde_json.workspace = true
+
+[build-dependencies]
+winres = "0.1"

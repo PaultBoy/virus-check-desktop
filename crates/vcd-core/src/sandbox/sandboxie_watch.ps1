@@ -792,6 +792,32 @@ $tcpErrorReported = $false
 $udpErrorReported = $false
 $deadline = (Get-Date).AddSeconds($Seconds)
 $lastSave = Get-Date
+# The sample may restore its window while it initializes, so keep minimizing it
+# during startup; stop after that so a later manual restore sticks.
+$minimizeUntil = (Get-Date).AddSeconds(20)
+$nextMinimize = Get-Date
+
+function Minimize-SampleWindow {
+    $root = if ($null -ne $samplePid) { $samplePid } elseif ($null -ne $interpreterPid) { $interpreterPid } else { return $false }
+    try {
+        $process = Get-Process -Id $root -ErrorAction Stop
+        if ($process.MainWindowHandle -eq 0) { return $false }
+        if (-not ('VcdWindow' -as [type])) {
+            Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class VcdWindow {
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+}
+'@
+        }
+        $handle = $process.MainWindowHandle
+        if ([VcdWindow]::IsIconic($handle)) { return $true }
+        [VcdWindow]::ShowWindow($handle, 6) | Out-Null
+        return [VcdWindow]::IsIconic($handle)
+    } catch { return $false }
+}
 
 function Save-State([bool]$final) {
     $state.finished = $final
@@ -950,6 +976,12 @@ while ((Get-Date) -lt $deadline) {
             Add-Process $process -Force
             Track-Process $processId $process.CreationDate
         }
+    }
+
+    $now = Get-Date
+    if ($now -lt $minimizeUntil -and $now -ge $nextMinimize) {
+        Minimize-SampleWindow | Out-Null
+        $nextMinimize = $now.AddMilliseconds(1200)
     }
 
     try {

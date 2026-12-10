@@ -886,6 +886,17 @@ mod tests {
     }
 
     #[test]
+    fn the_watcher_minimizes_the_sample_window() {
+        assert!(WATCH_SCRIPT.contains("Minimize-SampleWindow"));
+        assert!(WATCH_SCRIPT.contains("$handle = $process.MainWindowHandle"));
+        assert!(WATCH_SCRIPT.contains("ShowWindow($handle, 6)"));
+        assert!(WATCH_SCRIPT.contains("IsIconic($handle)"));
+        assert!(WATCH_SCRIPT.contains("$minimizeUntil = (Get-Date).AddSeconds(20)"));
+        assert!(WATCH_SCRIPT.contains("$nextMinimize = $now.AddMilliseconds(1200)"));
+        assert!(WATCH_SCRIPT.contains("if ($now -lt $minimizeUntil -and $now -ge $nextMinimize)"));
+    }
+
+    #[test]
     fn the_watcher_records_streams_and_reparse_points() {
         assert!(WATCH_SCRIPT.contains("Reparse"));
         assert!(WATCH_SCRIPT.contains("streams"));

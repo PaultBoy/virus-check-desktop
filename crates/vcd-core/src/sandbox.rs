@@ -45,6 +45,12 @@ const SESSION_IMAGES: [&str; 2] = [
     "WindowsSandboxRemoteSession.exe",
     "WindowsSandboxServer.exe",
 ];
+/// The sandbox client creates its window, then restores it while WinUI
+/// initializes, so a single early minimize is undone. Keep the window
+/// minimized during the startup window, then stop: a later manual restore by
+/// the user must stick.
+const MINIMIZE_GRACE: Duration = Duration::from_secs(20);
+const MINIMIZE_INTERVAL: Duration = Duration::from_millis(1200);
 
 /// The guest writes `out/result.json` and `out` is mapped writable, so the
 /// report is hostile input: a huge one must not take the host down with it.
@@ -1386,9 +1392,16 @@ fn detonate_windows(sample: &Path, options: &DetonateOptions) -> Result<Detonati
 
     let result_path = out.join("result.json");
     let deadline = Instant::now() + options.timeout;
+    let minimize_until = Instant::now() + MINIMIZE_GRACE;
+    let mut next_minimize = Instant::now();
     let mut report = None;
 
     while Instant::now() < deadline {
+        let now = Instant::now();
+        if now < minimize_until && now >= next_minimize {
+            minimize_windows_sandbox_once(guard.session);
+            next_minimize = now + MINIMIZE_INTERVAL;
+        }
         if let Some(parsed) = read_report(&result_path)
             && parsed.finished
         {
@@ -1842,6 +1855,17 @@ fn stop_new_sessions(known: &[(String, u32)]) {
 }
 
 fn sandbox_processes() -> Vec<(String, u32)> {
+    tasklist_processes()
+        .into_iter()
+        .filter(|(name, _)| {
+            SESSION_IMAGES
+                .iter()
+                .any(|image| image.eq_ignore_ascii_case(name))
+        })
+        .collect()
+}
+
+fn tasklist_processes() -> Vec<(String, u32)> {
     let Ok(output) = crate::download::hidden_command(crate::download::system32("tasklist.exe"))
         .args(["/FO", "CSV", "/NH"])
         .output()
@@ -1854,13 +1878,53 @@ fn sandbox_processes() -> Vec<(String, u32)> {
         .filter_map(|line| {
             let fields: Vec<&str> = line.split('"').collect();
             let name = fields.get(1)?.to_string();
-            if !SESSION_IMAGES.iter().any(|image| *image == name) {
-                return None;
-            }
             let pid = fields.get(3)?.trim().parse::<u32>().ok()?;
             Some((name, pid))
         })
         .collect()
+}
+
+fn minimize_windows_sandbox_once(session: u32) -> bool {
+    struct State {
+        session: u32,
+        minimized: bool,
+    }
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn EnumWindows(
+            callback: unsafe extern "system" fn(*mut std::ffi::c_void, isize) -> i32,
+            lparam: isize,
+        ) -> i32;
+        fn GetWindowThreadProcessId(window: *mut std::ffi::c_void, pid: *mut u32) -> u32;
+        fn IsWindowVisible(window: *mut std::ffi::c_void) -> i32;
+        fn IsIconic(window: *mut std::ffi::c_void) -> i32;
+        fn ShowWindow(window: *mut std::ffi::c_void, command: i32) -> i32;
+    }
+
+    unsafe extern "system" fn minimize(window: *mut std::ffi::c_void, lparam: isize) -> i32 {
+        unsafe {
+            let state = &mut *(lparam as *mut State);
+            let mut pid = 0;
+            GetWindowThreadProcessId(window, &mut pid);
+            if pid == state.session && IsWindowVisible(window) != 0 && IsIconic(window) == 0 {
+                ShowWindow(window, 6);
+                if IsIconic(window) != 0 {
+                    state.minimized = true;
+                }
+            }
+            1
+        }
+    }
+
+    let mut state = State {
+        session,
+        minimized: false,
+    };
+    unsafe {
+        EnumWindows(minimize, &mut state as *mut State as isize);
+    }
+    state.minimized
 }
 
 #[cfg(test)]

@@ -12,3 +12,6 @@ path = "src/main.rs"
 [dependencies]
 vcd-core = { path = "../vcd-core" }
 serde_json.workspace = true
+
+[build-dependencies]
+winres = "0.1"

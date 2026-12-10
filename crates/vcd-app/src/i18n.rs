@@ -212,6 +212,18 @@ impl Strings {
         self.pick("Sandbox detonation", "Detonación en aislamiento")
     }
 
+    pub fn analysis_title(&self) -> &'static str {
+        self.pick("File analysis", "Análisis del archivo")
+    }
+
+    pub fn file_details_title(&self) -> &'static str {
+        self.pick("File details", "Datos del archivo")
+    }
+
+    pub fn engines_title(&self) -> &'static str {
+        self.pick("Engines", "Motores")
+    }
+
     pub fn run_summary(
         &self,
         processes: usize,
@@ -1164,6 +1176,19 @@ mod tests {
         assert!(es.sandboxie_install_hint().contains("driver de kernel"));
         assert!(en.sandboxie_install_hint().contains("kernel"));
         assert!(es.sandboxie_install_hint().contains("driver"));
+    }
+
+    #[test]
+    fn the_analysis_sections_are_translated() {
+        let en = Strings { lang: Lang::En };
+        let es = Strings { lang: Lang::Es };
+
+        assert_eq!(en.analysis_title(), "File analysis");
+        assert_eq!(es.analysis_title(), "Análisis del archivo");
+        assert_eq!(en.file_details_title(), "File details");
+        assert_eq!(es.file_details_title(), "Datos del archivo");
+        assert_eq!(en.engines_title(), "Engines");
+        assert_eq!(es.engines_title(), "Motores");
     }
 
     #[test]

@@ -88,12 +88,15 @@ fn launch_elevated_sandboxie_setup() {
 }
 
 fn run(renderer: eframe::Renderer) -> eframe::Result {
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/icon-256.png"))
+        .expect("the application icon is a valid PNG");
     let options = eframe::NativeOptions {
         renderer,
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1200.0, 780.0])
             .with_min_inner_size([900.0, 520.0])
-            .with_title("Virus Check Desktop"),
+            .with_title("Virus Check Desktop")
+            .with_icon(icon),
         ..Default::default()
     };
 
@@ -1206,6 +1209,7 @@ impl App {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.add_space(6.0);
+                section_header(ui, self.strings.analysis_title());
                 ui.label(
                     RichText::new(self.strings.verdict(file.verdict))
                         .size(22.0)
@@ -1217,7 +1221,8 @@ impl App {
                         .monospace()
                         .weak(),
                 );
-                ui.separator();
+
+                section_header(ui, self.strings.file_details_title());
 
                 egui::Grid::new("file_meta")
                     .num_columns(2)
@@ -1250,11 +1255,11 @@ impl App {
                         ui.end_row();
                     });
 
-                ui.separator();
+                section_header(ui, self.strings.engines_title());
 
                 for engine in &file.engines {
+                    section_header(ui, &engine.engine);
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(&engine.engine).strong());
                         ui.label(RichText::new(engine.status.as_str()).weak());
                         ui.label(RichText::new(coverage_text(&engine.coverage)).weak());
                         if engine.duration_ms > 0 {
