@@ -4,6 +4,7 @@
 //! daemon stays warm between scans. Engines are built lazily on the first scan:
 //! starting the daemon can take seconds and the window should appear instantly.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -165,7 +166,11 @@ fn run(commands: Receiver<Command>, events: Sender<Event>, cancel: Arc<AtomicBoo
                     continue;
                 }
 
-                let scope = if paths.len() > 1 {
+                let mut seen = HashSet::new();
+                paths.retain(|path| seen.insert(path.clone()));
+
+                let tree = inputs.iter().any(|input| input.is_dir()) || paths.len() > 1;
+                let scope = if tree {
                     ScanScope::Tree
                 } else {
                     ScanScope::SingleFile
