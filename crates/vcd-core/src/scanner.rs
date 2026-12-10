@@ -96,6 +96,22 @@ impl Scanner {
         self.engines.iter().map(|engine| engine.name()).collect()
     }
 
+    /// Collect and sort the regular files under `root` without scanning. The
+    /// app uses it to write the whole list before a mixed file/folder batch
+    /// starts.
+    pub fn plan_directory(root: &Path) -> Result<Vec<PathBuf>, ScanError> {
+        if !root.is_dir() {
+            return Err(ScanError::NotADirectory(root.to_path_buf()));
+        }
+        let mut paths = Vec::new();
+        collect_files(root, &mut paths).map_err(|source| ScanError::Io {
+            path: root.to_path_buf(),
+            source,
+        })?;
+        paths.sort();
+        Ok(paths)
+    }
+
     /// Scan every regular file under `root`, recursively. Unreadable files are
     /// listed as errors; they never turn into a clean result.
     pub fn scan_directory(&self, root: &Path) -> Result<DirectoryReport, ScanError> {
@@ -115,13 +131,7 @@ impl Scanner {
             return Err(ScanError::NotADirectory(root.to_path_buf()));
         }
 
-        let mut paths = Vec::new();
-        collect_files(root, &mut paths).map_err(|source| ScanError::Io {
-            path: root.to_path_buf(),
-            source,
-        })?;
-        paths.sort();
-
+        let paths = Self::plan_directory(root)?;
         let total = paths.len();
         if on_progress(ScanProgress::Planned {
             total,
@@ -539,6 +549,23 @@ mod tests {
         assert_eq!(report.summary.files, 2);
         assert_eq!(report.summary.errors, 1);
         assert_eq!(report.errors[0].path, missing);
+    }
+
+    #[test]
+    fn plan_directory_lists_regular_files_before_scanning() {
+        let directory = crate::test_support::TempDir::new("plan");
+        fs::write(directory.path().join("b.txt"), b"b").expect("b");
+        fs::write(directory.path().join("a.txt"), b"a").expect("a");
+        fs::create_dir_all(directory.path().join("nested")).expect("nested");
+        fs::write(directory.path().join("nested").join("c.txt"), b"c").expect("c");
+
+        let paths = Scanner::plan_directory(directory.path()).expect("plan");
+
+        assert_eq!(paths.len(), 3);
+        assert_eq!(paths[0].file_name().unwrap(), "a.txt");
+        assert_eq!(paths[1].file_name().unwrap(), "b.txt");
+        assert_eq!(paths[2].file_name().unwrap(), "c.txt");
+        assert!(Scanner::plan_directory(&paths[0]).is_err());
     }
 
     #[test]

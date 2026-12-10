@@ -17,8 +17,7 @@ use vcd_core::{
 };
 
 pub enum Command {
-    ScanFiles(Vec<PathBuf>),
-    ScanFolder(PathBuf),
+    ScanPaths(Vec<PathBuf>),
     Detonate(PathBuf, DetonateOptions, Backend),
     DetonateCampaign(PathBuf, DetonateOptions, Backend, u32),
     InstallClamav,
@@ -40,7 +39,6 @@ pub enum Event {
         error: String,
     },
     Finished,
-    Failed(String),
     Detonation(Box<Detonation>),
     DetonationFailed(String),
     Campaign(Box<Campaign>),
@@ -139,20 +137,41 @@ fn run(commands: Receiver<Command>, events: Sender<Event>, cancel: Arc<AtomicBoo
                     let _ = events.send(Event::SandboxieInstallFailed(error));
                 }
             },
-            Command::ScanFiles(paths) => {
+            Command::ScanPaths(inputs) => {
                 cancel.store(false, Ordering::SeqCst);
                 let _ = events.send(Event::Starting);
+
+                let mut paths = Vec::new();
+                for input in &inputs {
+                    if input.is_dir() {
+                        match Scanner::plan_directory(input) {
+                            Ok(files) => paths.extend(files),
+                            Err(error) => {
+                                let _ = events.send(Event::Error {
+                                    path: input.clone(),
+                                    error: error.to_string(),
+                                });
+                            }
+                        }
+                    } else {
+                        paths.push(input.clone());
+                    }
+                }
+
                 if paths.is_empty() {
+                    let _ = events.send(Event::Planned { paths: Vec::new() });
+                    let _ = events.send(Event::Started { total: 0 });
                     let _ = events.send(Event::Finished);
                     continue;
                 }
+
                 let scope = if paths.len() > 1 {
                     ScanScope::Tree
                 } else {
                     ScanScope::SingleFile
                 };
                 let scanner = scanner_for(&mut cached, scope);
-                let root = paths
+                let root = inputs
                     .first()
                     .and_then(|path| path.parent())
                     .unwrap_or_else(|| Path::new(""));
@@ -182,46 +201,6 @@ fn run(commands: Receiver<Command>, events: Sender<Event>, cancel: Arc<AtomicBoo
                     }
                 });
                 let _ = events.send(Event::Finished);
-            }
-            Command::ScanFolder(path) => {
-                cancel.store(false, Ordering::SeqCst);
-                let _ = events.send(Event::Starting);
-                let scanner = scanner_for(&mut cached, ScanScope::Tree);
-
-                let result = scanner.scan_directory_with(&path, &mut |progress| {
-                    match progress {
-                        ScanProgress::Planned { total, paths } => {
-                            let _ = events.send(Event::Planned {
-                                paths: paths.to_vec(),
-                            });
-                            let _ = events.send(Event::Started { total });
-                        }
-                        ScanProgress::File { report, .. } => {
-                            let _ = events.send(Event::File(Box::new(report.clone())));
-                        }
-                        ScanProgress::Failed { path, error, .. } => {
-                            let _ = events.send(Event::Error {
-                                path: path.to_path_buf(),
-                                error: error.to_string(),
-                            });
-                        }
-                    }
-
-                    if cancel.load(Ordering::SeqCst) {
-                        ScanControl::Stop
-                    } else {
-                        ScanControl::Continue
-                    }
-                });
-
-                match result {
-                    Ok(_) => {
-                        let _ = events.send(Event::Finished);
-                    }
-                    Err(error) => {
-                        let _ = events.send(Event::Failed(error.to_string()));
-                    }
-                }
             }
         }
     }

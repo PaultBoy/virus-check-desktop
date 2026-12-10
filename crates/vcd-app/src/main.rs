@@ -329,27 +329,43 @@ impl App {
         // real results. Never set by normal use.
         if let Some(path) = std::env::var_os("VCD_SMOKE_SCAN") {
             let path = PathBuf::from(path);
-            if path.is_dir() {
-                app.start_folder(path);
-            } else {
-                app.start_files(vec![path]);
-            }
+            app.start_paths(vec![path]);
         }
 
         app
     }
 
-    fn start_files(&mut self, paths: Vec<PathBuf>) {
-        let paths = dedupe_paths(paths);
-        if paths.is_empty() {
+    fn start_paths(&mut self, inputs: Vec<PathBuf>) {
+        let inputs = dedupe_paths(inputs);
+        if inputs.is_empty() {
             return;
         }
-        let root = paths
-            .first()
-            .and_then(|path| path.parent())
-            .map(Path::to_path_buf);
+        let root = inputs.first().map(|path| {
+            if path.is_dir() {
+                path.clone()
+            } else {
+                path.parent()
+                    .map(Path::to_path_buf)
+                    .unwrap_or_else(|| path.clone())
+            }
+        });
         self.begin_scan(root);
-        let indexes = append_planned(&mut self.files, &paths);
+
+        let mut file_paths = Vec::new();
+        for path in &inputs {
+            if path.is_dir() {
+                self.files.push(FileRow {
+                    path: path.clone(),
+                    status: RowStatus::Pending,
+                    report: None,
+                    error: None,
+                    container: true,
+                });
+            } else {
+                file_paths.push(path.clone());
+            }
+        }
+        let indexes = append_planned(&mut self.files, &file_paths);
         if let Some(selected) = self.selected
             && indexes.contains(&selected)
         {
@@ -358,21 +374,7 @@ impl App {
         }
         self.scan_queue = indexes;
         self.total = self.files.len();
-        self.worker.send(Command::ScanFiles(paths));
-    }
-
-    fn start_folder(&mut self, path: PathBuf) {
-        self.begin_scan(Some(path.clone()));
-        self.files.push(FileRow {
-            path: path.clone(),
-            status: RowStatus::Pending,
-            report: None,
-            error: None,
-            container: true,
-        });
-        self.scan_queue = vec![self.files.len() - 1];
-        self.total = self.files.len();
-        self.worker.send(Command::ScanFolder(path));
+        self.worker.send(Command::ScanPaths(inputs));
     }
 
     /// Start a new batch without discarding the rows already on screen. A
@@ -483,19 +485,22 @@ impl App {
                     self.failure = None;
                 }
                 Event::Planned { paths } => {
-                    if let Some(index) = self
-                        .files
-                        .iter()
-                        .position(|row| row.container && row.status == RowStatus::Pending)
-                    {
-                        self.files.remove(index);
-                        if let Some(selected) = self.selected {
-                            if selected == index {
-                                self.selected = None;
-                                self.clear_detonation();
-                            } else if selected > index {
-                                self.selected = Some(selected - 1);
+                    let mut index = 0;
+                    while index < self.files.len() {
+                        if self.files[index].container
+                            && self.files[index].status == RowStatus::Pending
+                        {
+                            self.files.remove(index);
+                            if let Some(selected) = self.selected {
+                                if selected == index {
+                                    self.selected = None;
+                                    self.clear_detonation();
+                                } else if selected > index {
+                                    self.selected = Some(selected - 1);
+                                }
                             }
+                        } else {
+                            index += 1;
                         }
                     }
                     let indexes = append_planned(&mut self.files, &paths);
@@ -609,19 +614,6 @@ impl App {
                         self.show_sandbox_prompt = true;
                     }
                 }
-                Event::Failed(error) => {
-                    let reason = self.strings.not_scanned().to_string();
-                    for row in &mut self.files {
-                        if row.status == RowStatus::Pending {
-                            row.status = RowStatus::Skipped;
-                            row.error = Some(reason.clone());
-                        }
-                    }
-                    self.failure = Some(error);
-                    self.phase = Phase::Idle;
-                    self.scan_elapsed = self.scan_started.map(|start| start.elapsed());
-                    self.scan_queue.clear();
-                }
                 Event::Detonation(report) => {
                     self.detonating = false;
                     self.detonation = Some(*report);
@@ -701,22 +693,7 @@ impl App {
         if paths.is_empty() {
             return;
         }
-
-        let mut files = Vec::new();
-        let mut folders = Vec::new();
-        for path in paths {
-            if path.is_dir() {
-                folders.push(path);
-            } else {
-                files.push(path);
-            }
-        }
-        if !files.is_empty() {
-            self.start_files(files);
-        }
-        for folder in folders {
-            self.start_folder(folder);
-        }
+        self.start_paths(paths);
     }
 
     fn start_detonation(&mut self, index: usize, backend: Backend) {
@@ -1014,7 +991,7 @@ impl App {
                 .clicked()
                 && let Some(paths) = rfd::FileDialog::new().pick_files()
             {
-                self.start_files(paths);
+                self.start_paths(paths);
             }
 
             if ui
@@ -1022,7 +999,7 @@ impl App {
                 .clicked()
                 && let Some(path) = rfd::FileDialog::new().pick_folder()
             {
-                self.start_folder(path);
+                self.start_paths(vec![path]);
             }
 
             if !self.files.is_empty()
