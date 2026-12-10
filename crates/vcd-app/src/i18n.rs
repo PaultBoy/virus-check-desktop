@@ -187,6 +187,51 @@ impl Strings {
         self.pick("Sandbox detonation", "Detonación en aislamiento")
     }
 
+    pub fn run_summary(
+        &self,
+        processes: usize,
+        connections: usize,
+        files: usize,
+        registry: usize,
+    ) -> String {
+        match self.lang {
+            Lang::En => format!(
+                "Run details: {processes} process(es), {connections} connection(s), {files} file(s) created or modified, {registry} registry value(s) changed."
+            ),
+            Lang::Es => format!(
+                "Detalles de la corrida: {processes} proceso(s), {connections} conexión(es), {files} archivo(s) creados o modificados, {registry} valor(es) de registro cambiados."
+            ),
+        }
+    }
+
+    pub fn run_summary_dropped(&self, files: usize) -> String {
+        match self.lang {
+            Lang::En => format!("{files} file(s) copied out for scanning."),
+            Lang::Es => format!("{files} archivo(s) copiados para escanear."),
+        }
+    }
+
+    pub fn run_summary_no_behavior(&self) -> &'static str {
+        self.pick(
+            "No known technique matched the recorded evidence; the details below are the full run.",
+            "Ninguna técnica conocida coincide con la evidencia registrada; los detalles completos están abajo.",
+        )
+    }
+
+    pub fn run_summary_processes(&self, names: &str) -> String {
+        match self.lang {
+            Lang::En => format!("Processes: {names}"),
+            Lang::Es => format!("Procesos: {names}"),
+        }
+    }
+
+    pub fn run_summary_connections(&self, remotes: &str) -> String {
+        match self.lang {
+            Lang::En => format!("Remote endpoints: {remotes}"),
+            Lang::Es => format!("Destinos remotos: {remotes}"),
+        }
+    }
+
     pub fn runs_label(&self) -> &'static str {
         self.pick("Runs", "Corridas")
     }
@@ -823,6 +868,13 @@ impl Strings {
         )
     }
 
+    pub fn windows_sandbox_missing_hint(&self) -> &'static str {
+        self.pick(
+            "Windows Sandbox is not enabled; Sandboxie is the only available backend.",
+            "Windows Sandbox no está habilitado; Sandboxie es el único aislamiento disponible.",
+        )
+    }
+
     pub fn sandboxie_install_hint(&self) -> &'static str {
         self.pick(
             "Windows names Windows PowerShell in the UAC prompt; the app downloads the installer, checks its pinned SHA-256 and runs it silently. It installs Sandboxie's kernel driver and SbieSvc service, with the installer's own prompts suppressed.",
@@ -1078,6 +1130,26 @@ mod tests {
         );
         assert_eq!(en.campaign_run_details(3), "Run 3 details");
         assert_eq!(es.campaign_run_details(3), "Detalle de la corrida 3");
+        assert_ne!(
+            en.windows_sandbox_missing_hint(),
+            es.windows_sandbox_missing_hint()
+        );
+    }
+
+    #[test]
+    fn the_run_summary_is_translated() {
+        let en = Strings { lang: Lang::En };
+        let es = Strings { lang: Lang::Es };
+        assert!(en.run_summary(1, 2, 3, 4).contains("process"));
+        assert!(es.run_summary(1, 2, 3, 4).contains("proceso"));
+        assert!(en.run_summary_dropped(2).contains("2 file"));
+        assert!(es.run_summary_dropped(2).contains("2 archivo"));
+        assert_ne!(en.run_summary_no_behavior(), es.run_summary_no_behavior());
+        assert!(en.run_summary_processes("a.exe").contains("a.exe"));
+        assert!(
+            es.run_summary_connections("1.2.3.4:443")
+                .contains("1.2.3.4:443")
+        );
     }
 
     #[test]

@@ -517,7 +517,15 @@ impl App {
         let body = self.strings.sandbox_body();
         let not_now = self.strings.not_now();
         let booting = self.strings.booting_sandbox();
-        let recommended = self.support.recommended();
+        let recommended = if self.support.windows_sandbox {
+            Some(Backend::WindowsSandbox)
+        } else if self.support.sandboxie && !self.support.edition.supports_windows_sandbox() {
+            // Sandboxie is the fallback, not the recommendation, when this
+            // edition could enable the VM boundary.
+            Some(Backend::Sandboxie)
+        } else {
+            None
+        };
         let backends = self.support.available();
         let supports_vm = self.support.edition.supports_windows_sandbox();
         let detonating = self.detonating;
@@ -610,6 +618,17 @@ impl App {
                         };
                         ui.label(RichText::new(description).weak());
                         ui.add_space(6.0);
+                    }
+
+                    // Windows Sandbox is a better boundary. Keep the enable
+                    // action visible even when Sandboxie is already installed:
+                    // otherwise installing the fallback hides the VM option.
+                    if supports_vm && !self.support.windows_sandbox {
+                        ui.separator();
+                        ui.label(RichText::new(self.strings.windows_sandbox_missing_hint()).weak());
+                        if ui.button(self.strings.enable_sandbox()).clicked() {
+                            enable = true;
+                        }
                     }
 
                     // Sandboxie works on every edition, so the offer is not
@@ -1358,6 +1377,56 @@ fn render_campaign(ui: &mut egui::Ui, campaign: &Campaign, strings: &Strings) {
     ui.add_space(6.0);
 }
 
+fn render_run_summary(ui: &mut egui::Ui, detonation: &Detonation, strings: &Strings) {
+    let files = detonation.files_created.len() + detonation.files_modified.len();
+    let mut summary = strings.run_summary(
+        detonation.processes.len(),
+        detonation.connections.len(),
+        files,
+        detonation.registry_changed.len(),
+    );
+    if !detonation.dropped.is_empty() {
+        summary.push(' ');
+        summary.push_str(&strings.run_summary_dropped(detonation.dropped.len()));
+    }
+    ui.label(RichText::new(summary).strong());
+    if detonation.behaviors.is_empty() {
+        ui.label(
+            RichText::new(strings.run_summary_no_behavior())
+                .weak()
+                .italics(),
+        );
+    }
+
+    let mut names: Vec<&str> = Vec::new();
+    for process in &detonation.processes {
+        if let Some(name) = process.name.as_deref()
+            && !names.contains(&name)
+        {
+            names.push(name);
+            if names.len() == 6 {
+                break;
+            }
+        }
+    }
+    if !names.is_empty() {
+        ui.label(RichText::new(strings.run_summary_processes(&names.join(", "))).weak());
+    }
+
+    let mut remotes: Vec<&str> = Vec::new();
+    for connection in &detonation.connections {
+        if !remotes.contains(&connection.remote.as_str()) {
+            remotes.push(connection.remote.as_str());
+            if remotes.len() == 6 {
+                break;
+            }
+        }
+    }
+    if !remotes.is_empty() {
+        ui.label(RichText::new(strings.run_summary_connections(&remotes.join(", "))).weak());
+    }
+}
+
 fn render_detonation(
     ui: &mut egui::Ui,
     detonation: &Detonation,
@@ -1392,6 +1461,8 @@ fn render_detonation(
     if let Some(extension) = &detonation.unsupported {
         ui.label(strings.not_runnable(extension));
     }
+
+    render_run_summary(ui, detonation, strings);
 
     if !detonation.processes.is_empty() {
         ui.label(strings.process_tree(detonation.processes.len()));
