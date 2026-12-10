@@ -86,3 +86,5 @@ L22. Release. v0.11.2 (tag `v0.11.2`, final commit 73dbf64), CI run 48539070292 
 
 L23. User UI request: every detonation section should be visibly delimited and distinguishable at a glance. Added a full-width section header (theme faint background, border, rounded) before the run header, summary, activity, process tree, connections, UDP, timeline, ETW, DNS, files, registry, persistence, dropped files, memory dumps and caveats; the campaign title and caveats use it too. The behavior frame remains the highlighted card. No data or logic change; 13 app tests, core/CLI/integration green; fmt and clippy clean.
 
+L24. Release. v0.11.3 (tag `v0.11.3`, final commit 08132ee), CI run 48545020784 passed; `vcd.exe` SHA-256 `c3658b4c70f9c9d84acfa08268e19fc2559d991ff86de4af9051cc1fb28f7a9a` (18,971,648 bytes) and `virus-check-desktop.exe` SHA-256 `1d6123b2d026ab75da29126ca674c84f2e167b615102ef944706912dac3c8e7c` (29,237,760 bytes).
+
