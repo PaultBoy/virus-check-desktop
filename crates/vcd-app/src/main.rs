@@ -1314,8 +1314,7 @@ fn render_behavior_frame(ui: &mut egui::Ui, lines: &[BehaviorLine<'_>], strings:
 }
 
 fn render_campaign(ui: &mut egui::Ui, campaign: &Campaign, strings: &Strings) {
-    ui.separator();
-    ui.label(RichText::new(strings.campaign_title(campaign.plan.len())).strong());
+    section_header(ui, strings.campaign_title(campaign.plan.len()));
     ui.label(format!(
         "{}: {}",
         strings.sample(),
@@ -1369,12 +1368,27 @@ fn render_campaign(ui: &mut egui::Ui, campaign: &Campaign, strings: &Strings) {
     }
 
     if !campaign.caveats.is_empty() {
-        ui.add_space(4.0);
+        section_header(ui, strings.caveats_title());
         for caveat in &campaign.caveats {
             ui.label(RichText::new(format!("- {caveat}")).weak());
         }
     }
     ui.add_space(6.0);
+}
+
+fn section_header(ui: &mut egui::Ui, title: impl Into<String>) {
+    ui.add_space(8.0);
+    let visuals = ui.visuals().clone();
+    egui::Frame::new()
+        .fill(visuals.faint_bg_color)
+        .stroke(visuals.widgets.noninteractive.bg_stroke)
+        .corner_radius(4)
+        .inner_margin(egui::Margin::symmetric(8, 4))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(title.into()).strong());
+        });
+    ui.add_space(4.0);
 }
 
 fn render_run_summary(ui: &mut egui::Ui, detonation: &Detonation, strings: &Strings) {
@@ -1450,129 +1464,107 @@ fn render_activity(ui: &mut egui::Ui, detonation: &Detonation, strings: &Strings
         return;
     }
 
-    egui::CollapsingHeader::new(strings.activity_title())
-        .default_open(true)
-        .show(ui, |ui| {
-            ui.label(RichText::new(strings.activity_note()).weak().italics());
-            ui.add_space(4.0);
-
-            for process in detonation.processes.iter().take(5) {
-                let name = process.name.as_deref().unwrap_or("?");
-                let command = process
-                    .command
-                    .as_deref()
-                    .map(|command| shorten(command, 80))
-                    .unwrap_or_default();
-                ui.label(strings.activity_process(name, process.pid, &command));
-            }
-            if detonation.processes.len() > 5 {
-                ui.label(
-                    RichText::new(strings.activity_more(detonation.processes.len() - 5)).weak(),
-                );
-            }
-
-            for connection in detonation.connections.iter().take(5) {
-                ui.label(strings.activity_connection(
-                    &connection.remote,
-                    connection.pid,
-                    &connection.state,
-                ));
-            }
-            if detonation.connections.len() > 5 {
-                ui.label(
-                    RichText::new(strings.activity_more(detonation.connections.len() - 5)).weak(),
-                );
-            }
-
-            for endpoint in detonation.udp.iter().take(5) {
-                ui.label(strings.activity_udp(&endpoint.local, endpoint.pid));
-            }
-            if detonation.udp.len() > 5 {
-                ui.label(RichText::new(strings.activity_more(detonation.udp.len() - 5)).weak());
-            }
-
-            for name in detonation.dns.iter().take(5) {
-                ui.label(strings.activity_dns(name));
-            }
-            if detonation.dns.len() > 5 {
-                ui.label(RichText::new(strings.activity_more(detonation.dns.len() - 5)).weak());
-            }
-
-            for path in detonation.files_created.iter().take(5) {
-                ui.label(strings.activity_created(path));
-            }
-            if detonation.files_created.len() > 5 {
-                ui.label(
-                    RichText::new(strings.activity_more(detonation.files_created.len() - 5)).weak(),
-                );
-            }
-            for path in detonation.files_modified.iter().take(5) {
-                ui.label(strings.activity_modified(path));
-            }
-            if detonation.files_modified.len() > 5 {
-                ui.label(
-                    RichText::new(strings.activity_more(detonation.files_modified.len() - 5))
-                        .weak(),
-                );
-            }
-            for path in detonation.dropped.iter().take(5) {
-                ui.label(strings.activity_dropped(&path.display().to_string()));
-            }
-            if detonation.dropped.len() > 5 {
-                ui.label(RichText::new(strings.activity_more(detonation.dropped.len() - 5)).weak());
-            }
-
-            for path in detonation.registry_changed.iter().take(5) {
-                ui.label(strings.activity_registry(path));
-            }
-            if detonation.registry_changed.len() > 5 {
-                ui.label(
-                    RichText::new(strings.activity_more(detonation.registry_changed.len() - 5))
-                        .weak(),
-                );
-            }
-
-            for entry in detonation.streams.iter().take(5) {
-                if let Some((path, name, size)) = stream_parts(entry) {
-                    ui.label(strings.activity_stream(path, name, size));
-                }
-            }
-            if detonation.streams.len() > 5 {
-                ui.label(RichText::new(strings.activity_more(detonation.streams.len() - 5)).weak());
-            }
-
-            for entry in detonation.reparse.iter().take(5) {
-                if let Some((path, target)) = entry.split_once('|') {
-                    ui.label(strings.activity_reparse(path, target));
-                }
-            }
-            if detonation.reparse.len() > 5 {
-                ui.label(RichText::new(strings.activity_more(detonation.reparse.len() - 5)).weak());
-            }
-
-            for entry in detonation.persistence.iter().take(5) {
-                ui.label(strings.activity_persistence(entry));
-            }
-            if detonation.persistence.len() > 5 {
-                ui.label(
-                    RichText::new(strings.activity_more(detonation.persistence.len() - 5)).weak(),
-                );
-            }
-
-            for dump in detonation.memory_dumps.iter().take(5) {
-                ui.label(strings.activity_memory(
-                    dump.name.as_deref().unwrap_or("?"),
-                    dump.pid,
-                    dump.size,
-                ));
-            }
-            if detonation.memory_dumps.len() > 5 {
-                ui.label(
-                    RichText::new(strings.activity_more(detonation.memory_dumps.len() - 5)).weak(),
-                );
-            }
-        });
+    section_header(ui, strings.activity_title());
+    ui.label(RichText::new(strings.activity_note()).weak().italics());
     ui.add_space(4.0);
+
+    for process in detonation.processes.iter().take(5) {
+        let name = process.name.as_deref().unwrap_or("?");
+        let command = process
+            .command
+            .as_deref()
+            .map(|command| shorten(command, 80))
+            .unwrap_or_default();
+        ui.label(strings.activity_process(name, process.pid, &command));
+    }
+    if detonation.processes.len() > 5 {
+        ui.label(RichText::new(strings.activity_more(detonation.processes.len() - 5)).weak());
+    }
+
+    for connection in detonation.connections.iter().take(5) {
+        ui.label(strings.activity_connection(
+            &connection.remote,
+            connection.pid,
+            &connection.state,
+        ));
+    }
+    if detonation.connections.len() > 5 {
+        ui.label(RichText::new(strings.activity_more(detonation.connections.len() - 5)).weak());
+    }
+
+    for endpoint in detonation.udp.iter().take(5) {
+        ui.label(strings.activity_udp(&endpoint.local, endpoint.pid));
+    }
+    if detonation.udp.len() > 5 {
+        ui.label(RichText::new(strings.activity_more(detonation.udp.len() - 5)).weak());
+    }
+
+    for name in detonation.dns.iter().take(5) {
+        ui.label(strings.activity_dns(name));
+    }
+    if detonation.dns.len() > 5 {
+        ui.label(RichText::new(strings.activity_more(detonation.dns.len() - 5)).weak());
+    }
+
+    for path in detonation.files_created.iter().take(5) {
+        ui.label(strings.activity_created(path));
+    }
+    if detonation.files_created.len() > 5 {
+        ui.label(RichText::new(strings.activity_more(detonation.files_created.len() - 5)).weak());
+    }
+    for path in detonation.files_modified.iter().take(5) {
+        ui.label(strings.activity_modified(path));
+    }
+    if detonation.files_modified.len() > 5 {
+        ui.label(RichText::new(strings.activity_more(detonation.files_modified.len() - 5)).weak());
+    }
+    for path in detonation.dropped.iter().take(5) {
+        ui.label(strings.activity_dropped(&path.display().to_string()));
+    }
+    if detonation.dropped.len() > 5 {
+        ui.label(RichText::new(strings.activity_more(detonation.dropped.len() - 5)).weak());
+    }
+
+    for path in detonation.registry_changed.iter().take(5) {
+        ui.label(strings.activity_registry(path));
+    }
+    if detonation.registry_changed.len() > 5 {
+        ui.label(
+            RichText::new(strings.activity_more(detonation.registry_changed.len() - 5)).weak(),
+        );
+    }
+
+    for entry in detonation.streams.iter().take(5) {
+        if let Some((path, name, size)) = stream_parts(entry) {
+            ui.label(strings.activity_stream(path, name, size));
+        }
+    }
+    if detonation.streams.len() > 5 {
+        ui.label(RichText::new(strings.activity_more(detonation.streams.len() - 5)).weak());
+    }
+
+    for entry in detonation.reparse.iter().take(5) {
+        if let Some((path, target)) = entry.split_once('|') {
+            ui.label(strings.activity_reparse(path, target));
+        }
+    }
+    if detonation.reparse.len() > 5 {
+        ui.label(RichText::new(strings.activity_more(detonation.reparse.len() - 5)).weak());
+    }
+
+    for entry in detonation.persistence.iter().take(5) {
+        ui.label(strings.activity_persistence(entry));
+    }
+    if detonation.persistence.len() > 5 {
+        ui.label(RichText::new(strings.activity_more(detonation.persistence.len() - 5)).weak());
+    }
+
+    for dump in detonation.memory_dumps.iter().take(5) {
+        ui.label(strings.activity_memory(dump.name.as_deref().unwrap_or("?"), dump.pid, dump.size));
+    }
+    if detonation.memory_dumps.len() > 5 {
+        ui.label(RichText::new(strings.activity_more(detonation.memory_dumps.len() - 5)).weak());
+    }
 }
 
 fn render_detonation(
@@ -1581,8 +1573,7 @@ fn render_detonation(
     view: Option<&DetonationView>,
     strings: &Strings,
 ) {
-    ui.separator();
-    ui.label(RichText::new(strings.detonation_title()).strong());
+    section_header(ui, strings.detonation_title());
     ui.label(format!(
         "{}: {}",
         strings.sample(),
@@ -1610,11 +1601,12 @@ fn render_detonation(
         ui.label(strings.not_runnable(extension));
     }
 
+    section_header(ui, strings.run_summary_title());
     render_run_summary(ui, detonation, strings);
     render_activity(ui, detonation, strings);
 
     if !detonation.processes.is_empty() {
-        ui.label(strings.process_tree(detonation.processes.len()));
+        section_header(ui, strings.process_tree(detonation.processes.len()));
         let tree = view.map(|view| view.tree.as_slice()).unwrap_or(&[]);
         for (depth, index) in tree.iter().take(20) {
             let Some(process) = detonation.processes.get(*index) else {
@@ -1639,7 +1631,7 @@ fn render_detonation(
     }
 
     if !detonation.connections.is_empty() {
-        ui.label(strings.connections(detonation.connections.len()));
+        section_header(ui, strings.connections(detonation.connections.len()));
         for connection in detonation.connections.iter().take(10) {
             ui.label(
                 RichText::new(format!(
@@ -1653,7 +1645,7 @@ fn render_detonation(
     }
 
     if !detonation.udp.is_empty() {
-        ui.label(strings.udp(detonation.udp.len()));
+        section_header(ui, strings.udp(detonation.udp.len()));
         for endpoint in detonation.udp.iter().take(8) {
             ui.label(
                 RichText::new(format!("  {} from pid {}", endpoint.local, endpoint.pid))
@@ -1665,7 +1657,7 @@ fn render_detonation(
 
     let timeline = view.map(|view| view.timeline.as_slice()).unwrap_or(&[]);
     if !timeline.is_empty() {
-        ui.label(strings.timeline(timeline.len()));
+        section_header(ui, strings.timeline(timeline.len()));
         for event in timeline.iter().take(30) {
             let at = timeline_time(event.at_ms, event.kind);
             let pid = event
@@ -1686,7 +1678,7 @@ fn render_detonation(
     }
 
     if !detonation.etw_events.is_empty() {
-        ui.label(strings.etw(detonation.etw_events.len()));
+        section_header(ui, strings.etw(detonation.etw_events.len()));
         for event in detonation.etw_events.iter().take(30) {
             let pid = event
                 .pid
@@ -1705,18 +1697,24 @@ fn render_detonation(
         }
     }
 
-    if !detonation.dns.is_empty() {
-        ui.label(format!("dns: {}", detonation.dns.join(", ")));
-    }
-    if !detonation.network_dns.is_empty() {
-        ui.label(format!("dns sink: {}", detonation.network_dns.join(", ")));
-    }
-    if !detonation.network_sni.is_empty() {
-        ui.label(format!("sni: {}", detonation.network_sni.join(", ")));
+    if !detonation.dns.is_empty()
+        || !detonation.network_dns.is_empty()
+        || !detonation.network_sni.is_empty()
+    {
+        section_header(ui, strings.dns_title());
+        if !detonation.dns.is_empty() {
+            ui.label(strings.dns_cache(&detonation.dns.join(", ")));
+        }
+        if !detonation.network_dns.is_empty() {
+            ui.label(strings.dns_sink(&detonation.network_dns.join(", ")));
+        }
+        if !detonation.network_sni.is_empty() {
+            ui.label(strings.sni(&detonation.network_sni.join(", ")));
+        }
     }
 
     if !detonation.file_events.is_empty() {
-        ui.label(strings.file_events(detonation.file_events.len()));
+        section_header(ui, strings.file_events(detonation.file_events.len()));
         for file in detonation.file_events.iter().take(8) {
             let at = match file.relative_ms() {
                 Some(millis) => format!("+{millis} ms"),
@@ -1740,28 +1738,31 @@ fn render_detonation(
             );
         }
     } else if !detonation.files_created.is_empty() {
-        ui.label(strings.files_created(detonation.files_created.len()));
+        section_header(ui, strings.files_created(detonation.files_created.len()));
         for path in detonation.files_created.iter().take(8) {
             ui.label(RichText::new(format!("  + {path}")).monospace().weak());
         }
     }
 
     if !detonation.registry_changed.is_empty() {
-        ui.label(strings.registry_changes(detonation.registry_changed.len()));
+        section_header(
+            ui,
+            strings.registry_changes(detonation.registry_changed.len()),
+        );
         for change in detonation.registry_changed.iter().take(8) {
             ui.label(RichText::new(format!("  {change}")).monospace().weak());
         }
     }
 
     if !detonation.persistence.is_empty() {
-        ui.label(strings.persistence(detonation.persistence.len()));
+        section_header(ui, strings.persistence(detonation.persistence.len()));
         for entry in detonation.persistence.iter().take(8) {
             ui.label(RichText::new(format!("  {entry}")).monospace().weak());
         }
     }
 
     if !detonation.dropped.is_empty() {
-        ui.label(strings.dropped(detonation.dropped.len()));
+        section_header(ui, strings.dropped(detonation.dropped.len()));
         if let Some(error) = &detonation.dropped_scan_error {
             ui.colored_label(
                 Color32::from_rgb(200, 190, 90),
@@ -1807,7 +1808,10 @@ fn render_detonation(
 
     if !detonation.memory_dumps.is_empty() {
         let total: u64 = detonation.memory_dumps.iter().map(|dump| dump.size).sum();
-        ui.label(strings.memory_dumps(detonation.memory_dumps.len(), total / (1024 * 1024)));
+        section_header(
+            ui,
+            strings.memory_dumps(detonation.memory_dumps.len(), total / (1024 * 1024)),
+        );
         for dump in &detonation.memory_dumps {
             let name = dump
                 .name
@@ -1857,8 +1861,11 @@ fn render_detonation(
         }
     }
 
-    for caveat in &detonation.caveats {
-        ui.label(RichText::new(format!("! {caveat}")).color(Color32::from_rgb(200, 190, 90)));
+    if !detonation.caveats.is_empty() {
+        section_header(ui, strings.caveats_title());
+        for caveat in &detonation.caveats {
+            ui.label(RichText::new(format!("! {caveat}")).color(Color32::from_rgb(200, 190, 90)));
+        }
     }
 }
 

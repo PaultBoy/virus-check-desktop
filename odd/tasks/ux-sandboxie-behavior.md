@@ -84,3 +84,5 @@ L21. User UI report (2026-12-10): after installing Sandboxie, the backend dialog
 
 L22. Release. v0.11.2 (tag `v0.11.2`, final commit 73dbf64), CI run 48539070292 passed; `vcd.exe` SHA-256 `00a3e0bb4a592fcc4cb12db2c7ec969a5e4c333a64ae89ad8515acb1abac628f` (18,971,648 bytes) and `virus-check-desktop.exe` SHA-256 `e09c36810ba8dc3041c2c4783a8d1a2387440d350f6023655d14ebddebebf3c6` (29,250,560 bytes).
 
+L23. User UI request: every detonation section should be visibly delimited and distinguishable at a glance. Added a full-width section header (theme faint background, border, rounded) before the run header, summary, activity, process tree, connections, UDP, timeline, ETW, DNS, files, registry, persistence, dropped files, memory dumps and caveats; the campaign title and caveats use it too. The behavior frame remains the highlighted card. No data or logic change; 13 app tests, core/CLI/integration green; fmt and clippy clean.
+

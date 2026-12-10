@@ -271,6 +271,39 @@ impl Strings {
         }
     }
 
+    pub fn run_summary_title(&self) -> &'static str {
+        self.pick("Run summary", "Resumen de la corrida")
+    }
+
+    pub fn dns_title(&self) -> &'static str {
+        self.pick("DNS", "DNS")
+    }
+
+    pub fn dns_cache(&self, names: &str) -> String {
+        match self.lang {
+            Lang::En => format!("cache: {names}"),
+            Lang::Es => format!("caché: {names}"),
+        }
+    }
+
+    pub fn dns_sink(&self, names: &str) -> String {
+        match self.lang {
+            Lang::En => format!("sink: {names}"),
+            Lang::Es => format!("sink: {names}"),
+        }
+    }
+
+    pub fn sni(&self, names: &str) -> String {
+        match self.lang {
+            Lang::En => format!("SNI: {names}"),
+            Lang::Es => format!("SNI: {names}"),
+        }
+    }
+
+    pub fn caveats_title(&self) -> &'static str {
+        self.pick("Limits and caveats", "Límites y advertencias")
+    }
+
     pub fn activity_title(&self) -> &'static str {
         self.pick("Described activity", "Actividad descrita")
     }
