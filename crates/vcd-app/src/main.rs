@@ -1209,7 +1209,7 @@ impl App {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.add_space(6.0);
-                section_header(ui, self.strings.analysis_title());
+                block_header(ui, self.strings.analysis_title());
                 ui.label(
                     RichText::new(self.strings.verdict(file.verdict))
                         .size(22.0)
@@ -1310,17 +1310,21 @@ impl App {
                     });
                 }
 
-                if let Some(campaign) = &self.campaign {
-                    render_campaign(ui, campaign, &self.strings);
-                } else if let Some(detonation) = &self.detonation {
-                    render_detonation(ui, detonation, self.detonation_view.as_ref(), &self.strings);
-                }
-
-                ui.separator();
+                ui.add_space(4.0);
                 if ui.button(self.strings.copy_json()).clicked()
                     && let Ok(json) = serde_json::to_string_pretty(&file)
                 {
                     ui.ctx().copy_text(json);
+                }
+
+                if self.campaign.is_some() || self.detonation.is_some() {
+                    block_divider(ui);
+                }
+                if let Some(campaign) = &self.campaign {
+                    render_campaign(ui, campaign, &self.strings);
+                } else if let Some(detonation) = &self.detonation {
+                    block_header(ui, self.strings.detonation_title());
+                    render_detonation(ui, detonation, self.detonation_view.as_ref(), &self.strings);
                 }
             });
 
@@ -1571,7 +1575,7 @@ fn render_behavior_frame(ui: &mut egui::Ui, lines: &[BehaviorLine<'_>], strings:
 }
 
 fn render_campaign(ui: &mut egui::Ui, campaign: &Campaign, strings: &Strings) {
-    section_header(ui, strings.campaign_title(campaign.plan.len()));
+    block_header(ui, strings.campaign_title(campaign.plan.len()));
     ui.label(format!(
         "{}: {}",
         strings.sample(),
@@ -1646,6 +1650,41 @@ fn section_header(ui: &mut egui::Ui, title: impl Into<String>) {
             ui.label(RichText::new(title.into()).strong());
         });
     ui.add_space(4.0);
+}
+
+/// Top-level block heading: one level above the section bars, so the scan
+/// analysis and the sandbox report read as two separate blocks.
+fn block_header(ui: &mut egui::Ui, title: impl Into<String>) {
+    ui.add_space(8.0);
+    let visuals = ui.visuals().clone();
+    let accent = visuals.selection.bg_fill;
+    egui::Frame::new()
+        .fill(visuals.widgets.active.weak_bg_fill)
+        .stroke(visuals.widgets.noninteractive.bg_stroke)
+        .corner_radius(6)
+        .inner_margin(egui::Margin::symmetric(10, 8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(4.0, 18.0), egui::Sense::hover());
+                ui.painter()
+                    .rect_filled(rect, egui::CornerRadius::same(2), accent);
+                ui.add_space(6.0);
+                ui.label(RichText::new(title.into()).size(17.0).strong());
+            });
+        });
+    ui.add_space(4.0);
+}
+
+/// A strong rule between the scan analysis and the sandbox report.
+fn block_divider(ui: &mut egui::Ui) {
+    ui.add_space(16.0);
+    let accent = ui.visuals().selection.bg_fill;
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 2.0), egui::Sense::hover());
+    ui.painter()
+        .rect_filled(rect, egui::CornerRadius::same(1), accent);
+    ui.add_space(2.0);
 }
 
 fn render_run_summary(ui: &mut egui::Ui, detonation: &Detonation, strings: &Strings) {
@@ -1830,7 +1869,6 @@ fn render_detonation(
     view: Option<&DetonationView>,
     strings: &Strings,
 ) {
-    section_header(ui, strings.detonation_title());
     ui.label(format!(
         "{}: {}",
         strings.sample(),
