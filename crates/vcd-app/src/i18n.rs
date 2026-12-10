@@ -218,22 +218,35 @@ impl Strings {
         };
         let archivo = if files == 1 { "archivo" } else { "archivos" };
         let valor = if registry == 1 { "valor" } else { "valores" };
+        let files_es = if files == 1 {
+            format!("{files} {archivo} creado o modificado")
+        } else {
+            format!("{files} {archivo} creados o modificados")
+        };
+        let registry_es = if registry == 1 {
+            format!("{registry} {valor} de registro cambiado")
+        } else {
+            format!("{registry} {valor} de registro cambiados")
+        };
         match self.lang {
             Lang::En => format!(
                 "Run details: {processes} {process}, {connections} {connection}, {files} {file} created or modified, {registry} registry {value} changed."
             ),
             Lang::Es => format!(
-                "Detalles de la corrida: {processes} {proceso}, {connections} {conexion}, {files} {archivo} creados o modificados, {registry} {valor} de registro cambiados."
+                "Detalles de la corrida: {processes} {proceso}, {connections} {conexion}, {files_es}, {registry_es}."
             ),
         }
     }
 
     pub fn run_summary_dropped(&self, files: usize) -> String {
         let file = if files == 1 { "file" } else { "files" };
-        let archivo = if files == 1 { "archivo" } else { "archivos" };
         match self.lang {
             Lang::En => format!("{files} {file} copied out for scanning."),
-            Lang::Es => format!("{files} {archivo} copiados para escanear."),
+            Lang::Es => {
+                let archivo = if files == 1 { "archivo" } else { "archivos" };
+                let copied = if files == 1 { "copiado" } else { "copiados" };
+                format!("{files} {archivo} {copied} para escanear.")
+            }
         }
     }
 
@@ -264,8 +277,8 @@ impl Strings {
 
     pub fn activity_note(&self) -> &'static str {
         self.pick(
-            "the recorded evidence in plain language; techniques are listed above",
-            "la evidencia registrada en lenguaje llano; las técnicas están arriba",
+            "the recorded evidence in plain language; technique findings, when present, are above",
+            "la evidencia registrada en lenguaje llano; las técnicas, cuando las hay, están arriba",
         )
     }
 
@@ -360,8 +373,8 @@ impl Strings {
 
     pub fn activity_more(&self, count: usize) -> String {
         match self.lang {
-            Lang::En => format!("... {count} more; the evidence sections are below"),
-            Lang::Es => format!("... {count} más; las secciones de evidencia están abajo"),
+            Lang::En => format!("... {count} more; the JSON output has the full evidence"),
+            Lang::Es => format!("... {count} más; el JSON tiene la evidencia completa"),
         }
     }
 
@@ -1277,6 +1290,11 @@ mod tests {
         assert!(es.run_summary(1, 2, 3, 4).contains("proceso"));
         assert!(en.run_summary_dropped(2).contains("2 file"));
         assert!(es.run_summary_dropped(2).contains("2 archivo"));
+        assert!(
+            es.run_summary(1, 1, 1, 1)
+                .contains("1 archivo creado o modificado")
+        );
+        assert!(es.run_summary_dropped(1).contains("1 archivo copiado"));
         assert_ne!(en.run_summary_no_behavior(), es.run_summary_no_behavior());
         assert!(en.run_summary_processes("a.exe").contains("a.exe"));
         assert!(

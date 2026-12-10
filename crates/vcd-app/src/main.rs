@@ -1427,6 +1427,12 @@ fn render_run_summary(ui: &mut egui::Ui, detonation: &Detonation, strings: &Stri
     }
 }
 
+fn stream_parts(entry: &str) -> Option<(&str, &str, &str)> {
+    let (path, rest) = entry.split_once('|')?;
+    let (name, size) = rest.rsplit_once('|')?;
+    Some((path, name, size))
+}
+
 fn render_activity(ui: &mut egui::Ui, detonation: &Detonation, strings: &Strings) {
     let has_evidence = !detonation.processes.is_empty()
         || !detonation.connections.is_empty()
@@ -1527,21 +1533,18 @@ fn render_activity(ui: &mut egui::Ui, detonation: &Detonation, strings: &Strings
             }
 
             for entry in detonation.streams.iter().take(5) {
-                let mut parts = entry.split('|');
-                let path = parts.next().unwrap_or(entry);
-                let name = parts.next().unwrap_or("");
-                let size = parts.next().unwrap_or("");
-                ui.label(strings.activity_stream(path, name, size));
+                if let Some((path, name, size)) = stream_parts(entry) {
+                    ui.label(strings.activity_stream(path, name, size));
+                }
             }
             if detonation.streams.len() > 5 {
                 ui.label(RichText::new(strings.activity_more(detonation.streams.len() - 5)).weak());
             }
 
             for entry in detonation.reparse.iter().take(5) {
-                let mut parts = entry.split('|');
-                let path = parts.next().unwrap_or(entry);
-                let target = parts.next().unwrap_or("");
-                ui.label(strings.activity_reparse(path, target));
+                if let Some((path, target)) = entry.split_once('|') {
+                    ui.label(strings.activity_reparse(path, target));
+                }
             }
             if detonation.reparse.len() > 5 {
                 ui.label(RichText::new(strings.activity_more(detonation.reparse.len() - 5)).weak());
@@ -2061,7 +2064,16 @@ fn is_windows_sandbox_user() -> bool {
 
 #[cfg(test)]
 mod notice_tests {
-    use super::{is_sandboxie_notice, is_sandboxie_path, system_powershell};
+    use super::{is_sandboxie_notice, is_sandboxie_path, stream_parts, system_powershell};
+
+    #[test]
+    fn stream_entries_keep_pipe_characters_in_the_name() {
+        assert_eq!(
+            stream_parts(r"C:\file.txt|name|with|pipes|12"),
+            Some((r"C:\file.txt", "name|with|pipes", "12"))
+        );
+        assert_eq!(stream_parts("no-separator"), None);
+    }
 
     #[test]
     fn sandboxie_ui_paths_are_recognized() {
