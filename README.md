@@ -207,8 +207,9 @@ libraries loaded from user-writable folders) to ATT&CK techniques. File volume
 is reported as activity, not as impact evidence: creating or modifying many
 files does not by itself produce a ransomware finding. The summary names the
 malware families the observed techniques are compatible with (ransomware,
-infostealer, loader, worm, backdoor, wiper) only when the evidence combines. It
-is an observation list with a
+infostealer, loader, worm, backdoor, wiper) only when the observed techniques
+support that family; some families require combined evidence. It is an
+observation list with a
 technique for orientation, not a verdict and not a score: benign software can
 trigger the same rules, and a generic connection or DNS lookup is left as
 evidence instead of being dressed as a technique. Findings are capped at 50, and

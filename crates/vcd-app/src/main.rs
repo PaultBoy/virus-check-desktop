@@ -1206,10 +1206,14 @@ impl App {
         let mut request_sandbox_prompt = false;
 
         if self.campaign.is_some() || self.detonation.is_some() {
+            // Keep a floor for the analysis pane: the detonation divider can
+            // be dragged up, but not over the whole detail area.
+            let max_height = (ui.available_height() - 140.0).max(150.0);
             egui::TopBottomPanel::bottom("detonation_detail")
                 .resizable(true)
                 .default_height(330.0)
                 .min_height(150.0)
+                .max_height(max_height)
                 .show_inside(ui, |ui| {
                     egui::ScrollArea::vertical()
                         .id_salt("detonation_scroll")

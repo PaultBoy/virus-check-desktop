@@ -3195,6 +3195,90 @@ mod tests {
     }
 
     #[test]
+    fn malware_kinds_cover_every_alternative_and_dedup_evidence() {
+        for (a, b) in [
+            ("T1105", "T1059.001"),
+            ("T1574.001", "T1218.011"),
+            ("T1574.002", "T1204.002"),
+        ] {
+            let kinds = malware_kinds([a, b]);
+            assert_eq!(kinds.len(), 1, "{a}+{b}");
+            assert_eq!(kinds[0].kind, "loader");
+        }
+        for (a, b) in [("T1046", "T1021.002"), ("T1210", "T1570")] {
+            let kinds = malware_kinds([a, b]);
+            assert_eq!(kinds.len(), 1, "{a}+{b}");
+            assert_eq!(kinds[0].kind, "worm");
+        }
+        for (a, b) in [
+            ("T1071.001", "T1547.001"),
+            ("T1095", "T1543.003"),
+            ("T1571", "T1053.005"),
+        ] {
+            let kinds = malware_kinds([a, b]);
+            assert_eq!(kinds.len(), 1, "{a}+{b}");
+            assert_eq!(kinds[0].kind, "backdoor");
+        }
+        for id in ["T1003.001", "T1555.003", "T1552.001", "T1539"] {
+            assert_eq!(malware_kinds([id])[0].kind, "stealer", "{id}");
+        }
+        for id in ["T1485", "T1561"] {
+            assert_eq!(malware_kinds([id])[0].kind, "wiper", "{id}");
+        }
+        for id in [
+            "T1105",
+            "T1574.001",
+            "T1059.001",
+            "T1218.011",
+            "T1204.002",
+            "T1046",
+            "T1210",
+            "T1021.002",
+            "T1570",
+            "T1071.001",
+            "T1095",
+            "T1571",
+            "T1547.001",
+            "T1543.003",
+            "T1053.005",
+        ] {
+            assert!(
+                malware_kinds([id]).is_empty(),
+                "{id} alone must not label a family"
+            );
+        }
+        let kinds = malware_kinds(["T1486", "T1486.001", "T1490", "T1486"]);
+        assert_eq!(kinds.len(), 1);
+        assert_eq!(kinds[0].techniques, vec!["T1486", "T1486.001", "T1490"]);
+    }
+
+    #[test]
+    fn volume_with_a_note_reports_only_t1486() {
+        let mut files: Vec<SandboxFileEvent> = (0..250)
+            .map(|index| file(&format!("C:\\Users\\a\\new{index}.dat")))
+            .collect();
+        files.extend((0..80).map(|index| modified(&format!("C:\\Users\\a\\mod{index}.dat"))));
+        let deletes: Vec<SandboxEtwEvent> = (0..120)
+            .map(|index| etw("file-delete", 5, &format!("C:\\Users\\a\\gone{index}.dat")))
+            .collect();
+        let mut noted = files.clone();
+        noted.push(file("C:\\Users\\a\\Desktop\\@Please_Read_Me@.txt"));
+
+        assert!(analyze(&[], None, &[], &[], &[], &files).is_empty());
+        assert!(analyze(&[], None, &deletes, &[], &[], &[]).is_empty());
+        assert_eq!(
+            techniques(&analyze(&[], None, &deletes, &[], &[], &noted)),
+            vec!["T1486"]
+        );
+    }
+
+    #[test]
+    fn two_ransomware_extensions_are_not_enough() {
+        let two = vec![file("C:\\Users\\a\\x.WnCrY"), file("C:\\Users\\a\\y.wncry")];
+        assert!(analyze(&[], None, &[], &[], &[], &two).is_empty());
+    }
+
+    #[test]
     fn ransomware_extensions_and_notes_are_observed() {
         let files = vec![
             file("C:\\Users\\a\\x.wncry"),
