@@ -559,6 +559,18 @@ impl Strings {
         self.pick("Limits and caveats", "Límites y advertencias")
     }
 
+    /// Limits and caveats are written by `vcd-core` in English. Translate the
+    /// known ones and keep dynamic error text raw, as unknown engine facts are.
+    pub fn detonation_caveat(&self, caveat: &str) -> String {
+        if self.lang == Lang::En {
+            return caveat.to_string();
+        }
+        if let Some(text) = static_detonation_caveat(caveat) {
+            return text.to_string();
+        }
+        dynamic_detonation_caveat(caveat).unwrap_or_else(|| caveat.to_string())
+    }
+
     pub fn activity_title(&self) -> &'static str {
         self.pick("Described activity", "Actividad descrita")
     }
@@ -1400,6 +1412,298 @@ impl Strings {
     }
 }
 
+/// Caveats with a fixed wording from `vcd-core`; unknown text returns `None`
+/// and stays in the source language.
+fn static_detonation_caveat(caveat: &str) -> Option<&'static str> {
+    Some(match caveat {
+        "files are found by a snapshot and are not attributed to a process" => {
+            "los archivos se encuentran mediante una instantánea y no se atribuyen a un proceso"
+        }
+        "the DNS cache list is the system cache at the end of the run; dns-query ETW events, when present, are per process" => {
+            "la lista de caché DNS es la caché del sistema al final de la ejecución; los eventos ETW de consulta DNS, cuando existen, son por proceso"
+        }
+        "UDP endpoints are bound sockets: a bound socket is not proof of traffic, and UDP has no remote peer here" => {
+            "los extremos UDP son sockets vinculados: un socket vinculado no prueba tráfico, y UDP no tiene par remoto aquí"
+        }
+        "observed behavior maps evidence to ATT&CK techniques for orientation, not a malware verdict; benign software can do the same" => {
+            "el comportamiento observado asigna evidencia a técnicas ATT&CK como orientación, no es un veredicto de malware; el software legítimo puede hacer lo mismo"
+        }
+        "behavior rules that need ETW attribution (file creation/deletion, registry keys not covered by the snapshot and DNS queries) were not evaluated; the ETW failure is reported separately" => {
+            "no se evaluaron las reglas de comportamiento que necesitan atribución ETW (creación/eliminación de archivos, claves de registro no cubiertas por la instantánea y consultas DNS); el fallo de ETW se informa por separado"
+        }
+        "direct-IP and DGA observations use the ETW DNS answers from this run; cached lookups are not mapped to an IP and can make a resolved connection look direct" => {
+            "las observaciones de IP directa y DGA usan las respuestas DNS de ETW de esta ejecución; las consultas en caché no se asignan a una IP y pueden hacer que una conexión resuelta parezca directa"
+        }
+        "files under known guest caches (AppData\\Local\\Packages, AppData\\Local\\Microsoft\\Windows, AppData\\Local\\Microsoft\\Edge, CatRoot2) are recorded in the file inventory but are not copied out or scanned automatically" => {
+            "los archivos bajo cachés conocidas del invitado (AppData\\Local\\Packages, AppData\\Local\\Microsoft\\Windows, AppData\\Local\\Microsoft\\Edge, CatRoot2) se registran en el inventario pero no se copian ni se analizan automáticamente"
+        }
+        "processes and connections are sampled every 250 ms; very short-lived ones can be missed" => {
+            "los procesos y las conexiones se muestrean cada 250 ms; los muy efímeros pueden pasarse por alto"
+        }
+        "files are collected at the end of the run while the sample may still be running; a file being written can be recorded partially" => {
+            "los archivos se recopilan al final de la ejecución mientras la muestra puede seguir ejecutándose; un archivo que se está escribiendo puede registrarse parcialmente"
+        }
+        "no observed behaviour is not proof of benign behaviour" => {
+            "no observar comportamiento no prueba que sea benigno"
+        }
+        "telemetry is written from inside the sandbox; a sample that targets the harness can tamper with it" => {
+            "la telemetría se escribe desde dentro del sandbox; una muestra que ataque la infraestructura de análisis puede manipularla"
+        }
+        "it exited before acting: the guest's real-time protection can block a sample, and nothing observed is not proof of benign behaviour" => {
+            "terminó antes de actuar: la protección en tiempo real del invitado puede bloquear una muestra, y no observar nada no prueba que sea benigno"
+        }
+        "it exited before acting: the host's real-time protection can block a sample, and nothing observed is not proof of benign behaviour" => {
+            "terminó antes de actuar: la protección en tiempo real del host puede bloquear una muestra, y no observar nada no prueba que sea benigno"
+        }
+        "memory dumps are written to the run workspace and can contain sensitive data" => {
+            "los volcados de memoria se escriben en el espacio de trabajo de la ejecución y pueden contener datos sensibles"
+        }
+        "memory capture was requested but no dump was collected; the sample tree had exited or exceeded the caps" => {
+            "se solicitó captura de memoria pero no se recopiló ningún volcado; el árbol de la muestra había terminado o superó los límites"
+        }
+        "memory capture was requested but no dump was collected; the host watcher could not dump a live boxed process, and the collection warnings name the reason" => {
+            "se solicitó captura de memoria pero no se recopiló ningún volcado; el vigilante del host no pudo volcar un proceso vivo del sandbox y los avisos de recopilación indican el motivo"
+        }
+        "network jailed: outbound is blocked; the report shows attempted DNS, not responses, and a blocked connection can be missed by polling" => {
+            "red aislada: la salida está bloqueada; el informe muestra intentos de DNS, no respuestas, y una conexión bloqueada puede pasarse por alto con el muestreo"
+        }
+        "DNS was answered by a local sink that maps every name to 127.0.0.1; the list can include system queries, not only the sample's" => {
+            "un sumidero local respondió al DNS asignando cada nombre a 127.0.0.1; la lista puede incluir consultas del sistema, no solo de la muestra"
+        }
+        "the sink answers every name, so NXDOMAIN-based DGA scoring cannot fire in a jailed run" => {
+            "el sumidero responde a todos los nombres, así que la puntuación DGA basada en NXDOMAIN no puede activarse en una ejecución aislada"
+        }
+        "SNI names come from a loopback TLS listener on port 443; a client that sends no SNI or uses another port is not captured" => {
+            "los nombres SNI provienen de un listener TLS de loopback en el puerto 443; un cliente que no envía SNI o usa otro puerto no se captura"
+        }
+        "the guest could not confirm the outbound block; treat the network as reachable" => {
+            "el invitado no pudo confirmar el bloqueo de salida; considera la red accesible"
+        }
+        "real-time protection inside the disposable sandbox was disabled for the run, so the sample can act" => {
+            "la protección en tiempo real dentro del sandbox desechable se desactivó para la ejecución, así que la muestra puede actuar"
+        }
+        "real-time protection inside the sandbox could not be disabled, so the guest's Defender can block or remove the sample before it acts" => {
+            "no se pudo desactivar la protección en tiempo real dentro del sandbox, así que el Defender del invitado puede bloquear o eliminar la muestra antes de que actúe"
+        }
+        "no run completed; the campaign has no evidence" => {
+            "no se completó ninguna ejecución; la campaña no tiene evidencia"
+        }
+        "networking enabled" => "red habilitada",
+        "networking disabled" => "red deshabilitada",
+        "direct network allowed for the sandbox (AllowNetworkAccess)" => {
+            "red directa permitida para el sandbox (AllowNetworkAccess)"
+        }
+        "direct network blocked by the sandbox's rules; name lookups still use the shared host resolver, and the block is user-mode unless WFP is enabled" => {
+            "red directa bloqueada por las reglas del sandbox; las consultas de nombres siguen usando el resolver compartido del host, y el bloqueo es de modo usuario salvo que WFP esté habilitado"
+        }
+        "Sandboxie shares the Windows kernel: it is a sandbox, not a virtual machine" => {
+            "Sandboxie comparte el núcleo de Windows: es un sandbox, no una máquina virtual"
+        }
+        "registry writes are virtualized into the box's RegHive; the report names the HKCU/HKLM keys and values the trace or the box hive snapshot saw" => {
+            "las escrituras de registro se virtualizan en el RegHive de la caja; el informe nombra las claves y valores HKCU/HKLM que vieron el rastro o la instantánea del hive"
+        }
+        "services, scheduled tasks and WMI subscriptions are host-level and are not attributed by this backend" => {
+            "los servicios, las tareas programadas y las suscripciones WMI son a nivel de host y este backend no las atribuye"
+        }
+        "reparse points inside the box are recorded but not followed; a file behind one is not reported or copied" => {
+            "los puntos de reanálisis dentro de la caja se registran pero no se siguen; un archivo detrás de uno no se informa ni se copia"
+        }
+        "no process could be tied to the sample; absence of behaviour is not proof of safety" => {
+            "no se pudo vincular ningún proceso a la muestra; la ausencia de comportamiento no prueba que sea segura"
+        }
+        "the jail adds a default-deny rule and the BlockDNS template; queried names are intent evidence, not a contained request" => {
+            "el aislamiento añade una regla de denegación por defecto y la plantilla BlockDNS; los nombres consultados son evidencia de intención, no una solicitud contenida"
+        }
+        "the box RegHive is copied to the run workspace and parsed read-only; it can contain sensitive data, only the first 500 values across the persistence keys are read and names longer than 512 characters are skipped" => {
+            "el RegHive de la caja se copia al espacio de trabajo y se analiza en solo lectura; puede contener datos sensibles, solo se leen los primeros 500 valores de las claves de persistencia y se omiten los nombres de más de 512 caracteres"
+        }
+        "each run used a fresh workspace and a fresh sandbox; a run's evidence stays in its own workspace" => {
+            "cada ejecución usó un espacio de trabajo y un sandbox nuevos; la evidencia de una ejecución permanece en su propio espacio de trabajo"
+        }
+        "behaviors are the union across the campaign; the run numbers show where each was observed, each run's report keeps its own pid and source, and a behavior absent from a run is not proof it cannot happen" => {
+            "los comportamientos son la unión de la campaña; los números de ejecución muestran dónde se observó cada uno, el informe de cada ejecución conserva su propio pid y origen, y que un comportamiento falte en una ejecución no prueba que no pueda ocurrir"
+        }
+        _ => return None,
+    })
+}
+
+/// Caveats whose wording includes a number, a path or an error; the surrounding
+/// sentence is translated and the free text stays as the engine reported it.
+fn dynamic_detonation_caveat(caveat: &str) -> Option<String> {
+    if let Some(count) = caveat.strip_prefix("malformed UDP entries ignored: ") {
+        return Some(format!("entradas UDP malformadas ignoradas: {count}"));
+    }
+    if let Some(count) = caveat.strip_suffix(" malformed file event(s) were ignored")
+        && count.parse::<u64>().is_ok()
+    {
+        return Some(format!(
+            "se ignoraron {count} evento(s) de archivo malformados"
+        ));
+    }
+    if let Some(count) = caveat.strip_prefix("malformed process entries ignored: ") {
+        return Some(format!(
+            "entradas de proceso malformadas ignoradas: {count}"
+        ));
+    }
+    if let Some(count) = caveat.strip_prefix("malformed connection entries ignored: ") {
+        return Some(format!(
+            "entradas de conexión malformadas ignoradas: {count}"
+        ));
+    }
+    if let Some(count) = caveat.strip_prefix("malformed list entries ignored: ") {
+        return Some(format!("entradas de lista malformadas ignoradas: {count}"));
+    }
+    if let Some(error) = caveat.strip_prefix("ETW tracing failed: ") {
+        return Some(format!("el trazado ETW falló: {error}"));
+    }
+    if let Some(count) = caveat
+        .strip_prefix("ETW events were truncated at the per-type cap; the list keeps ")
+        .and_then(|rest| rest.strip_suffix(" events"))
+    {
+        return Some(format!(
+            "los eventos ETW se truncaron en el límite por tipo; la lista conserva {count} eventos"
+        ));
+    }
+    if let Some(count) = caveat.strip_prefix("malformed ETW entries ignored: ") {
+        return Some(format!("entradas ETW malformadas ignoradas: {count}"));
+    }
+    if let Some((count, errors)) = caveat.split_once(" dropped file(s) could not be copied: ")
+        && count.parse::<u64>().is_ok()
+    {
+        return Some(format!(
+            "no se pudieron copiar {count} archivo(s) descartado(s): {errors}"
+        ));
+    }
+    if let Some((count, errors)) = caveat.split_once(" created file(s) could not be hashed: ")
+        && count.parse::<u64>().is_ok()
+    {
+        return Some(format!(
+            "no se pudieron calcular hashes de {count} archivo(s) creado(s): {errors}"
+        ));
+    }
+    if let Some(count) = caveat
+        .strip_suffix(" created file(s) were not copied because the collection cap was reached")
+        && count.parse::<u64>().is_ok()
+    {
+        return Some(format!(
+            "no se copiaron {count} archivo(s) creado(s) porque se alcanzó el límite de recopilación"
+        ));
+    }
+    if let Some(count) =
+        caveat.strip_suffix(" file(s) were not hashed because the hash budget was reached")
+        && count.parse::<u64>().is_ok()
+    {
+        return Some(format!(
+            "no se calcularon hashes de {count} archivo(s) porque se alcanzó el presupuesto de hashing"
+        ));
+    }
+    if let Some(cap) = caveat
+        .strip_prefix("a single technique reached the ")
+        .and_then(|rest| {
+            rest.strip_suffix("-finding cap; additional findings of that technique may be omitted")
+        })
+    {
+        return Some(format!(
+            "una sola técnica alcanzó el límite de {cap} hallazgos; pueden omitirse hallazgos adicionales de esa técnica"
+        ));
+    }
+    if let Some(error) = caveat.strip_prefix("collection warning: ") {
+        return Some(format!("aviso de recopilación: {error}"));
+    }
+    if let Some(seconds) = caveat
+        .strip_prefix("the sandbox was stopped after ")
+        .and_then(|rest| rest.strip_suffix(" s without a final report"))
+    {
+        return Some(format!(
+            "el sandbox se detuvo después de {seconds} s sin un informe final"
+        ));
+    }
+    if let Some(path) = caveat
+        .strip_prefix("the box is kept at ")
+        .and_then(|rest| rest.strip_suffix(" until it is deleted"))
+    {
+        return Some(format!(
+            "la caja se conserva en {path} hasta que se elimine"
+        ));
+    }
+    if let Some(error) = caveat.strip_prefix("the box RegHive could not be parsed: ") {
+        return Some(format!(
+            "no se pudo analizar el RegHive de la caja: {error}"
+        ));
+    }
+    if let Some(error) = caveat
+        .strip_prefix("the box RegHive before the sample could not be read (")
+        .and_then(|rest| rest.split_once("); every value in the snapshot counts as changed"))
+        .map(|(error, _)| error)
+    {
+        return Some(format!(
+            "no se pudo leer el RegHive de la caja antes de la muestra ({error}); cada valor de la instantánea cuenta como modificado"
+        ));
+    }
+    if let Some(plan) = caveat
+        .strip_prefix("run plan: ")
+        .and_then(|rest| {
+            rest.split_once("; later runs last longer to catch a payload that waits before acting")
+        })
+        .map(|(plan, _)| plan)
+    {
+        return Some(format!(
+            "plan de ejecución: {}; las ejecuciones posteriores duran más para detectar una carga que espera antes de actuar",
+            plan.replace("run ", "ejecución ")
+        ));
+    }
+    if let Some((failed, total)) = caveat.split_once(" of ").and_then(|(failed, rest)| {
+        rest.strip_suffix(" runs failed; their errors are listed and they contributed no evidence")
+            .map(|total| (failed, total))
+    }) && failed.parse::<u64>().is_ok()
+        && total.parse::<u64>().is_ok()
+    {
+        return Some(format!(
+            "{failed} de {total} ejecuciones fallaron; sus errores se listan y no aportaron evidencia"
+        ));
+    }
+    if let Some(rest) = caveat.strip_prefix("the sample process exited after ")
+        && let Some((millis, tail)) = rest.split_once(" ms")
+    {
+        if tail.is_empty() {
+            return Some(format!(
+                "el proceso de la muestra terminó después de {millis} ms"
+            ));
+        }
+        if let Some(code_part) = tail.strip_prefix(" with code ") {
+            if let Some((code, hint)) = code_part.split_once(" (") {
+                let hint = hint.strip_suffix(')').unwrap_or(hint);
+                let hint = match hint {
+                    "a DLL it needs is not present in the sandbox" => {
+                        "una DLL que necesita no está presente en el sandbox"
+                    }
+                    "an entry point it needs is missing" => {
+                        "falta un punto de entrada que necesita"
+                    }
+                    "the image is for another architecture or is corrupted" => {
+                        "la imagen es para otra arquitectura o está dañada"
+                    }
+                    "it crashed with an access violation" => "se cerró con una violación de acceso",
+                    "a DLL it needs could not initialize" => {
+                        "una DLL que necesita no pudo inicializarse"
+                    }
+                    "the image is not a valid Windows application" => {
+                        "la imagen no es una aplicación Windows válida"
+                    }
+                    _ => hint,
+                };
+                return Some(format!(
+                    "el proceso de la muestra terminó después de {millis} ms con código {code} ({hint})"
+                ));
+            }
+            return Some(format!(
+                "el proceso de la muestra terminó después de {millis} ms con código {code_part}"
+            ));
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1819,6 +2123,53 @@ mod engine_card_probes {
         assert_eq!(
             es.engine_fact_value("entropy max", "7.85 in '.text' over 262144 bytes"),
             "7.85 en «.text» sobre 262144 bytes"
+        );
+    }
+
+    #[test]
+    fn known_detonation_caveats_are_translated() {
+        let es = es();
+        assert_eq!(
+            es.detonation_caveat(
+                "files are found by a snapshot and are not attributed to a process"
+            ),
+            "los archivos se encuentran mediante una instantánea y no se atribuyen a un proceso"
+        );
+        assert_eq!(es.detonation_caveat("networking enabled"), "red habilitada");
+        assert_eq!(
+            es.detonation_caveat("malformed UDP entries ignored: 3"),
+            "entradas UDP malformadas ignoradas: 3"
+        );
+        assert_eq!(
+            es.detonation_caveat("ETW tracing failed: boom"),
+            "el trazado ETW falló: boom"
+        );
+        assert_eq!(
+            es.detonation_caveat("the sample process exited after 1200 ms with code 5"),
+            "el proceso de la muestra terminó después de 1200 ms con código 5"
+        );
+        assert_eq!(
+            es.detonation_caveat(
+                "3 of 4 runs failed; their errors are listed and they contributed no evidence"
+            ),
+            "3 de 4 ejecuciones fallaron; sus errores se listan y no aportaron evidencia"
+        );
+        assert_eq!(
+            es.detonation_caveat(
+                "run plan: run 1: 10 s, run 2: 20 s; later runs last longer to catch a payload that waits before acting"
+            ),
+            "plan de ejecución: ejecución 1: 10 s, ejecución 2: 20 s; las ejecuciones posteriores duran más para detectar una carga que espera antes de actuar"
+        );
+        assert_eq!(
+            es.detonation_caveat(
+                "the sample process exited after 40 ms with code -1073741819 (it crashed with an access violation)"
+            ),
+            "el proceso de la muestra terminó después de 40 ms con código -1073741819 (se cerró con una violación de acceso)"
+        );
+        assert_eq!(es.detonation_caveat("new caveat"), "new caveat");
+        assert_eq!(
+            en().detonation_caveat("networking enabled"),
+            "networking enabled"
         );
     }
 

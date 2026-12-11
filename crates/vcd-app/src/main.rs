@@ -1809,13 +1809,13 @@ fn render_campaign(ui: &mut egui::Ui, campaign: &Campaign, strings: &Strings) {
         });
     }
 
-    caveats_frame(ui, strings.caveats_title(), &campaign.caveats);
+    caveats_frame(ui, strings.caveats_title(), &campaign.caveats, strings);
     ui.add_space(6.0);
 }
 
 /// Limits and caveats are context the reader must see before trusting the
 /// report, so they get their own tinted card instead of a run of amber lines.
-fn caveats_frame(ui: &mut egui::Ui, title: &str, caveats: &[String]) {
+fn caveats_frame(ui: &mut egui::Ui, title: &str, caveats: &[String], strings: &Strings) {
     if caveats.is_empty() {
         return;
     }
@@ -1839,6 +1839,7 @@ fn caveats_frame(ui: &mut egui::Ui, title: &str, caveats: &[String]) {
             });
             ui.add_space(4.0);
             for caveat in caveats {
+                let caveat = strings.detonation_caveat(caveat);
                 ui.horizontal_top(|ui| {
                     ui.label(RichText::new("•").color(accent).size(14.0));
                     ui.add(egui::Label::new(RichText::new(caveat).size(13.0)).wrap());
@@ -2399,7 +2400,7 @@ fn render_detonation(
         }
     }
 
-    caveats_frame(ui, strings.caveats_title(), &detonation.caveats);
+    caveats_frame(ui, strings.caveats_title(), &detonation.caveats, strings);
 }
 
 fn findings(file: &ScanReport) -> String {
