@@ -120,5 +120,7 @@ L39. User request (2026-12-11): "Creo que la barra que separa el análisis de de
 
 L41. Independent review of v0.11.10 (`c29c6a0`): no blockers. Caveat fixed: the bar stopped at the SidePanel's 8 px inner margin. The detail SidePanel now uses a zero inner margin (keeping its fill and separator) and the analysis content gets its own 8x4 padding, so the bar spans the full detail rectangle. Added `unique_dns_queries` with a dedup/non-DNS test and the README 20-item note. 301 core tests (3 ignored), 17 app tests; fmt and clippy clean.
 
+L42. Release. v0.11.11 (tag `v0.11.11`, final commit 458b3bc), CI run 48829646352 passed. `vcd.exe` SHA-256 `c9225e872f415197fbc6e8431fa28a65dabf43ff7dd713250a383e11e08d14f8` (19,094,528 bytes) and `virus-check-desktop.exe` SHA-256 `194fa30eee273675b272f9ba0ef3be4e783f89376a6804d3cf417330cde3f788` (29,476,352 bytes). Both report FileVersion 0.11.11 and scan clean with Defender 1.465.34.0; the GitHub asset digests match the local downloads.
+
 L40. Release. v0.11.10 (tag `v0.11.10`, final commit c29c6a0), CI run 48820164190 passed. `vcd.exe` SHA-256 `7e88f5b10755fb2b96dd5a4e0a22f5bc45dd3b1bd837ceefa3443cdd8d9b9a0c` (19,094,528 bytes) and `virus-check-desktop.exe` SHA-256 `b7fb37c8c653686f9e069a3966c29157410baa4210359462238fabe897535564` (29,475,328 bytes). Both report FileVersion 0.11.10 and scan clean with Defender 1.465.34.0; the GitHub asset digests match the local downloads.
 
