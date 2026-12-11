@@ -1,8 +1,8 @@
 //! User-interface strings, chosen from the language Windows reports for the
-//! user. Technical content (engine facts, caveats, signatures) stays in
-//! English: it is data, not interface.
+//! user. Known engine labels and values are translated; unrecognized technical
+//! content stays in English: it is data, not interface.
 
-use vcd_core::{InstallStep, Summary, TimelineKind, Verdict};
+use vcd_core::{EngineReport, EngineStatus, InstallStep, Severity, Summary, TimelineKind, Verdict};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lang {
@@ -222,6 +222,152 @@ impl Strings {
 
     pub fn engines_title(&self) -> &'static str {
         self.pick("Engines", "Motores")
+    }
+
+    pub fn engine_name(&self, engine: &str) -> String {
+        let (en, es) = match engine {
+            "content-type" => ("Content type", "Tipo de contenido"),
+            "pe-structure" => ("PE structure", "Estructura PE"),
+            "defender" => ("Windows Defender", "Windows Defender"),
+            "yara" => ("YARA", "YARA"),
+            "clamav" => ("ClamAV", "ClamAV"),
+            _ => return engine.to_string(),
+        };
+        self.pick(en, es).to_string()
+    }
+
+    pub fn engine_status(&self, status: &EngineStatus) -> &'static str {
+        match status {
+            EngineStatus::Completed => self.pick("Completed", "Completado"),
+            EngineStatus::Unavailable { .. } => self.pick("Unavailable", "No disponible"),
+            EngineStatus::Failed { .. } => self.pick("Failed", "Fallido"),
+            EngineStatus::Skipped { .. } => self.pick("Skipped", "Omitido"),
+        }
+    }
+
+    pub fn engine_summary(&self, engine: &EngineReport) -> String {
+        match &engine.status {
+            EngineStatus::Completed => {
+                if engine.detections.is_empty() {
+                    self.pick("No detections.", "Sin detecciones.").to_string()
+                } else {
+                    match self.lang {
+                        Lang::En => format!("{} detection(s).", engine.detections.len()),
+                        Lang::Es => format!("{} detección(es).", engine.detections.len()),
+                    }
+                }
+            }
+            EngineStatus::Skipped { reason } => {
+                let reason = self.engine_reason(reason);
+                match self.lang {
+                    Lang::En => format!("Skipped: {reason}."),
+                    Lang::Es => format!("Omitido: {reason}."),
+                }
+            }
+            EngineStatus::Unavailable { hint } => match self.lang {
+                Lang::En => format!("Unavailable: {hint}"),
+                Lang::Es => format!("No disponible: {hint}"),
+            },
+            EngineStatus::Failed { error } => match self.lang {
+                Lang::En => format!("Failed: {error}"),
+                Lang::Es => format!("Falló: {error}"),
+            },
+        }
+    }
+
+    pub fn engine_reason(&self, reason: &str) -> String {
+        if reason.trim_end_matches('.') == "not a PE image" {
+            self.pick("not a PE image", "no es una imagen PE")
+                .to_string()
+        } else {
+            reason.to_string()
+        }
+    }
+
+    pub fn engine_coverage_complete(&self) -> &'static str {
+        self.pick("Full coverage", "Cobertura completa")
+    }
+
+    pub fn engine_coverage_partial(&self, scanned: &str, reason: &str) -> String {
+        match self.lang {
+            Lang::En => format!("Partial coverage ({scanned} scanned; {reason})"),
+            Lang::Es => format!("Cobertura parcial ({scanned} analizados; {reason})"),
+        }
+    }
+
+    pub fn engine_coverage_none(&self, reason: &str) -> String {
+        match self.lang {
+            Lang::En => format!("No coverage ({reason})"),
+            Lang::Es => format!("Sin cobertura ({reason})"),
+        }
+    }
+
+    pub fn engine_fact_label(&self, name: &str) -> String {
+        let (en, es) = match name {
+            "result" => ("Result", "Resultado"),
+            "caveat" => ("Caveat", "Aviso"),
+            "rules" => ("Rules", "Reglas"),
+            "matches" => ("Matches", "Coincidencias"),
+            "signatures" => ("Signatures", "Firmas"),
+            "mode" => ("Mode", "Modo"),
+            "daemon" => ("Daemon", "Daemon"),
+            "engine" => ("Engine", "Motor"),
+            "database" => ("Database", "Base de datos"),
+            _ => return name.to_string(),
+        };
+        self.pick(en, es).to_string()
+    }
+
+    pub fn engine_fact_value(&self, name: &str, value: &str) -> String {
+        if self.lang == Lang::En {
+            return value.to_string();
+        }
+        match name {
+            "result" if value.contains("found no threats") => {
+                "no se encontraron amenazas".to_string()
+            }
+            "caveat" if value == "Defender may answer from its scan cache, and excluded paths are invisible without admin rights" => {
+                "Defender puede responder desde su caché; las rutas excluidas no son visibles sin permisos de administrador".to_string()
+            }
+            "signatures" => {
+                if let Some(count) = value.strip_suffix(" detection(s) reported by ClamAV") {
+                    if count == "1" {
+                        "1 detección reportada por ClamAV".to_string()
+                    } else if count.parse::<u64>().is_ok() {
+                        format!("{count} detecciones reportadas por ClamAV")
+                    } else {
+                        value.to_string()
+                    }
+                } else {
+                    value.to_string()
+                }
+            }
+            "mode" if value == "clamscan (database loaded per file)" => {
+                "clamscan (base cargada por archivo)".to_string()
+            }
+            "mode" if value == "libclamav (in-process)" => {
+                "libclamav (en proceso)".to_string()
+            }
+            "mode" if value == "clamd (database loaded once)" => {
+                "clamd (base cargada una vez)".to_string()
+            }
+            "daemon" if value == "single-file scan: clamscan, no daemon startup" => {
+                "análisis de un solo archivo: clamscan, sin daemon".to_string()
+            }
+            _ => value.to_string(),
+        }
+    }
+
+    pub fn engine_findings_title(&self) -> &'static str {
+        self.pick("Findings", "Hallazgos")
+    }
+
+    pub fn severity_label(&self, severity: Severity) -> &'static str {
+        match severity {
+            Severity::Malicious => self.pick("Malicious", "Malicioso"),
+            Severity::Suspicious => self.pick("Suspicious", "Sospechoso"),
+            Severity::Info => self.pick("Info", "Informativo"),
+        }
     }
 
     pub fn run_summary(
@@ -1199,6 +1345,7 @@ impl Strings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vcd_core::Coverage;
 
     #[test]
     fn the_sandboxie_offer_is_translated() {
@@ -1227,6 +1374,47 @@ mod tests {
         assert_eq!(es.file_details_title(), "Datos del archivo");
         assert_eq!(en.engines_title(), "Engines");
         assert_eq!(es.engines_title(), "Motores");
+    }
+
+    #[test]
+    fn the_engine_labels_are_translated() {
+        let en = Strings { lang: Lang::En };
+        let es = Strings { lang: Lang::Es };
+
+        assert_eq!(en.engine_name("defender"), "Windows Defender");
+        assert_eq!(es.engine_name("content-type"), "Tipo de contenido");
+        assert_eq!(en.engine_status(&EngineStatus::Completed), "Completed");
+        assert_eq!(
+            es.engine_status(&EngineStatus::Skipped {
+                reason: "not a PE image".into()
+            }),
+            "Omitido"
+        );
+        assert_eq!(es.engine_coverage_complete(), "Cobertura completa");
+        assert_eq!(es.engine_fact_label("rules"), "Reglas");
+        assert_eq!(
+            es.engine_fact_value("mode", "libclamav (in-process)"),
+            "libclamav (en proceso)"
+        );
+        assert!(
+            es.engine_fact_value("result", "Scanning x found no threats.")
+                .contains("no se encontraron")
+        );
+        assert_eq!(es.severity_label(Severity::Suspicious), "Sospechoso");
+
+        let skipped = EngineReport {
+            engine: "pe-structure".into(),
+            status: EngineStatus::Skipped {
+                reason: "not a PE image".into(),
+            },
+            detections: Vec::new(),
+            facts: Vec::new(),
+            coverage: Coverage::None {
+                reason: "not a PE image".into(),
+            },
+            duration_ms: 0,
+        };
+        assert!(es.engine_summary(&skipped).contains("no es una imagen PE"));
     }
 
     #[test]
@@ -1472,5 +1660,184 @@ mod tests {
                 "{technique}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod engine_card_probes {
+    use super::*;
+    use vcd_core::{Coverage, Detection, EngineReport, EngineStatus};
+
+    fn es() -> Strings {
+        Strings { lang: Lang::Es }
+    }
+
+    fn en() -> Strings {
+        Strings { lang: Lang::En }
+    }
+
+    fn report(status: EngineStatus, detections: Vec<Detection>) -> EngineReport {
+        EngineReport {
+            engine: "defender".into(),
+            status,
+            detections,
+            facts: Vec::new(),
+            coverage: Coverage::Complete,
+            duration_ms: 5,
+        }
+    }
+
+    fn detection() -> Detection {
+        Detection {
+            name: "x".into(),
+            severity: Severity::Malicious,
+            detail: "d".into(),
+        }
+    }
+
+    #[test]
+    fn known_engine_values_are_translated_in_spanish() {
+        let es = es();
+        assert_eq!(
+            es.engine_fact_value(
+                "caveat",
+                "Defender may answer from its scan cache, and excluded paths are invisible without admin rights"
+            ),
+            "Defender puede responder desde su caché; las rutas excluidas no son visibles sin permisos de administrador"
+        );
+        assert_eq!(
+            es.engine_fact_value("mode", "libclamav (in-process)"),
+            "libclamav (en proceso)"
+        );
+        assert_eq!(
+            es.engine_fact_value("mode", "clamscan (database loaded per file)"),
+            "clamscan (base cargada por archivo)"
+        );
+        assert_ne!(
+            es.engine_fact_value("mode", "clamd (database loaded once)"),
+            "clamd (database loaded once)"
+        );
+        assert_eq!(
+            es.engine_fact_value("daemon", "single-file scan: clamscan, no daemon startup"),
+            "análisis de un solo archivo: clamscan, sin daemon"
+        );
+        assert_eq!(
+            es.engine_fact_value("signatures", "0 detection(s) reported by ClamAV"),
+            "0 detecciones reportadas por ClamAV"
+        );
+        assert_ne!(
+            es.engine_fact_value("signatures", "2 detection(s) reported by ClamAV"),
+            "2 detection(s) reported by ClamAV"
+        );
+    }
+
+    #[test]
+    fn unknown_values_stay_raw_and_reason_punctuation_is_kept() {
+        let es = es();
+        assert_eq!(es.engine_name("new-engine"), "new-engine");
+        assert_eq!(es.engine_fact_label("new fact"), "new fact");
+        assert_eq!(es.engine_fact_value("machine", "x86-64"), "x86-64");
+        assert_eq!(
+            es.engine_fact_value("caveat", "changed caveat"),
+            "changed caveat"
+        );
+        assert_eq!(
+            es.engine_reason("engine limit reached."),
+            "engine limit reached."
+        );
+        assert_eq!(es.engine_reason("not a PE image"), "no es una imagen PE");
+    }
+
+    #[test]
+    fn summaries_and_statuses_cover_both_languages() {
+        let (en, es) = (en(), es());
+        assert_eq!(
+            en.engine_summary(&report(EngineStatus::Completed, Vec::new())),
+            "No detections."
+        );
+        assert_eq!(
+            es.engine_summary(&report(EngineStatus::Completed, Vec::new())),
+            "Sin detecciones."
+        );
+        assert_eq!(
+            en.engine_summary(&report(
+                EngineStatus::Completed,
+                vec![detection(), detection()]
+            )),
+            "2 detection(s)."
+        );
+        assert_eq!(
+            es.engine_summary(&report(
+                EngineStatus::Completed,
+                vec![detection(), detection()]
+            )),
+            "2 detección(es)."
+        );
+        assert_eq!(
+            en.engine_summary(&report(
+                EngineStatus::Skipped {
+                    reason: "not a PE image".into()
+                },
+                Vec::new()
+            )),
+            "Skipped: not a PE image."
+        );
+        assert_eq!(
+            es.engine_summary(&report(
+                EngineStatus::Skipped {
+                    reason: "not a PE image".into()
+                },
+                Vec::new()
+            )),
+            "Omitido: no es una imagen PE."
+        );
+        assert_eq!(
+            en.engine_summary(&report(
+                EngineStatus::Unavailable {
+                    hint: "install".into()
+                },
+                Vec::new()
+            )),
+            "Unavailable: install"
+        );
+        assert_eq!(
+            es.engine_summary(&report(
+                EngineStatus::Unavailable {
+                    hint: "install".into()
+                },
+                Vec::new()
+            )),
+            "No disponible: install"
+        );
+        assert_eq!(
+            en.engine_summary(&report(
+                EngineStatus::Failed {
+                    error: "boom".into()
+                },
+                Vec::new()
+            )),
+            "Failed: boom"
+        );
+        assert_eq!(
+            es.engine_summary(&report(
+                EngineStatus::Failed {
+                    error: "boom".into()
+                },
+                Vec::new()
+            )),
+            "Falló: boom"
+        );
+        assert_eq!(
+            es.engine_status(&EngineStatus::Skipped { reason: "x".into() }),
+            "Omitido"
+        );
+        assert_eq!(
+            es.engine_status(&EngineStatus::Failed { error: "x".into() }),
+            "Fallido"
+        );
+        assert_eq!(
+            es.engine_status(&EngineStatus::Unavailable { hint: "x".into() }),
+            "No disponible"
+        );
     }
 }

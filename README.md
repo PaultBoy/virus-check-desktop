@@ -110,14 +110,16 @@ into the list immediately with a queued or processing status, the current file i
 named in the status bar, and finished rows keep their verdict. Adding more files
 or folders appends to the same list instead of clearing it; **Clear list** starts
 over. Selecting a completed row shows the verdict, file details, engines and
-each engine's facts; the scan analysis and the detonation report are independent
-panes with their own scroll, separated by a resizable divider. **Copy JSON**
-exports that report. If
+each engine's facts; every engine is a card with its display name, status,
+coverage and a plain-language result. The scan analysis and the detonation
+report are independent panes with their own scroll, separated by a resizable
+divider. **Copy JSON** exports that report. If
 ClamAV is missing, the app opens a setup dialog that installs it into the user
 profile with visible progress and no administrator prompt. The interface follows
 the Windows UI language (English and Spanish are shipped; anything else falls
-back to English); engine facts and caveats stay in English because they are
-data, not interface text.
+back to English); engine names, statuses and known labels and values are
+translated, while unrecognized engine values stay in English because they are
+data.
 
 ## Detonation
 

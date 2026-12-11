@@ -17,10 +17,10 @@ use std::time::Duration;
 use eframe::egui::{self, Color32, RichText};
 use i18n::Strings;
 use vcd_core::{
-    Backend, Campaign, ClamavStatus, Coverage, DetonateOptions, Detonation, InstallStep,
-    SandboxEtwEvent, SandboxSupport, ScanReport, Severity, Summary, TimelineEvent, TimelineKind,
-    Verdict, clamav_status, configure_sandboxie_now, configure_sandboxie_ui, detect_support,
-    enable_windows_sandbox, malware_kinds, stop_sbie_ctrl,
+    Backend, Campaign, ClamavStatus, Coverage, DetonateOptions, Detonation, EngineReport,
+    EngineStatus, InstallStep, SandboxEtwEvent, SandboxSupport, ScanReport, Severity, Summary,
+    TimelineEvent, TimelineKind, Verdict, clamav_status, configure_sandboxie_now,
+    configure_sandboxie_ui, detect_support, enable_windows_sandbox, malware_kinds, stop_sbie_ctrl,
 };
 
 use worker::{Command, Event, Worker};
@@ -1297,41 +1297,7 @@ impl App {
                         section_header(ui, self.strings.engines_title());
 
                         for engine in &file.engines {
-                            section_header(ui, &engine.engine);
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new(engine.status.as_str()).weak());
-                                ui.label(RichText::new(coverage_text(&engine.coverage)).weak());
-                                if engine.duration_ms > 0 {
-                                    ui.label(
-                                        RichText::new(format!("{} ms", engine.duration_ms)).weak(),
-                                    );
-                                }
-                            });
-
-                            for fact in &engine.facts {
-                                ui.label(
-                                    RichText::new(format!(
-                                        "{}: {}",
-                                        fact.name,
-                                        shorten(&fact.value, 160)
-                                    ))
-                                    .monospace()
-                                    .weak(),
-                                );
-                            }
-
-                            for detection in &engine.detections {
-                                ui.label(
-                                    RichText::new(format!(
-                                        "[{}] {}",
-                                        detection.severity.as_str(),
-                                        detection.detail
-                                    ))
-                                    .color(severity_color(detection.severity)),
-                                );
-                            }
-
-                            ui.add_space(6.0);
+                            engine_card(ui, engine, &self.strings);
                         }
 
                         if detonable(&file) {
@@ -2290,18 +2256,82 @@ fn severity_color(severity: Severity) -> Color32 {
     }
 }
 
-fn coverage_text(coverage: &Coverage) -> String {
-    match coverage {
-        Coverage::Complete => "coverage: complete".to_string(),
-        // Without the byte count, "partial" cannot be told apart from "nothing".
+fn engine_card(ui: &mut egui::Ui, engine: &EngineReport, strings: &Strings) {
+    let visuals = ui.visuals().clone();
+    egui::Frame::new()
+        .fill(visuals.faint_bg_color)
+        .stroke(visuals.widgets.noninteractive.bg_stroke)
+        .corner_radius(6)
+        .inner_margin(egui::Margin::same(10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new(strings.engine_name(&engine.engine))
+                        .strong()
+                        .size(16.0),
+                );
+                ui.label(
+                    RichText::new(strings.engine_status(&engine.status))
+                        .strong()
+                        .color(engine_status_color(&engine.status)),
+                );
+                ui.label(RichText::new(engine_coverage(engine, strings)).weak());
+                if engine.duration_ms > 0 {
+                    ui.label(RichText::new(format!("{} ms", engine.duration_ms)).weak());
+                }
+            });
+            ui.label(RichText::new(strings.engine_summary(engine)).strong());
+
+            if !engine.facts.is_empty() {
+                ui.add_space(4.0);
+                for fact in &engine.facts {
+                    ui.label(
+                        RichText::new(strings.engine_fact_label(&fact.name))
+                            .strong()
+                            .size(13.0),
+                    );
+                    ui.label(strings.engine_fact_value(&fact.name, &fact.value));
+                    ui.add_space(2.0);
+                }
+            }
+
+            if !engine.detections.is_empty() {
+                ui.add_space(4.0);
+                ui.label(RichText::new(strings.engine_findings_title()).strong());
+                for detection in &engine.detections {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            RichText::new(strings.severity_label(detection.severity))
+                                .strong()
+                                .color(severity_color(detection.severity)),
+                        );
+                        ui.label(&detection.detail);
+                    });
+                }
+            }
+        });
+    ui.add_space(6.0);
+}
+
+fn engine_coverage(engine: &EngineReport, strings: &Strings) -> String {
+    match &engine.coverage {
+        Coverage::Complete => strings.engine_coverage_complete().to_string(),
         Coverage::Partial {
             scanned_bytes,
             reason,
-        } => format!(
-            "coverage: partial ({} scanned, {reason})",
-            human_size(*scanned_bytes)
-        ),
-        Coverage::None { reason } => format!("coverage: none ({reason})"),
+        } => strings
+            .engine_coverage_partial(&human_size(*scanned_bytes), &strings.engine_reason(reason)),
+        Coverage::None { reason } => strings.engine_coverage_none(&strings.engine_reason(reason)),
+    }
+}
+
+fn engine_status_color(status: &EngineStatus) -> Color32 {
+    match status {
+        EngineStatus::Completed => verdict_color(Verdict::Undetected),
+        EngineStatus::Skipped { .. } => Color32::from_rgb(150, 150, 150),
+        EngineStatus::Unavailable { .. } => Color32::from_rgb(200, 190, 90),
+        EngineStatus::Failed { .. } => malicious_color(),
     }
 }
 
