@@ -155,6 +155,7 @@ enum Phase {
 /// The derived view of a detonation, computed once when it arrives. `timeline`
 /// owns its strings; `tree` holds `(depth, index into detonation.processes)` so
 /// it can live next to the detonation without borrowing it.
+#[derive(Debug, Clone)]
 struct DetonationView {
     timeline: Vec<TimelineEvent>,
     tree: Vec<(usize, usize)>,
@@ -173,6 +174,9 @@ struct FileRow {
     path: PathBuf,
     status: RowStatus,
     report: Option<ScanReport>,
+    detonation: Option<Detonation>,
+    detonation_view: Option<DetonationView>,
+    campaign: Option<Campaign>,
     error: Option<String>,
     /// A dropped folder shown while the worker enumerates it; it is replaced
     /// by the planned file rows.
@@ -200,6 +204,9 @@ fn append_planned(files: &mut Vec<FileRow>, paths: &[PathBuf]) -> Vec<usize> {
             let row = &mut files[index];
             row.status = RowStatus::Pending;
             row.report = None;
+            row.detonation = None;
+            row.detonation_view = None;
+            row.campaign = None;
             row.error = None;
             indexes.push(index);
         } else {
@@ -207,6 +214,9 @@ fn append_planned(files: &mut Vec<FileRow>, paths: &[PathBuf]) -> Vec<usize> {
                 path: path.clone(),
                 status: RowStatus::Pending,
                 report: None,
+                detonation: None,
+                detonation_view: None,
+                campaign: None,
                 error: None,
                 container: false,
             });
@@ -229,9 +239,6 @@ struct App {
     scan_elapsed: Option<Duration>,
     scan_queue: Vec<usize>,
     detonating: bool,
-    detonation: Option<Detonation>,
-    detonation_view: Option<DetonationView>,
-    campaign: Option<Campaign>,
     support: SandboxSupport,
     clamav: ClamavStatus,
     installing_clamav: bool,
@@ -281,9 +288,6 @@ impl App {
             scan_elapsed: None,
             scan_queue: Vec::new(),
             detonating: false,
-            detonation: None,
-            detonation_view: None,
-            campaign: None,
             support: {
                 let support = detect_support();
                 // Configure on install files, not on the service: Sandboxie
@@ -361,6 +365,9 @@ impl App {
                     path: path.clone(),
                     status: RowStatus::Pending,
                     report: None,
+                    detonation: None,
+                    detonation_view: None,
+                    campaign: None,
                     error: None,
                     container: true,
                 });
@@ -373,7 +380,6 @@ impl App {
             && indexes.contains(&selected)
         {
             self.selected = None;
-            self.clear_detonation();
         }
         self.scan_queue = indexes;
         self.total = self.files.len();
@@ -407,46 +413,81 @@ impl App {
         self.scan_started = None;
         self.scan_elapsed = None;
         self.scan_queue.clear();
-        self.clear_detonation();
-    }
-
-    fn clear_detonation(&mut self) {
-        self.detonation = None;
-        self.detonation_view = None;
-        self.campaign = None;
     }
 
     fn export_combined_json(&mut self) {
-        let Some(index) = self.selected else {
+        let Some(row) = self.selected.and_then(|index| self.files.get(index)) else {
             return;
         };
-        let Some(scan) = self.files.get(index).and_then(|row| row.report.as_ref()) else {
+        let Some(scan) = row.report.as_ref() else {
             return;
         };
         let Ok(scan_value) = serde_json::to_value(scan) else {
             return;
         };
         let sha = scan.hashes.sha256.clone();
-        let target = scan.target.clone();
-        let mut combined = serde_json::Map::new();
-        combined.insert("scan".to_string(), scan_value);
-        if let Some(detonation) = &self.detonation
-            && sample_matches(&target, Some(detonation.sample.as_path()))
-            && let Ok(value) = serde_json::to_value(detonation)
-        {
-            combined.insert("detonation".to_string(), value);
-        }
-        if let Some(campaign) = &self.campaign
-            && sample_matches(&target, Some(campaign.sample.as_path()))
-            && let Ok(value) = serde_json::to_value(campaign)
-        {
-            combined.insert("campaign".to_string(), value);
-        }
-        let Ok(json) = serde_json::to_string_pretty(&serde_json::Value::Object(combined)) else {
+        let detonation = row
+            .detonation
+            .as_ref()
+            .filter(|detonation| sample_matches(&scan.target, Some(detonation.sample.as_path())))
+            .and_then(|detonation| serde_json::to_value(detonation).ok());
+        let campaign = row
+            .campaign
+            .as_ref()
+            .filter(|campaign| sample_matches(&scan.target, Some(campaign.sample.as_path())))
+            .and_then(|campaign| serde_json::to_value(campaign).ok());
+        let combined = combined_entry(scan_value, detonation, campaign);
+        let Ok(json) = serde_json::to_string_pretty(&combined) else {
             return;
         };
         let Some(path) = rfd::FileDialog::new()
             .set_file_name(format!("{sha}-combined.json"))
+            .add_filter("JSON", &["json"])
+            .save_file()
+        else {
+            return;
+        };
+        match std::fs::write(&path, json) {
+            Ok(()) => self.notice = Some(format!("{} {}", self.strings.saved_to(), path.display())),
+            Err(error) => self.notice = Some(error.to_string()),
+        }
+    }
+
+    /// Every report on screen in one document. Each entry carries its own scan
+    /// and, when that sample was detonated, its detonation or campaign; files
+    /// without one simply have no such key.
+    fn export_batch_json(&mut self) {
+        let mut files = Vec::new();
+        for row in &self.files {
+            let Some(scan) = row.report.as_ref() else {
+                continue;
+            };
+            let Ok(scan_value) = serde_json::to_value(scan) else {
+                continue;
+            };
+            let detonation = row
+                .detonation
+                .as_ref()
+                .filter(|detonation| {
+                    sample_matches(&scan.target, Some(detonation.sample.as_path()))
+                })
+                .and_then(|detonation| serde_json::to_value(detonation).ok());
+            let campaign = row
+                .campaign
+                .as_ref()
+                .filter(|campaign| sample_matches(&scan.target, Some(campaign.sample.as_path())))
+                .and_then(|campaign| serde_json::to_value(campaign).ok());
+            files.push(combined_entry(scan_value, detonation, campaign));
+        }
+        if files.is_empty() {
+            return;
+        }
+        let document = serde_json::json!({ "files": files });
+        let Ok(json) = serde_json::to_string_pretty(&document) else {
+            return;
+        };
+        let Some(path) = rfd::FileDialog::new()
+            .set_file_name("virus-check-all.json")
             .add_filter("JSON", &["json"])
             .save_file()
         else {
@@ -539,7 +580,6 @@ impl App {
                             if let Some(selected) = self.selected {
                                 if selected == index {
                                     self.selected = None;
-                                    self.clear_detonation();
                                 } else if selected > index {
                                     self.selected = Some(selected - 1);
                                 }
@@ -553,7 +593,6 @@ impl App {
                         && indexes.contains(&selected)
                     {
                         self.selected = None;
-                        self.clear_detonation();
                     }
                     self.scan_queue = indexes;
                     self.total = self.files.len();
@@ -577,6 +616,9 @@ impl App {
                                 path,
                                 status: RowStatus::Pending,
                                 report: None,
+                                detonation: None,
+                                detonation_view: None,
+                                campaign: None,
                                 error: None,
                                 container: false,
                             });
@@ -602,6 +644,9 @@ impl App {
                                 path,
                                 status: RowStatus::Pending,
                                 report: None,
+                                detonation: None,
+                                detonation_view: None,
+                                campaign: None,
                                 error: None,
                                 container: false,
                             });
@@ -635,13 +680,12 @@ impl App {
                     }
                     if self.smoke_detonate
                         && !self.detonating
-                        && self.detonation.is_none()
                         && let Some(index) = self.selected
-                        && self
-                            .files
-                            .get(index)
-                            .and_then(|row| row.report.as_ref())
-                            .is_some_and(detonable)
+                        && self.files.get(index).is_some_and(|row| {
+                            row.report.as_ref().is_some_and(detonable)
+                                && row.detonation.is_none()
+                                && row.campaign.is_none()
+                        })
                         && let Some(backend) = self.smoke_backend.or(self.support.recommended())
                     {
                         self.start_detonation(index, backend);
@@ -661,12 +705,7 @@ impl App {
                 }
                 Event::Detonation(report) => {
                     self.detonating = false;
-                    self.detonation = Some(*report);
-                    self.detonation_view =
-                        self.detonation.as_ref().map(|detonation| DetonationView {
-                            timeline: detonation.timeline(),
-                            tree: detonation.process_tree_indices(),
-                        });
+                    store_detonation(&mut self.files, *report);
                     self.show_sandbox_prompt = false;
                     self.sandbox_error = None;
                 }
@@ -677,9 +716,7 @@ impl App {
                 }
                 Event::Campaign(campaign) => {
                     self.detonating = false;
-                    self.campaign = Some(*campaign);
-                    self.detonation = None;
-                    self.detonation_view = None;
+                    store_campaign(&mut self.files, *campaign);
                     self.show_sandbox_prompt = false;
                     self.sandbox_error = None;
                 }
@@ -750,7 +787,11 @@ impl App {
         else {
             return;
         };
-        self.clear_detonation();
+        if let Some(row) = self.files.get_mut(index) {
+            row.detonation = None;
+            row.detonation_view = None;
+            row.campaign = None;
+        }
         self.detonating = true;
         let options = DetonateOptions {
             memory: self.memory_capture,
@@ -1054,24 +1095,11 @@ impl App {
                 self.clear_results();
             }
 
-            let selected_report = self
-                .selected
-                .and_then(|index| self.files.get(index))
-                .and_then(|row| row.report.as_ref());
+            let selected_row = self.selected.and_then(|index| self.files.get(index));
+            let selected_report = selected_row.and_then(|row| row.report.as_ref());
             let detonable_selected = selected_report.is_some_and(detonable);
-            let has_detonation = selected_report.is_some_and(|scan| {
-                sample_matches(
-                    &scan.target,
-                    self.detonation
-                        .as_ref()
-                        .map(|detonation| detonation.sample.as_path()),
-                ) || sample_matches(
-                    &scan.target,
-                    self.campaign
-                        .as_ref()
-                        .map(|campaign| campaign.sample.as_path()),
-                )
-            });
+            let has_detonation =
+                selected_row.is_some_and(|row| row.detonation.is_some() || row.campaign.is_some());
             if detonable_selected
                 && ui
                     .add_enabled(
@@ -1081,6 +1109,16 @@ impl App {
                     .clicked()
             {
                 self.export_combined_json();
+            }
+            if self.files.iter().any(|row| row.report.is_some())
+                && ui
+                    .add_enabled(
+                        !self.busy(),
+                        egui::Button::new(self.strings.export_all_json()),
+                    )
+                    .clicked()
+            {
+                self.export_batch_json();
             }
 
             if matches!(self.phase, Phase::Starting | Phase::Scanning)
@@ -1263,9 +1301,6 @@ impl App {
             });
 
         if let Some(index) = clicked {
-            if self.selected != Some(index) {
-                self.clear_detonation();
-            }
             self.selected = Some(index);
         }
     }
@@ -1275,16 +1310,19 @@ impl App {
             return;
         };
         let mut request_sandbox_prompt = false;
+        let mut notice: Option<String> = None;
 
         let detonable_file = detonable(&file);
-        let matching_campaign = self
+        let row = &self.files[index];
+        let matching_campaign = row
             .campaign
             .as_ref()
             .filter(|campaign| sample_matches(&file.target, Some(campaign.sample.as_path())));
-        let matching_detonation = self
+        let matching_detonation = row
             .detonation
             .as_ref()
             .filter(|detonation| sample_matches(&file.target, Some(detonation.sample.as_path())));
+        let detonation_view = row.detonation_view.as_ref();
         let show_detonation =
             detonable_file || matching_campaign.is_some() || matching_detonation.is_some();
         let detonation_json = if let Some(campaign) = matching_campaign {
@@ -1342,7 +1380,7 @@ impl App {
                                             json,
                                         )
                                     {
-                                        self.notice = Some(error.to_string());
+                                        notice = Some(error.to_string());
                                     }
                                 }
                             });
@@ -1350,21 +1388,13 @@ impl App {
                                 .id_salt("detonation_scroll")
                                 .auto_shrink([false, false])
                                 .show(ui, |ui| {
-                                    if let Some(campaign) = self
-                                        .campaign
-                                        .as_ref()
-                                        .filter(|campaign| campaign.sample == file.target)
-                                    {
+                                    if let Some(campaign) = matching_campaign {
                                         render_campaign(ui, campaign, &self.strings);
-                                    } else if let Some(detonation) = self
-                                        .detonation
-                                        .as_ref()
-                                        .filter(|detonation| detonation.sample == file.target)
-                                    {
+                                    } else if let Some(detonation) = matching_detonation {
                                         render_detonation(
                                             ui,
                                             detonation,
-                                            self.detonation_view.as_ref(),
+                                            detonation_view,
                                             &self.strings,
                                         );
                                     } else if !self.detonating {
@@ -1393,7 +1423,7 @@ impl App {
                         && let Err(error) =
                             open_json(&format!("{}-scan.json", file.hashes.sha256), &json)
                     {
-                        self.notice = Some(error.to_string());
+                        notice = Some(error.to_string());
                     }
                 });
                 egui::ScrollArea::vertical()
@@ -1456,6 +1486,10 @@ impl App {
                         }
                     });
             });
+
+        if let Some(notice) = notice {
+            self.notice = Some(notice);
+        }
 
         if request_sandbox_prompt {
             // Re-detect here, not at startup only: the user may have installed a
@@ -2465,6 +2499,47 @@ fn sample_matches(target: &Path, sample: Option<&Path>) -> bool {
     sample.is_some_and(|sample| sample == target)
 }
 
+/// A detonation belongs to the file it ran, so several samples can keep their
+/// reports at once. A report whose row is gone is dropped, never shown on
+/// another file.
+fn store_detonation(files: &mut [FileRow], detonation: Detonation) {
+    let view = DetonationView {
+        timeline: detonation.timeline(),
+        tree: detonation.process_tree_indices(),
+    };
+    if let Some(row) = files.iter_mut().find(|row| row.path == detonation.sample) {
+        row.detonation = Some(detonation);
+        row.detonation_view = Some(view);
+        row.campaign = None;
+    }
+}
+
+fn store_campaign(files: &mut [FileRow], campaign: Campaign) {
+    if let Some(row) = files.iter_mut().find(|row| row.path == campaign.sample) {
+        row.campaign = Some(campaign);
+        row.detonation = None;
+        row.detonation_view = None;
+    }
+}
+
+/// One file's entry in a combined export: its scan plus, when that sample was
+/// detonated, its detonation or campaign. A campaign carries every run, so it
+/// wins when both exist.
+fn combined_entry(
+    scan: serde_json::Value,
+    detonation: Option<serde_json::Value>,
+    campaign: Option<serde_json::Value>,
+) -> serde_json::Value {
+    let mut combined = serde_json::Map::new();
+    combined.insert("scan".to_string(), scan);
+    if let Some(campaign) = campaign {
+        combined.insert("campaign".to_string(), campaign);
+    } else if let Some(detonation) = detonation {
+        combined.insert("detonation".to_string(), detonation);
+    }
+    serde_json::Value::Object(combined)
+}
+
 fn open_json(name: &str, json: &str) -> std::io::Result<()> {
     let dir = std::env::temp_dir().join("VirusCheckDesktop");
     std::fs::create_dir_all(&dir)?;
@@ -2656,10 +2731,79 @@ mod notice_tests {
     use std::path::PathBuf;
 
     use super::{
-        FileRow, RowStatus, append_planned, dedupe_paths, is_sandboxie_notice, is_sandboxie_path,
-        sample_matches, stream_parts, system_powershell, unique_dns_queries,
+        FileRow, RowStatus, append_planned, combined_entry, dedupe_paths, is_sandboxie_notice,
+        is_sandboxie_path, sample_matches, store_detonation, stream_parts, system_powershell,
+        unique_dns_queries,
     };
-    use vcd_core::SandboxEtwEvent;
+    use vcd_core::{Detonation, SandboxEtwEvent};
+
+    #[test]
+    fn a_detonation_lands_on_its_own_row() {
+        let a = PathBuf::from(r"C:\samples\a.exe");
+        let b = PathBuf::from(r"C:\samples\b.exe");
+        let row = |path: PathBuf| FileRow {
+            path,
+            status: RowStatus::Done,
+            report: None,
+            detonation: None,
+            detonation_view: None,
+            campaign: None,
+            error: None,
+            container: false,
+        };
+        let mut files = vec![row(a), row(b.clone())];
+        let detonation: Detonation = serde_json::from_value(serde_json::json!({
+            "sample": b,
+            "workspace": r"C:\ws",
+            "backend": "windows_sandbox",
+            "network_enabled": false,
+            "executed": true,
+            "unsupported": null,
+            "error": null,
+            "timed_out": false,
+            "duration_ms": 10,
+            "processes": [],
+            "connections": [],
+            "dns": [],
+            "files_created": [],
+            "files_modified": [],
+            "registry_changed": [],
+            "dropped": [],
+            "caveats": []
+        }))
+        .expect("a minimal detonation");
+
+        store_detonation(&mut files, detonation);
+
+        assert!(files[0].detonation.is_none());
+        assert!(files[1].detonation.is_some());
+    }
+
+    #[test]
+    fn a_batch_entry_carries_its_own_detonation() {
+        let scan = serde_json::json!({ "target": "a.exe" });
+
+        let without = combined_entry(scan.clone(), None, None);
+        assert!(without.get("scan").is_some());
+        assert!(without.get("detonation").is_none());
+        assert!(without.get("campaign").is_none());
+
+        let with_detonation = combined_entry(
+            scan.clone(),
+            Some(serde_json::json!({ "sample": "a.exe" })),
+            None,
+        );
+        assert!(with_detonation.get("detonation").is_some());
+        assert!(with_detonation.get("campaign").is_none());
+
+        let with_both = combined_entry(
+            scan,
+            Some(serde_json::json!({ "sample": "a.exe" })),
+            Some(serde_json::json!({ "sample": "a.exe" })),
+        );
+        assert!(with_both.get("campaign").is_some());
+        assert!(with_both.get("detonation").is_none());
+    }
 
     #[test]
     fn a_report_from_another_sample_is_not_used() {
@@ -2708,6 +2852,9 @@ mod notice_tests {
             path: old.clone(),
             status: RowStatus::Done,
             report: None,
+            detonation: None,
+            detonation_view: None,
+            campaign: None,
             error: None,
             container: false,
         }];

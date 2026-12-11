@@ -216,6 +216,10 @@ impl Strings {
         self.pick("Export combined JSON", "Exportar JSON conjunto")
     }
 
+    pub fn export_all_json(&self) -> &'static str {
+        self.pick("Export all JSON", "Exportar JSON de todos")
+    }
+
     pub fn saved_to(&self) -> &'static str {
         self.pick("Saved to", "Guardado en")
     }
@@ -1445,6 +1449,8 @@ mod tests {
         assert_eq!(es.open_json(), "Abrir JSON");
         assert_eq!(en.export_combined_json(), "Export combined JSON");
         assert_eq!(es.export_combined_json(), "Exportar JSON conjunto");
+        assert_eq!(en.export_all_json(), "Export all JSON");
+        assert_eq!(es.export_all_json(), "Exportar JSON de todos");
         assert_eq!(en.saved_to(), "Saved to");
         assert_eq!(es.saved_to(), "Guardado en");
         assert_ne!(en.detonation_empty(), es.detonation_empty());

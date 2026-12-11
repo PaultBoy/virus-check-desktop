@@ -119,7 +119,10 @@ their own scroll, separated by a resizable divider; the scan pane has Copy JSON
 and Open JSON for the scan report. For a detonable selected file, the header
 also offers **Export combined JSON** once a detonation or campaign exists; the
 file holds the scan under `scan` and the detonation under `detonation` (or the
-campaign under `campaign`). If
+campaign under `campaign`). **Export all JSON** in the header writes every
+completed report as a `files` array with the same shape per entry, so a
+detonated sample carries its own detonation or campaign and an undetonated one
+has no such key. If
 ClamAV is missing, the app opens a setup dialog that installs it into the user
 profile with visible progress and no administrator prompt. The interface follows
 the Windows UI language (English and Spanish are shipped; anything else falls
