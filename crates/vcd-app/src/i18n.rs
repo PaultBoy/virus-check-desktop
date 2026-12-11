@@ -1444,6 +1444,8 @@ mod tests {
         assert_eq!(en.open_json(), "Open JSON");
         assert_eq!(es.open_json(), "Abrir JSON");
         assert_eq!(en.export_combined_json(), "Export combined JSON");
+        assert_eq!(es.export_combined_json(), "Exportar JSON conjunto");
+        assert_eq!(en.saved_to(), "Saved to");
         assert_eq!(es.saved_to(), "Guardado en");
         assert_ne!(en.detonation_empty(), es.detonation_empty());
     }

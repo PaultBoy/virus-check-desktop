@@ -427,14 +427,17 @@ impl App {
             return;
         };
         let sha = scan.hashes.sha256.clone();
+        let target = scan.target.clone();
         let mut combined = serde_json::Map::new();
         combined.insert("scan".to_string(), scan_value);
         if let Some(detonation) = &self.detonation
+            && sample_matches(&target, Some(detonation.sample.as_path()))
             && let Ok(value) = serde_json::to_value(detonation)
         {
             combined.insert("detonation".to_string(), value);
         }
         if let Some(campaign) = &self.campaign
+            && sample_matches(&target, Some(campaign.sample.as_path()))
             && let Ok(value) = serde_json::to_value(campaign)
         {
             combined.insert("campaign".to_string(), value);
@@ -1051,12 +1054,24 @@ impl App {
                 self.clear_results();
             }
 
-            let detonable_selected = self
+            let selected_report = self
                 .selected
                 .and_then(|index| self.files.get(index))
-                .and_then(|row| row.report.as_ref())
-                .is_some_and(detonable);
-            let has_detonation = self.detonation.is_some() || self.campaign.is_some();
+                .and_then(|row| row.report.as_ref());
+            let detonable_selected = selected_report.is_some_and(detonable);
+            let has_detonation = selected_report.is_some_and(|scan| {
+                sample_matches(
+                    &scan.target,
+                    self.detonation
+                        .as_ref()
+                        .map(|detonation| detonation.sample.as_path()),
+                ) || sample_matches(
+                    &scan.target,
+                    self.campaign
+                        .as_ref()
+                        .map(|campaign| campaign.sample.as_path()),
+                )
+            });
             if detonable_selected
                 && ui
                     .add_enabled(
@@ -1262,15 +1277,25 @@ impl App {
         let mut request_sandbox_prompt = false;
 
         let detonable_file = detonable(&file);
+        let matching_campaign = self
+            .campaign
+            .as_ref()
+            .filter(|campaign| sample_matches(&file.target, Some(campaign.sample.as_path())));
+        let matching_detonation = self
+            .detonation
+            .as_ref()
+            .filter(|detonation| sample_matches(&file.target, Some(detonation.sample.as_path())));
         let show_detonation =
-            detonable_file || self.campaign.is_some() || self.detonation.is_some();
-        let detonation_json = if let Some(campaign) = &self.campaign {
+            detonable_file || matching_campaign.is_some() || matching_detonation.is_some();
+        let detonation_json = if let Some(campaign) = matching_campaign {
             serde_json::to_string_pretty(campaign).ok()
-        } else if let Some(detonation) = &self.detonation {
+        } else if let Some(detonation) = matching_detonation {
             serde_json::to_string_pretty(detonation).ok()
         } else {
             None
         };
+        let campaign_title =
+            matching_campaign.map(|campaign| self.strings.campaign_title(campaign.plan.len()));
 
         if show_detonation {
             // Keep a floor for the analysis pane: the detonation divider can
@@ -1287,7 +1312,9 @@ impl App {
                     egui::Frame::new()
                         .inner_margin(egui::Margin::symmetric(8, 4))
                         .show(ui, |ui| {
-                            if self.campaign.is_none() {
+                            if let Some(title) = &campaign_title {
+                                block_header(ui, title.clone());
+                            } else {
                                 block_header(ui, self.strings.detonation_title());
                             }
                             ui.horizontal_wrapped(|ui| {
@@ -1323,16 +1350,24 @@ impl App {
                                 .id_salt("detonation_scroll")
                                 .auto_shrink([false, false])
                                 .show(ui, |ui| {
-                                    if let Some(campaign) = &self.campaign {
+                                    if let Some(campaign) = self
+                                        .campaign
+                                        .as_ref()
+                                        .filter(|campaign| campaign.sample == file.target)
+                                    {
                                         render_campaign(ui, campaign, &self.strings);
-                                    } else if let Some(detonation) = &self.detonation {
+                                    } else if let Some(detonation) = self
+                                        .detonation
+                                        .as_ref()
+                                        .filter(|detonation| detonation.sample == file.target)
+                                    {
                                         render_detonation(
                                             ui,
                                             detonation,
                                             self.detonation_view.as_ref(),
                                             &self.strings,
                                         );
-                                    } else {
+                                    } else if !self.detonating {
                                         ui.label(
                                             RichText::new(self.strings.detonation_empty()).weak(),
                                         );
@@ -1342,15 +1377,29 @@ impl App {
                 });
         }
 
-        egui::ScrollArea::vertical()
-            .id_salt("analysis_scroll")
-            .auto_shrink([false, false])
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(8, 4))
             .show(ui, |ui| {
-                egui::Frame::new()
-                    .inner_margin(egui::Margin::symmetric(8, 4))
+                ui.add_space(6.0);
+                block_header(ui, self.strings.analysis_title());
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button(self.strings.copy_json()).clicked()
+                        && let Ok(json) = serde_json::to_string_pretty(&file)
+                    {
+                        ui.ctx().copy_text(json);
+                    }
+                    if ui.button(self.strings.open_json()).clicked()
+                        && let Ok(json) = serde_json::to_string_pretty(&file)
+                        && let Err(error) =
+                            open_json(&format!("{}-scan.json", file.hashes.sha256), &json)
+                    {
+                        self.notice = Some(error.to_string());
+                    }
+                });
+                egui::ScrollArea::vertical()
+                    .id_salt("analysis_scroll")
+                    .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        ui.add_space(6.0);
-                        block_header(ui, self.strings.analysis_title());
                         ui.label(
                             RichText::new(self.strings.verdict(file.verdict))
                                 .size(22.0)
@@ -1405,22 +1454,6 @@ impl App {
                         if !detonable_file {
                             ui.label(RichText::new(self.strings.detonation_only()).weak());
                         }
-
-                        ui.add_space(4.0);
-                        ui.horizontal_wrapped(|ui| {
-                            if ui.button(self.strings.copy_json()).clicked()
-                                && let Ok(json) = serde_json::to_string_pretty(&file)
-                            {
-                                ui.ctx().copy_text(json);
-                            }
-                            if ui.button(self.strings.open_json()).clicked()
-                                && let Ok(json) = serde_json::to_string_pretty(&file)
-                                && let Err(error) =
-                                    open_json(&format!("{}-scan.json", file.hashes.sha256), &json)
-                            {
-                                self.notice = Some(error.to_string());
-                            }
-                        });
                     });
             });
 
@@ -1690,7 +1723,6 @@ fn render_behavior_frame(ui: &mut egui::Ui, lines: &[BehaviorLine<'_>], strings:
 }
 
 fn render_campaign(ui: &mut egui::Ui, campaign: &Campaign, strings: &Strings) {
-    block_header(ui, strings.campaign_title(campaign.plan.len()));
     ui.label(format!(
         "{}: {}",
         strings.sample(),
@@ -2429,15 +2461,49 @@ fn engine_status_color(status: &EngineStatus) -> Color32 {
     }
 }
 
+fn sample_matches(target: &Path, sample: Option<&Path>) -> bool {
+    sample.is_some_and(|sample| sample == target)
+}
+
 fn open_json(name: &str, json: &str) -> std::io::Result<()> {
     let dir = std::env::temp_dir().join("VirusCheckDesktop");
     std::fs::create_dir_all(&dir)?;
     let path = dir.join(name);
     std::fs::write(&path, json)?;
-    std::process::Command::new("explorer.exe")
-        .arg(path)
-        .spawn()?;
-    Ok(())
+
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn ShellExecuteW(
+            hwnd: *mut std::ffi::c_void,
+            operation: *const u16,
+            file: *const u16,
+            parameters: *const u16,
+            directory: *const u16,
+            show: i32,
+        ) -> *mut std::ffi::c_void;
+    }
+
+    use std::os::windows::ffi::OsStrExt;
+    let operation: Vec<u16> = "open\0".encode_utf16().collect();
+    let file: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            operation.as_ptr(),
+            file.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            1,
+        )
+    };
+    if result as isize > 32 {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(format!(
+            "could not open the JSON file (ShellExecuteW returned {})",
+            result as isize
+        )))
+    }
 }
 
 fn human_size(bytes: u64) -> String {
@@ -2591,9 +2657,18 @@ mod notice_tests {
 
     use super::{
         FileRow, RowStatus, append_planned, dedupe_paths, is_sandboxie_notice, is_sandboxie_path,
-        stream_parts, system_powershell, unique_dns_queries,
+        sample_matches, stream_parts, system_powershell, unique_dns_queries,
     };
     use vcd_core::SandboxEtwEvent;
+
+    #[test]
+    fn a_report_from_another_sample_is_not_used() {
+        let selected = PathBuf::from(r"C:\samples\a.exe");
+        let foreign = PathBuf::from(r"C:\samples\b.exe");
+        assert!(!sample_matches(&selected, Some(&foreign)));
+        assert!(sample_matches(&selected, Some(&selected)));
+        assert!(!sample_matches(&selected, None));
+    }
 
     #[test]
     fn dns_queries_are_unique_and_exclude_other_events() {
