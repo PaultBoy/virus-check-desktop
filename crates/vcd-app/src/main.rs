@@ -1214,22 +1214,28 @@ impl App {
                 .default_height(330.0)
                 .min_height(150.0)
                 .max_height(max_height)
+                .frame(egui::Frame::NONE.fill(ui.visuals().panel_fill))
                 .show_inside(ui, |ui| {
-                    egui::ScrollArea::vertical()
-                        .id_salt("detonation_scroll")
-                        .auto_shrink([false, false])
+                    pane_divider(ui);
+                    egui::Frame::new()
+                        .inner_margin(egui::Margin::symmetric(8, 4))
                         .show(ui, |ui| {
-                            if let Some(campaign) = &self.campaign {
-                                render_campaign(ui, campaign, &self.strings);
-                            } else if let Some(detonation) = &self.detonation {
-                                block_header(ui, self.strings.detonation_title());
-                                render_detonation(
-                                    ui,
-                                    detonation,
-                                    self.detonation_view.as_ref(),
-                                    &self.strings,
-                                );
-                            }
+                            egui::ScrollArea::vertical()
+                                .id_salt("detonation_scroll")
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    if let Some(campaign) = &self.campaign {
+                                        render_campaign(ui, campaign, &self.strings);
+                                    } else if let Some(detonation) = &self.detonation {
+                                        block_header(ui, self.strings.detonation_title());
+                                        render_detonation(
+                                            ui,
+                                            detonation,
+                                            self.detonation_view.as_ref(),
+                                            &self.strings,
+                                        );
+                                    }
+                                });
                         });
                 });
         }
@@ -1712,6 +1718,17 @@ fn block_header(ui: &mut egui::Ui, title: impl Into<String>) {
     ui.add_space(4.0);
 }
 
+/// A thick, full-width rule at the top of the detonation pane. The panel's
+/// resize line is thin; this bar makes the split between the two spaces
+/// visible while the panel stays resizable.
+fn pane_divider(ui: &mut egui::Ui) {
+    let accent = ui.visuals().selection.bg_fill;
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 8.0), egui::Sense::hover());
+    ui.painter()
+        .rect_filled(rect, egui::CornerRadius::ZERO, accent);
+}
+
 fn render_run_summary(ui: &mut egui::Ui, detonation: &Detonation, strings: &Strings) {
     let files = detonation.files_created.len() + detonation.files_modified.len();
     let mut summary = strings.run_summary(
@@ -1888,6 +1905,31 @@ fn render_activity(ui: &mut egui::Ui, detonation: &Detonation, strings: &Strings
     }
 }
 
+fn render_dns_queries(ui: &mut egui::Ui, detonation: &Detonation, strings: &Strings) {
+    let mut dns_queries: Vec<&str> = Vec::new();
+    for event in &detonation.etw_events {
+        if event.kind == "dns-query" && !dns_queries.contains(&event.detail.as_str()) {
+            dns_queries.push(&event.detail);
+        }
+    }
+    if dns_queries.is_empty() {
+        return;
+    }
+
+    section_header(ui, strings.dns_queries(dns_queries.len()));
+    ui.label(RichText::new(strings.dns_queries_note()).weak().italics());
+    for detail in dns_queries.iter().take(20) {
+        ui.label(
+            RichText::new(format!("  {}", shorten(detail, 160)))
+                .monospace()
+                .weak(),
+        );
+    }
+    if dns_queries.len() > 20 {
+        ui.label(RichText::new(strings.activity_more(dns_queries.len() - 20)).weak());
+    }
+}
+
 fn render_detonation(
     ui: &mut egui::Ui,
     detonation: &Detonation,
@@ -1923,6 +1965,7 @@ fn render_detonation(
 
     section_header(ui, strings.run_summary_title());
     render_run_summary(ui, detonation, strings);
+    render_dns_queries(ui, detonation, strings);
     render_activity(ui, detonation, strings);
 
     if !detonation.processes.is_empty() {

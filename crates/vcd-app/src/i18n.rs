@@ -316,6 +316,20 @@ impl Strings {
         self.pick("DNS", "DNS")
     }
 
+    pub fn dns_queries(&self, count: usize) -> String {
+        match self.lang {
+            Lang::En => format!("DNS queries ({count})"),
+            Lang::Es => format!("Consultas DNS ({count})"),
+        }
+    }
+
+    pub fn dns_queries_note(&self) -> &'static str {
+        self.pick(
+            "names and answers observed by the DNS client, including failed lookups",
+            "nombres y respuestas observados por el cliente DNS, incluidas las búsquedas fallidas",
+        )
+    }
+
     pub fn dns_cache(&self, names: &str) -> String {
         match self.lang {
             Lang::En => format!("cache: {names}"),
@@ -1213,6 +1227,16 @@ mod tests {
         assert_eq!(es.file_details_title(), "Datos del archivo");
         assert_eq!(en.engines_title(), "Engines");
         assert_eq!(es.engines_title(), "Motores");
+    }
+
+    #[test]
+    fn the_dns_query_labels_are_translated() {
+        let en = Strings { lang: Lang::En };
+        let es = Strings { lang: Lang::Es };
+
+        assert!(en.dns_queries(3).contains("DNS queries (3)"));
+        assert!(es.dns_queries(3).contains("Consultas DNS (3)"));
+        assert_ne!(en.dns_queries_note(), es.dns_queries_note());
     }
 
     #[test]
