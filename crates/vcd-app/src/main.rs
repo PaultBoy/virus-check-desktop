@@ -1809,12 +1809,43 @@ fn render_campaign(ui: &mut egui::Ui, campaign: &Campaign, strings: &Strings) {
         });
     }
 
-    if !campaign.caveats.is_empty() {
-        section_header(ui, strings.caveats_title());
-        for caveat in &campaign.caveats {
-            ui.label(RichText::new(format!("- {caveat}")).weak());
-        }
+    caveats_frame(ui, strings.caveats_title(), &campaign.caveats);
+    ui.add_space(6.0);
+}
+
+/// Limits and caveats are context the reader must see before trusting the
+/// report, so they get their own tinted card instead of a run of amber lines.
+fn caveats_frame(ui: &mut egui::Ui, title: &str, caveats: &[String]) {
+    if caveats.is_empty() {
+        return;
     }
+    let visuals = ui.visuals().clone();
+    let accent = Color32::from_rgb(200, 190, 90);
+    ui.add_space(8.0);
+    egui::Frame::new()
+        .fill(visuals.faint_bg_color)
+        .stroke(egui::Stroke::new(
+            1.0_f32,
+            Color32::from_rgba_unmultiplied(200, 190, 90, 90),
+        ))
+        .corner_radius(6)
+        .inner_margin(egui::Margin::same(10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("●").color(accent).size(14.0));
+                ui.label(RichText::new(title).strong().size(15.0));
+                ui.label(RichText::new(caveats.len().to_string()).weak());
+            });
+            ui.add_space(4.0);
+            for caveat in caveats {
+                ui.horizontal_top(|ui| {
+                    ui.label(RichText::new("•").color(accent).size(14.0));
+                    ui.add(egui::Label::new(RichText::new(caveat).size(13.0)).wrap());
+                });
+                ui.add_space(2.0);
+            }
+        });
     ui.add_space(6.0);
 }
 
@@ -2368,12 +2399,7 @@ fn render_detonation(
         }
     }
 
-    if !detonation.caveats.is_empty() {
-        section_header(ui, strings.caveats_title());
-        for caveat in &detonation.caveats {
-            ui.label(RichText::new(format!("! {caveat}")).color(Color32::from_rgb(200, 190, 90)));
-        }
-    }
+    caveats_frame(ui, strings.caveats_title(), &detonation.caveats);
 }
 
 fn findings(file: &ScanReport) -> String {
@@ -2445,14 +2471,18 @@ fn engine_card(ui: &mut egui::Ui, engine: &EngineReport, strings: &Strings) {
 
             if !engine.facts.is_empty() {
                 ui.add_space(4.0);
-                for fact in &engine.facts {
-                    ui.label(
-                        RichText::new(strings.engine_fact_label(&fact.name))
-                            .strong()
-                            .size(13.0),
-                    );
-                    ui.label(strings.engine_fact_value(&fact.name, &fact.value));
-                    ui.add_space(2.0);
+                if engine.engine == "pe-structure" {
+                    pe_facts(ui, engine, strings);
+                } else {
+                    for fact in &engine.facts {
+                        ui.label(
+                            RichText::new(strings.engine_fact_label(&fact.name))
+                                .strong()
+                                .size(13.0),
+                        );
+                        ui.label(strings.engine_fact_value(&fact.name, &fact.value));
+                        ui.add_space(2.0);
+                    }
                 }
             }
 
@@ -2472,6 +2502,59 @@ fn engine_card(ui: &mut egui::Ui, engine: &EngineReport, strings: &Strings) {
             }
         });
     ui.add_space(6.0);
+}
+
+/// PE structure is a metadata panel, not a list of findings: the scope reads as
+/// one sentence and the short properties sit in a label/value grid. The import
+/// DLL list can be long, so it keeps a wrapped line of its own.
+fn pe_facts(ui: &mut egui::Ui, engine: &EngineReport, strings: &Strings) {
+    let mut scope = None;
+    let mut dlls = None;
+    let mut rows = Vec::new();
+    for fact in &engine.facts {
+        match fact.name.as_str() {
+            "scope" => scope = Some(fact),
+            "import dlls" => dlls = Some(fact),
+            _ => rows.push(fact),
+        }
+    }
+
+    if let Some(fact) = scope {
+        ui.label(
+            RichText::new(format!(
+                "{}: {}",
+                strings.engine_fact_label(&fact.name),
+                strings.engine_fact_value(&fact.name, &fact.value)
+            ))
+            .weak(),
+        );
+        ui.add_space(4.0);
+    }
+
+    egui::Grid::new(ui.id().with("pe_structure_facts"))
+        .num_columns(2)
+        .spacing([12.0, 4.0])
+        .show(ui, |ui| {
+            for fact in rows {
+                ui.label(
+                    RichText::new(strings.engine_fact_label(&fact.name))
+                        .strong()
+                        .size(12.0),
+                );
+                ui.label(strings.engine_fact_value(&fact.name, &fact.value));
+                ui.end_row();
+            }
+        });
+
+    if let Some(fact) = dlls {
+        ui.add_space(2.0);
+        ui.label(
+            RichText::new(strings.engine_fact_label(&fact.name))
+                .strong()
+                .size(12.0),
+        );
+        ui.add(egui::Label::new(strings.engine_fact_value(&fact.name, &fact.value)).wrap());
+    }
 }
 
 fn engine_coverage(engine: &EngineReport, strings: &Strings) -> String {

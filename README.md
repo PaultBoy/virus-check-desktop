@@ -111,7 +111,9 @@ named in the status bar, and finished rows keep their verdict. Adding more files
 or folders appends to the same list instead of clearing it; **Clear list** starts
 over. Selecting a completed row shows the verdict, file details, engines and
 each engine's facts; every engine is a card with its display name, status,
-coverage and a plain-language result. A detonable file opens the detonation
+coverage and a plain-language result. The PE structure card presents its scope
+and header facts as a labeled panel; the detonation's limits and caveats sit in
+a warning card. A detonable file opens the detonation
 pane as soon as its scan result appears; the isolated-run button lives there,
 and the pane has its own Copy JSON and Open JSON for the detonation or campaign
 report. The scan analysis and the detonation report are independent panes with

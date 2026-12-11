@@ -336,6 +336,14 @@ impl Strings {
             "daemon" => ("Daemon", "Daemon"),
             "engine" => ("Engine", "Motor"),
             "database" => ("Database", "Base de datos"),
+            "scope" => ("Scope", "Alcance"),
+            "machine" => ("Machine", "Arquitectura"),
+            "sections" => ("Sections", "Secciones"),
+            "entry point" => ("Entry point", "Punto de entrada"),
+            "imports" => ("Imports", "Importaciones"),
+            "import dlls" => ("Imported DLLs", "DLLs importadas"),
+            "imports truncated" => ("Imports truncated", "Importaciones truncadas"),
+            "entropy max" => ("Peak entropy", "Entropía máxima"),
             _ => return name.to_string(),
         };
         self.pick(en, es).to_string()
@@ -376,6 +384,33 @@ impl Strings {
             }
             "daemon" if value == "single-file scan: clamscan, no daemon startup" => {
                 "análisis de un solo archivo: clamscan, sin daemon".to_string()
+            }
+            "scope"
+                if value == "PE headers, import table, section entropy from bounded samples" =>
+            {
+                "cabeceras PE, tabla de importaciones y entropía de secciones sobre muestras acotadas"
+                    .to_string()
+            }
+            "imports" if value == "none" => "ninguna".to_string(),
+            "imports" if value == "unreadable" => "ilegible".to_string(),
+            "imports" => {
+                if let Some(count) = value.strip_suffix(" DLLs")
+                    && count.parse::<u64>().is_ok()
+                {
+                    format!("{count} DLL")
+                } else {
+                    value.to_string()
+                }
+            }
+            "imports truncated" if value == "yes" => "sí".to_string(),
+            "entropy max" => {
+                if let Some((entropy, rest)) = value.split_once(" in '")
+                    && let Some((name, bytes)) = rest.split_once("' over ")
+                {
+                    format!("{entropy} en «{name}» sobre {bytes}")
+                } else {
+                    value.to_string()
+                }
             }
             _ => value.to_string(),
         }
@@ -1767,6 +1802,23 @@ mod engine_card_probes {
         assert_ne!(
             es.engine_fact_value("signatures", "2 detection(s) reported by ClamAV"),
             "2 detection(s) reported by ClamAV"
+        );
+        assert_eq!(es.engine_fact_label("scope"), "Alcance");
+        assert_eq!(es.engine_fact_label("machine"), "Arquitectura");
+        assert_eq!(es.engine_fact_label("import dlls"), "DLLs importadas");
+        assert_eq!(
+            es.engine_fact_value(
+                "scope",
+                "PE headers, import table, section entropy from bounded samples"
+            ),
+            "cabeceras PE, tabla de importaciones y entropía de secciones sobre muestras acotadas"
+        );
+        assert_eq!(es.engine_fact_value("imports", "none"), "ninguna");
+        assert_eq!(es.engine_fact_value("imports", "5 DLLs"), "5 DLL");
+        assert_eq!(es.engine_fact_value("imports truncated", "yes"), "sí");
+        assert_eq!(
+            es.engine_fact_value("entropy max", "7.85 in '.text' over 262144 bytes"),
+            "7.85 en «.text» sobre 262144 bytes"
         );
     }
 
