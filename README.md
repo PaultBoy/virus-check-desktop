@@ -110,9 +110,9 @@ into the list immediately with a queued or processing status, the current file i
 named in the status bar, and finished rows keep their verdict. Adding more files
 or folders appends to the same list instead of clearing it; **Clear list** starts
 over. Selecting a completed row shows the verdict, file details, engines and
-each engine's facts, delimited by section headers; the scan analysis and the
-detonation report are separate blocks with their own heading and a divider.
-**Copy JSON** exports that report. If
+each engine's facts; the scan analysis and the detonation report are independent
+panes with their own scroll, separated by a resizable divider. **Copy JSON**
+exports that report. If
 ClamAV is missing, the app opens a setup dialog that installs it into the user
 profile with visible progress and no administrator prompt. The interface follows
 the Windows UI language (English and Spanish are shipped; anything else falls
@@ -201,9 +201,14 @@ systeminfo, tasklist, netstat, ipconfig/arp), lateral movement command lines
 (RDP, SMB, WinRM, remote copy), system names running outside the
 system folders, direct-IP connections and DGA-like NXDOMAIN bursts, long-label
 DNS queries compatible with tunneling, credential dumping, defense evasion,
-recovery inhibition (including shadow copy deletion), log clearing, mass file
-changes, ransomware extensions or notes, dropped executables or scripts, and
-libraries loaded from user-writable folders) to ATT&CK techniques. It is an observation list with a
+recovery inhibition (including shadow copy deletion), log clearing,
+ransomware extensions or notes, dropped executables or scripts, and
+libraries loaded from user-writable folders) to ATT&CK techniques. File volume
+is reported as activity, not as impact evidence: creating or modifying many
+files does not by itself produce a ransomware finding. The summary names the
+malware families the observed techniques are compatible with (ransomware,
+infostealer, loader, worm, backdoor, wiper) only when the evidence combines. It
+is an observation list with a
 technique for orientation, not a verdict and not a score: benign software can
 trigger the same rules, and a generic connection or DNS lookup is left as
 evidence instead of being dressed as a technique. Findings are capped at 50, and

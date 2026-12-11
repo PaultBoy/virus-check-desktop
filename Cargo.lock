@@ -3415,7 +3415,7 @@ checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
 
 [[package]]
 name = "vcd-app"
-version = "0.11.8"
+version = "0.11.9"
 dependencies = [
  "eframe",
  "rfd",
@@ -3427,7 +3427,7 @@ dependencies = [
 
 [[package]]
 name = "vcd-cli"
-version = "0.11.8"
+version = "0.11.9"
 dependencies = [
  "serde_json",
  "vcd-core",
@@ -3436,7 +3436,7 @@ dependencies = [
 
 [[package]]
 name = "vcd-core"
-version = "0.11.8"
+version = "0.11.9"
 dependencies = [
  "libloading",
  "md-5",

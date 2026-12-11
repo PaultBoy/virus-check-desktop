@@ -20,7 +20,7 @@ use vcd_core::{
     Backend, Campaign, ClamavStatus, Coverage, DetonateOptions, Detonation, InstallStep,
     SandboxSupport, ScanReport, Severity, Summary, TimelineEvent, TimelineKind, Verdict,
     clamav_status, configure_sandboxie_now, configure_sandboxie_ui, detect_support,
-    enable_windows_sandbox, stop_sbie_ctrl,
+    enable_windows_sandbox, malware_kinds, stop_sbie_ctrl,
 };
 
 use worker::{Command, Event, Worker};
@@ -1205,7 +1205,33 @@ impl App {
         };
         let mut request_sandbox_prompt = false;
 
+        if self.campaign.is_some() || self.detonation.is_some() {
+            egui::TopBottomPanel::bottom("detonation_detail")
+                .resizable(true)
+                .default_height(330.0)
+                .min_height(150.0)
+                .show_inside(ui, |ui| {
+                    egui::ScrollArea::vertical()
+                        .id_salt("detonation_scroll")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            if let Some(campaign) = &self.campaign {
+                                render_campaign(ui, campaign, &self.strings);
+                            } else if let Some(detonation) = &self.detonation {
+                                block_header(ui, self.strings.detonation_title());
+                                render_detonation(
+                                    ui,
+                                    detonation,
+                                    self.detonation_view.as_ref(),
+                                    &self.strings,
+                                );
+                            }
+                        });
+                });
+        }
+
         egui::ScrollArea::vertical()
+            .id_salt("analysis_scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.add_space(6.0);
@@ -1315,16 +1341,6 @@ impl App {
                     && let Ok(json) = serde_json::to_string_pretty(&file)
                 {
                     ui.ctx().copy_text(json);
-                }
-
-                if self.campaign.is_some() || self.detonation.is_some() {
-                    block_divider(ui);
-                }
-                if let Some(campaign) = &self.campaign {
-                    render_campaign(ui, campaign, &self.strings);
-                } else if let Some(detonation) = &self.detonation {
-                    block_header(ui, self.strings.detonation_title());
-                    render_detonation(ui, detonation, self.detonation_view.as_ref(), &self.strings);
                 }
             });
 
@@ -1523,6 +1539,22 @@ fn render_behavior_frame(ui: &mut egui::Ui, lines: &[BehaviorLine<'_>], strings:
             ui.label(RichText::new(strings.behavior_intro()).weak());
             ui.add_space(4.0);
 
+            let kinds = malware_kinds(lines.iter().map(|line| line.technique));
+            if !kinds.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(strings.malware_kinds_title()).strong());
+                    for (index, kind) in kinds.iter().enumerate() {
+                        if index > 0 {
+                            ui.label("·");
+                        }
+                        ui.label(RichText::new(strings.malware_kind(kind.kind)))
+                            .on_hover_text(kind.techniques.join(", "));
+                    }
+                });
+                ui.label(RichText::new(strings.malware_kinds_note()).weak().italics());
+                ui.add_space(2.0);
+            }
+
             let mut categories: Vec<&str> = Vec::new();
             for line in lines {
                 let category = strings.behavior_category(line.technique);
@@ -1674,17 +1706,6 @@ fn block_header(ui: &mut egui::Ui, title: impl Into<String>) {
             });
         });
     ui.add_space(4.0);
-}
-
-/// A strong rule between the scan analysis and the sandbox report.
-fn block_divider(ui: &mut egui::Ui) {
-    ui.add_space(16.0);
-    let accent = ui.visuals().selection.bg_fill;
-    let (rect, _) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 2.0), egui::Sense::hover());
-    ui.painter()
-        .rect_filled(rect, egui::CornerRadius::same(1), accent);
-    ui.add_space(2.0);
 }
 
 fn render_run_summary(ui: &mut egui::Ui, detonation: &Detonation, strings: &Strings) {

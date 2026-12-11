@@ -32,7 +32,7 @@ mod hive;
 mod sandboxie;
 mod sandboxie_install;
 
-pub use behavior::BehaviorFinding;
+pub use behavior::{BehaviorFinding, MalwareKind, malware_kinds};
 pub use capabilities::{Backend, Edition, SandboxSupport, detect_support, enable_windows_sandbox};
 pub use sandboxie::stop_sbie_ctrl;
 pub use sandboxie::suppress_startup_notices as configure_sandboxie_ui;

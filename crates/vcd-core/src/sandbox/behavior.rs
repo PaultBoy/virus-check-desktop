@@ -22,6 +22,97 @@ pub struct BehaviorFinding {
     pub detail: String,
 }
 
+/// A malware family whose techniques appeared together in one run. This is
+/// observed compatibility for orientation, not a malware verdict.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MalwareKind {
+    pub kind: &'static str,
+    pub techniques: Vec<String>,
+}
+
+/// Derive the malware families a run is compatible with from its observed
+/// techniques. A single network connection or a lone download is not enough:
+/// each family below needs the combination described in its guard.
+pub fn malware_kinds<'a>(techniques: impl IntoIterator<Item = &'a str>) -> Vec<MalwareKind> {
+    let techniques: Vec<&str> = techniques.into_iter().collect();
+    let has = |prefix: &str| {
+        techniques
+            .iter()
+            .any(|technique| technique.starts_with(prefix))
+    };
+    let mut kinds = Vec::new();
+
+    if has("T1486") || has("T1490") {
+        push_kind(&mut kinds, &techniques, "ransomware", &["T1486", "T1490"]);
+    }
+    if has("T1003") || has("T1555") || has("T1552") || has("T1539") {
+        push_kind(
+            &mut kinds,
+            &techniques,
+            "stealer",
+            &["T1003", "T1555", "T1552", "T1539"],
+        );
+    }
+    let loader_transfer = has("T1105") || has("T1574");
+    let loader_exec = has("T1059") || has("T1218") || has("T1204");
+    if loader_transfer && loader_exec {
+        push_kind(
+            &mut kinds,
+            &techniques,
+            "loader",
+            &["T1105", "T1574", "T1059", "T1218", "T1204"],
+        );
+    }
+    let worm_discovery = has("T1046") || has("T1210");
+    let worm_lateral = has("T1021") || has("T1570");
+    if worm_discovery && worm_lateral {
+        push_kind(
+            &mut kinds,
+            &techniques,
+            "worm",
+            &["T1046", "T1210", "T1021", "T1570"],
+        );
+    }
+    let backdoor_network = has("T1071") || has("T1095") || has("T1571");
+    let backdoor_persistence = has("T1547") || has("T1543") || has("T1053");
+    if backdoor_network && backdoor_persistence {
+        push_kind(
+            &mut kinds,
+            &techniques,
+            "backdoor",
+            &["T1071", "T1095", "T1571", "T1547", "T1543", "T1053"],
+        );
+    }
+    if has("T1485") || has("T1561") {
+        push_kind(&mut kinds, &techniques, "wiper", &["T1485", "T1561"]);
+    }
+
+    kinds
+}
+
+fn push_kind(
+    kinds: &mut Vec<MalwareKind>,
+    techniques: &[&str],
+    kind: &'static str,
+    prefixes: &[&str],
+) {
+    let mut evidence = Vec::new();
+    for technique in techniques {
+        if prefixes.iter().any(|prefix| technique.starts_with(prefix)) {
+            let technique = (*technique).to_string();
+            if !evidence.contains(&technique) {
+                evidence.push(technique);
+            }
+        }
+    }
+    if !evidence.is_empty() {
+        kinds.push(MalwareKind {
+            kind,
+            techniques: evidence,
+        });
+    }
+}
+
 const MAX_FINDINGS: usize = 50;
 pub(super) const MAX_PER_TECHNIQUE: usize = 10;
 
@@ -97,7 +188,6 @@ pub(super) fn analyze_with_connections(
     }
 
     ransomware(&mut findings, &mut seen, file_events);
-    mass_file_changes(&mut findings, &mut seen, etw_events, file_events, &scope);
     run_keys(
         &mut findings,
         &mut seen,
@@ -1674,78 +1764,6 @@ fn ransomware(
     }
 }
 
-/// Ransomware also changes files en masse, not only with a known extension or
-/// note. Three thresholds, all over non-cache files: many modified files, many
-/// created files, or many deletions in the attributed trace.
-fn mass_file_changes(
-    findings: &mut Vec<BehaviorFinding>,
-    seen: &mut HashSet<String>,
-    etw_events: &[SandboxEtwEvent],
-    file_events: &[SandboxFileEvent],
-    scope: &HashSet<u32>,
-) {
-    const MODIFIED_THRESHOLD: usize = 30;
-    const CREATED_THRESHOLD: usize = 100;
-    const DELETED_THRESHOLD: usize = 30;
-
-    let mut modified = 0usize;
-    let mut created = 0usize;
-    for file in file_events {
-        if file.cache {
-            continue;
-        }
-        if file.created {
-            created += 1;
-        } else {
-            modified += 1;
-        }
-    }
-    if modified >= MODIFIED_THRESHOLD {
-        push(
-            findings,
-            seen,
-            "T1486",
-            "Data encrypted for impact",
-            format!("{modified} file(s) modified in the snapshot"),
-        );
-    }
-    if created >= CREATED_THRESHOLD {
-        push(
-            findings,
-            seen,
-            "T1486",
-            "Data encrypted for impact",
-            format!("{created} file(s) created in the snapshot"),
-        );
-    }
-
-    let mut deletions = 0usize;
-    let mut example: Option<String> = None;
-    for event in etw_events {
-        if !event_in_scope(event, scope)
-            || event.kind != "file-delete"
-            || is_powershell_policy_test(&event.detail)
-            || is_cache_path(&event.detail)
-        {
-            continue;
-        }
-        deletions += 1;
-        if example.is_none() {
-            example = Some(event.detail.clone());
-        }
-    }
-    if deletions >= DELETED_THRESHOLD {
-        let example = example.unwrap_or_default();
-        push(
-            findings,
-            seen,
-            "T1485",
-            "Data destruction",
-            format!("{deletions} file deletion(s) observed, e.g. {example}"),
-        );
-    }
-}
-
 fn push(
     findings: &mut Vec<BehaviorFinding>,
     seen: &mut HashSet<String>,
@@ -3144,13 +3162,36 @@ mod tests {
         }
     }
 
-    fn cached_modified(path: &str) -> SandboxFileEvent {
-        SandboxFileEvent {
-            path: path.to_string(),
-            created: false,
-            cache: true,
-            ..SandboxFileEvent::default()
-        }
+    #[test]
+    fn malware_kinds_need_combined_evidence() {
+        assert!(malware_kinds(std::iter::empty::<&str>()).is_empty());
+
+        let ransomware = malware_kinds(["T1486"]);
+        assert_eq!(ransomware.len(), 1);
+        assert_eq!(ransomware[0].kind, "ransomware");
+
+        let stealer = malware_kinds(["T1003.001", "T1555.003"]);
+        assert_eq!(stealer.len(), 1);
+        assert_eq!(stealer[0].kind, "stealer");
+
+        assert!(malware_kinds(["T1105"]).is_empty());
+        let loader = malware_kinds(["T1105", "T1059.001"]);
+        assert_eq!(loader.len(), 1);
+        assert_eq!(loader[0].kind, "loader");
+
+        assert!(malware_kinds(["T1046"]).is_empty());
+        let worm = malware_kinds(["T1046", "T1021.002"]);
+        assert_eq!(worm.len(), 1);
+        assert_eq!(worm[0].kind, "worm");
+
+        assert!(malware_kinds(["T1071.001"]).is_empty());
+        let backdoor = malware_kinds(["T1071.001", "T1547.001"]);
+        assert_eq!(backdoor.len(), 1);
+        assert_eq!(backdoor[0].kind, "backdoor");
+
+        let wiper = malware_kinds(["T1485"]);
+        assert_eq!(wiper.len(), 1);
+        assert_eq!(wiper[0].kind, "wiper");
     }
 
     #[test]
@@ -3173,52 +3214,21 @@ mod tests {
     }
 
     #[test]
-    fn mass_modification_creation_and_deletion_are_observed() {
+    fn file_volume_alone_is_not_impact() {
         let modified_files: Vec<SandboxFileEvent> = (0..30)
             .map(|index| modified(&format!("C:\\Users\\a\\doc{index}.dat")))
             .collect();
-        let findings = analyze(&[], None, &[], &[], &[], &modified_files);
-        assert!(techniques(&findings).contains(&"T1486"));
-        assert!(
-            findings
-                .iter()
-                .any(|finding| finding.detail.contains("30 file(s) modified"))
-        );
+        assert!(analyze(&[], None, &[], &[], &[], &modified_files).is_empty());
 
-        let created_files: Vec<SandboxFileEvent> = (0..100)
+        let created_files: Vec<SandboxFileEvent> = (0..150)
             .map(|index| file(&format!("C:\\Users\\a\\new{index}.dat")))
             .collect();
-        let findings = analyze(&[], None, &[], &[], &[], &created_files);
-        assert!(
-            findings
-                .iter()
-                .any(|finding| finding.detail.contains("100 file(s) created"))
-        );
+        assert!(analyze(&[], None, &[], &[], &[], &created_files).is_empty());
 
-        let deletes: Vec<SandboxEtwEvent> = (0..30)
+        let deletes: Vec<SandboxEtwEvent> = (0..40)
             .map(|index| etw("file-delete", 5, &format!("C:\\Users\\a\\gone{index}.dat")))
             .collect();
-        let findings = analyze(&[], None, &deletes, &[], &[], &[]);
-        assert_eq!(techniques(&findings), vec!["T1485"]);
-        assert!(findings[0].detail.contains("30 file deletion(s)"));
-    }
-
-    #[test]
-    fn powershell_policy_test_deletions_are_not_mass_destruction() {
-        let mut events = vec![etw(
-            "file-delete",
-            5,
-            "C:\\Temp\\__PSScriptPolicyTest_x.ps1",
-        )];
-        events.extend(
-            (0..30).map(|index| etw("file-delete", 5, &format!("C:\\Users\\a\\gone{index}.dat"))),
-        );
-
-        let findings = analyze(&[], None, &events, &[], &[], &[]);
-
-        assert_eq!(techniques(&findings), vec!["T1485"]);
-        assert!(findings[0].detail.contains("30 file deletion(s)"));
-        assert!(!findings[0].detail.contains("PSScriptPolicyTest"));
+        assert!(analyze(&[], None, &deletes, &[], &[], &[]).is_empty());
     }
 
     #[test]
@@ -3240,17 +3250,6 @@ mod tests {
             })
             .collect();
         assert!(analyze(&[], None, &deletes, &[], &[], &[]).is_empty());
-    }
-
-    #[test]
-    fn cached_modifications_do_not_count_as_mass_changes() {
-        let files: Vec<SandboxFileEvent> = (0..30)
-            .map(|index| cached_modified(&format!("C:\\Cache\\{index}.dat")))
-            .collect();
-
-        let findings = analyze(&[], None, &[], &[], &[], &files);
-
-        assert!(findings.is_empty());
     }
 
     #[test]
@@ -3343,7 +3342,7 @@ mod tests {
 
         assert!(findings.len() <= MAX_FINDINGS);
         assert!(techniques(&findings).contains(&"T1486"));
-        assert!(techniques(&findings).contains(&"T1485"));
+        assert!(!techniques(&findings).contains(&"T1485"));
     }
 
     #[test]

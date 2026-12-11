@@ -617,6 +617,30 @@ impl Strings {
         )
     }
 
+    pub fn malware_kinds_title(&self) -> &'static str {
+        self.pick("Compatible malware types", "Tipos de malware compatibles")
+    }
+
+    pub fn malware_kind(&self, kind: &str) -> &'static str {
+        let (en, es) = match kind {
+            "ransomware" => ("ransomware", "ransomware"),
+            "stealer" => ("infostealer", "infostealer"),
+            "loader" => ("loader", "loader"),
+            "worm" => ("worm", "gusano"),
+            "backdoor" => ("backdoor", "backdoor"),
+            "wiper" => ("wiper", "wiper"),
+            _ => ("other", "otro"),
+        };
+        self.pick(en, es)
+    }
+
+    pub fn malware_kinds_note(&self) -> &'static str {
+        self.pick(
+            "compatibility from observed techniques, not a verdict",
+            "compatibilidad según técnicas observadas, no un veredicto",
+        )
+    }
+
     pub fn behavior_category(&self, technique: &str) -> &'static str {
         let (en, es) = if technique.starts_with("T1003") || technique.starts_with("T1555") {
             ("Credentials", "Credenciales")
@@ -672,8 +696,8 @@ impl Strings {
     pub fn behavior_description(&self, technique: &str) -> &'static str {
         let (en, es) = match technique {
             "T1486" => (
-                "encrypted or mass-modified files, compatible with ransomware",
-                "cifró o modificó archivos en masa, compatible con ransomware",
+                "encrypted files or left a ransom note, compatible with ransomware",
+                "cifró archivos o dejó una nota de rescate, compatible con ransomware",
             ),
             "T1485" => ("deleted files in bulk", "borró archivos en masa"),
             "T1547.001" => (
@@ -1207,6 +1231,10 @@ mod tests {
         assert_eq!(es.behavior_category("T1071"), "Red");
         assert_eq!(en.behavior_category("T1014"), "Defense evasion");
         assert!(es.behavior_description("T1486").contains("ransomware"));
+        assert_ne!(en.malware_kinds_title(), es.malware_kinds_title());
+        assert_eq!(en.malware_kind("ransomware"), "ransomware");
+        assert_eq!(es.malware_kind("worm"), "gusano");
+        assert_ne!(en.malware_kinds_note(), es.malware_kinds_note());
         assert!(en.behavior_description("T1071").contains("direct IP"));
         assert!(en.behavior_description("T1543.003").contains("driver"));
         assert!(es.behavior_description("T1014").contains("driver"));
