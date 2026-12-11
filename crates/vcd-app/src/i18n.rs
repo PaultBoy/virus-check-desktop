@@ -208,6 +208,25 @@ impl Strings {
         self.pick("Copy JSON", "Copiar JSON")
     }
 
+    pub fn open_json(&self) -> &'static str {
+        self.pick("Open JSON", "Abrir JSON")
+    }
+
+    pub fn export_combined_json(&self) -> &'static str {
+        self.pick("Export combined JSON", "Exportar JSON conjunto")
+    }
+
+    pub fn saved_to(&self) -> &'static str {
+        self.pick("Saved to", "Guardado en")
+    }
+
+    pub fn detonation_empty(&self) -> &'static str {
+        self.pick(
+            "Run the sample in isolation to see the report here.",
+            "Ejecuta la muestra en aislamiento para ver el informe aquí.",
+        )
+    }
+
     pub fn detonation_title(&self) -> &'static str {
         self.pick("Sandbox detonation", "Detonación en aislamiento")
     }
@@ -1415,6 +1434,18 @@ mod tests {
             duration_ms: 0,
         };
         assert!(es.engine_summary(&skipped).contains("no es una imagen PE"));
+    }
+
+    #[test]
+    fn the_json_actions_are_translated() {
+        let en = Strings { lang: Lang::En };
+        let es = Strings { lang: Lang::Es };
+
+        assert_eq!(en.open_json(), "Open JSON");
+        assert_eq!(es.open_json(), "Abrir JSON");
+        assert_eq!(en.export_combined_json(), "Export combined JSON");
+        assert_eq!(es.saved_to(), "Guardado en");
+        assert_ne!(en.detonation_empty(), es.detonation_empty());
     }
 
     #[test]

@@ -416,6 +416,45 @@ impl App {
         self.campaign = None;
     }
 
+    fn export_combined_json(&mut self) {
+        let Some(index) = self.selected else {
+            return;
+        };
+        let Some(scan) = self.files.get(index).and_then(|row| row.report.as_ref()) else {
+            return;
+        };
+        let Ok(scan_value) = serde_json::to_value(scan) else {
+            return;
+        };
+        let sha = scan.hashes.sha256.clone();
+        let mut combined = serde_json::Map::new();
+        combined.insert("scan".to_string(), scan_value);
+        if let Some(detonation) = &self.detonation
+            && let Ok(value) = serde_json::to_value(detonation)
+        {
+            combined.insert("detonation".to_string(), value);
+        }
+        if let Some(campaign) = &self.campaign
+            && let Ok(value) = serde_json::to_value(campaign)
+        {
+            combined.insert("campaign".to_string(), value);
+        }
+        let Ok(json) = serde_json::to_string_pretty(&serde_json::Value::Object(combined)) else {
+            return;
+        };
+        let Some(path) = rfd::FileDialog::new()
+            .set_file_name(format!("{sha}-combined.json"))
+            .add_filter("JSON", &["json"])
+            .save_file()
+        else {
+            return;
+        };
+        match std::fs::write(&path, json) {
+            Ok(()) => self.notice = Some(format!("{} {}", self.strings.saved_to(), path.display())),
+            Err(error) => self.notice = Some(error.to_string()),
+        }
+    }
+
     fn busy(&self) -> bool {
         matches!(self.phase, Phase::Starting | Phase::Scanning)
             || self.detonating
@@ -1012,6 +1051,23 @@ impl App {
                 self.clear_results();
             }
 
+            let detonable_selected = self
+                .selected
+                .and_then(|index| self.files.get(index))
+                .and_then(|row| row.report.as_ref())
+                .is_some_and(detonable);
+            let has_detonation = self.detonation.is_some() || self.campaign.is_some();
+            if detonable_selected
+                && ui
+                    .add_enabled(
+                        has_detonation && !self.busy(),
+                        egui::Button::new(self.strings.export_combined_json()),
+                    )
+                    .clicked()
+            {
+                self.export_combined_json();
+            }
+
             if matches!(self.phase, Phase::Starting | Phase::Scanning)
                 && ui.button(self.strings.cancel()).clicked()
             {
@@ -1205,7 +1261,18 @@ impl App {
         };
         let mut request_sandbox_prompt = false;
 
-        if self.campaign.is_some() || self.detonation.is_some() {
+        let detonable_file = detonable(&file);
+        let show_detonation =
+            detonable_file || self.campaign.is_some() || self.detonation.is_some();
+        let detonation_json = if let Some(campaign) = &self.campaign {
+            serde_json::to_string_pretty(campaign).ok()
+        } else if let Some(detonation) = &self.detonation {
+            serde_json::to_string_pretty(detonation).ok()
+        } else {
+            None
+        };
+
+        if show_detonation {
             // Keep a floor for the analysis pane: the detonation divider can
             // be dragged up, but not over the whole detail area.
             let max_height = (ui.available_height() - 140.0).max(150.0);
@@ -1220,6 +1287,38 @@ impl App {
                     egui::Frame::new()
                         .inner_margin(egui::Margin::symmetric(8, 4))
                         .show(ui, |ui| {
+                            if self.campaign.is_none() {
+                                block_header(ui, self.strings.detonation_title());
+                            }
+                            ui.horizontal_wrapped(|ui| {
+                                if detonable_file
+                                    && ui
+                                        .add_enabled(
+                                            !self.busy(),
+                                            egui::Button::new(self.strings.detonate_action()),
+                                        )
+                                        .clicked()
+                                {
+                                    request_sandbox_prompt = true;
+                                }
+                                if self.detonating {
+                                    ui.spinner();
+                                    ui.label(self.strings.booting_sandbox());
+                                }
+                                if let Some(json) = &detonation_json {
+                                    if ui.button(self.strings.copy_json()).clicked() {
+                                        ui.ctx().copy_text(json.clone());
+                                    }
+                                    if ui.button(self.strings.open_json()).clicked()
+                                        && let Err(error) = open_json(
+                                            &format!("{}-detonation.json", file.hashes.sha256),
+                                            json,
+                                        )
+                                    {
+                                        self.notice = Some(error.to_string());
+                                    }
+                                }
+                            });
                             egui::ScrollArea::vertical()
                                 .id_salt("detonation_scroll")
                                 .auto_shrink([false, false])
@@ -1227,12 +1326,15 @@ impl App {
                                     if let Some(campaign) = &self.campaign {
                                         render_campaign(ui, campaign, &self.strings);
                                     } else if let Some(detonation) = &self.detonation {
-                                        block_header(ui, self.strings.detonation_title());
                                         render_detonation(
                                             ui,
                                             detonation,
                                             self.detonation_view.as_ref(),
                                             &self.strings,
+                                        );
+                                    } else {
+                                        ui.label(
+                                            RichText::new(self.strings.detonation_empty()).weak(),
                                         );
                                     }
                                 });
@@ -1300,33 +1402,25 @@ impl App {
                             engine_card(ui, engine, &self.strings);
                         }
 
-                        if detonable(&file) {
-                            if ui
-                                .add_enabled(
-                                    !self.busy(),
-                                    egui::Button::new(self.strings.detonate_action()),
-                                )
-                                .clicked()
-                            {
-                                request_sandbox_prompt = true;
-                            }
-                        } else {
+                        if !detonable_file {
                             ui.label(RichText::new(self.strings.detonation_only()).weak());
                         }
 
-                        if self.detonating {
-                            ui.horizontal(|ui| {
-                                ui.spinner();
-                                ui.label(self.strings.booting_sandbox());
-                            });
-                        }
-
                         ui.add_space(4.0);
-                        if ui.button(self.strings.copy_json()).clicked()
-                            && let Ok(json) = serde_json::to_string_pretty(&file)
-                        {
-                            ui.ctx().copy_text(json);
-                        }
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.button(self.strings.copy_json()).clicked()
+                                && let Ok(json) = serde_json::to_string_pretty(&file)
+                            {
+                                ui.ctx().copy_text(json);
+                            }
+                            if ui.button(self.strings.open_json()).clicked()
+                                && let Ok(json) = serde_json::to_string_pretty(&file)
+                                && let Err(error) =
+                                    open_json(&format!("{}-scan.json", file.hashes.sha256), &json)
+                            {
+                                self.notice = Some(error.to_string());
+                            }
+                        });
                     });
             });
 
@@ -1697,15 +1791,15 @@ fn block_header(ui: &mut egui::Ui, title: impl Into<String>) {
     ui.add_space(4.0);
 }
 
-/// A thick, full-width rule at the top of the detonation pane. The panel's
-/// resize line is thin; this bar makes the split between the two spaces
-/// visible while the panel stays resizable.
+/// A full-width spacer at the top of the detonation pane. It uses the panel
+/// background, so the split is marked by the panel separator and the gap, not
+/// by a colored bar.
 fn pane_divider(ui: &mut egui::Ui) {
-    let accent = ui.visuals().selection.bg_fill;
+    let fill = ui.visuals().panel_fill;
     let (rect, _) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 8.0), egui::Sense::hover());
     ui.painter()
-        .rect_filled(rect, egui::CornerRadius::ZERO, accent);
+        .rect_filled(rect, egui::CornerRadius::ZERO, fill);
 }
 
 fn render_run_summary(ui: &mut egui::Ui, detonation: &Detonation, strings: &Strings) {
@@ -2333,6 +2427,17 @@ fn engine_status_color(status: &EngineStatus) -> Color32 {
         EngineStatus::Unavailable { .. } => Color32::from_rgb(200, 190, 90),
         EngineStatus::Failed { .. } => malicious_color(),
     }
+}
+
+fn open_json(name: &str, json: &str) -> std::io::Result<()> {
+    let dir = std::env::temp_dir().join("VirusCheckDesktop");
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join(name);
+    std::fs::write(&path, json)?;
+    std::process::Command::new("explorer.exe")
+        .arg(path)
+        .spawn()?;
+    Ok(())
 }
 
 fn human_size(bytes: u64) -> String {
