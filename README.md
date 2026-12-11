@@ -189,8 +189,9 @@ each verdict and detection is shown next to the file. Files are found by
 snapshot, so they are not attributed to a process; the DNS cache list is the
 system cache at the end of the run, while ETW `dns-query` events are per
 process; the 250 ms sampling can miss events that live less than that; and a
-bound UDP socket is not proof of traffic. The desktop report lists the DNS names
-and answers the sample tried, including failed lookups, after the run summary.
+bound UDP socket is not proof of traffic. The desktop report lists the first 20
+DNS names and answers the sample tried, including failed lookups, after the run
+summary; the JSON has the full list.
 
 Observed behavior maps direct, attributed evidence (Run keys, Startup folder,
 Winlogon, IFEO, COM and Defender keys, services, scheduled tasks and WMI

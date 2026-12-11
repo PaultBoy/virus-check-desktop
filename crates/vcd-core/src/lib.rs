@@ -23,9 +23,10 @@ pub(crate) mod test_support;
 pub use sandbox::{
     Backend, BehaviorFinding, Campaign, CampaignBehavior, CampaignFailure, CampaignPlan,
     CampaignRun, DetonateOptions, Detonation, Edition, MAX_CAMPAIGN_RUNS, MalwareKind,
-    ProcessTreeLine, SandboxError, SandboxFileEvent, SandboxSupport, TimelineEvent, TimelineKind,
-    configure_sandboxie_now, configure_sandboxie_ui, detect_support, detonate, detonate_campaign,
-    detonate_with, enable_windows_sandbox, install_sandboxie, malware_kinds, stop_sbie_ctrl,
+    ProcessTreeLine, SandboxError, SandboxEtwEvent, SandboxFileEvent, SandboxSupport,
+    TimelineEvent, TimelineKind, configure_sandboxie_now, configure_sandboxie_ui, detect_support,
+    detonate, detonate_campaign, detonate_with, enable_windows_sandbox, install_sandboxie,
+    malware_kinds, stop_sbie_ctrl,
 };
 
 pub use clamav_install::{

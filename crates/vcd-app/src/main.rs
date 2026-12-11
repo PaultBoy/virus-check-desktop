@@ -18,8 +18,8 @@ use eframe::egui::{self, Color32, RichText};
 use i18n::Strings;
 use vcd_core::{
     Backend, Campaign, ClamavStatus, Coverage, DetonateOptions, Detonation, InstallStep,
-    SandboxSupport, ScanReport, Severity, Summary, TimelineEvent, TimelineKind, Verdict,
-    clamav_status, configure_sandboxie_now, configure_sandboxie_ui, detect_support,
+    SandboxEtwEvent, SandboxSupport, ScanReport, Severity, Summary, TimelineEvent, TimelineKind,
+    Verdict, clamav_status, configure_sandboxie_now, configure_sandboxie_ui, detect_support,
     enable_windows_sandbox, malware_kinds, stop_sbie_ctrl,
 };
 
@@ -1244,114 +1244,124 @@ impl App {
             .id_salt("analysis_scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.add_space(6.0);
-                block_header(ui, self.strings.analysis_title());
-                ui.label(
-                    RichText::new(self.strings.verdict(file.verdict))
-                        .size(22.0)
-                        .strong()
-                        .color(verdict_color(file.verdict)),
-                );
-                ui.label(
-                    RichText::new(file.target.display().to_string())
-                        .monospace()
-                        .weak(),
-                );
-
-                section_header(ui, self.strings.file_details_title());
-
-                egui::Grid::new("file_meta")
-                    .num_columns(2)
-                    .spacing([14.0, 4.0])
+                egui::Frame::new()
+                    .inner_margin(egui::Margin::symmetric(8, 4))
                     .show(ui, |ui| {
-                        ui.label(self.strings.size());
-                        ui.label(human_size(file.size));
-                        ui.end_row();
-
-                        ui.label(self.strings.kind());
-                        ui.label(file.content_type.as_str());
-                        ui.end_row();
-
-                        if let Some(extension) = &file.extension {
-                            ui.label(self.strings.extension());
-                            ui.label(format!(".{extension}"));
-                            ui.end_row();
-                        }
-
-                        ui.label("SHA-256");
-                        ui.label(RichText::new(&file.hashes.sha256).monospace());
-                        ui.end_row();
-
-                        ui.label("SHA-1");
-                        ui.label(RichText::new(&file.hashes.sha1).monospace());
-                        ui.end_row();
-
-                        ui.label("MD5");
-                        ui.label(RichText::new(&file.hashes.md5).monospace());
-                        ui.end_row();
-                    });
-
-                section_header(ui, self.strings.engines_title());
-
-                for engine in &file.engines {
-                    section_header(ui, &engine.engine);
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(engine.status.as_str()).weak());
-                        ui.label(RichText::new(coverage_text(&engine.coverage)).weak());
-                        if engine.duration_ms > 0 {
-                            ui.label(RichText::new(format!("{} ms", engine.duration_ms)).weak());
-                        }
-                    });
-
-                    for fact in &engine.facts {
+                        ui.add_space(6.0);
+                        block_header(ui, self.strings.analysis_title());
                         ui.label(
-                            RichText::new(format!("{}: {}", fact.name, shorten(&fact.value, 160)))
+                            RichText::new(self.strings.verdict(file.verdict))
+                                .size(22.0)
+                                .strong()
+                                .color(verdict_color(file.verdict)),
+                        );
+                        ui.label(
+                            RichText::new(file.target.display().to_string())
                                 .monospace()
                                 .weak(),
                         );
-                    }
 
-                    for detection in &engine.detections {
-                        ui.label(
-                            RichText::new(format!(
-                                "[{}] {}",
-                                detection.severity.as_str(),
-                                detection.detail
-                            ))
-                            .color(severity_color(detection.severity)),
-                        );
-                    }
+                        section_header(ui, self.strings.file_details_title());
 
-                    ui.add_space(6.0);
-                }
+                        egui::Grid::new("file_meta")
+                            .num_columns(2)
+                            .spacing([14.0, 4.0])
+                            .show(ui, |ui| {
+                                ui.label(self.strings.size());
+                                ui.label(human_size(file.size));
+                                ui.end_row();
 
-                if detonable(&file) {
-                    if ui
-                        .add_enabled(
-                            !self.busy(),
-                            egui::Button::new(self.strings.detonate_action()),
-                        )
-                        .clicked()
-                    {
-                        request_sandbox_prompt = true;
-                    }
-                } else {
-                    ui.label(RichText::new(self.strings.detonation_only()).weak());
-                }
+                                ui.label(self.strings.kind());
+                                ui.label(file.content_type.as_str());
+                                ui.end_row();
 
-                if self.detonating {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label(self.strings.booting_sandbox());
+                                if let Some(extension) = &file.extension {
+                                    ui.label(self.strings.extension());
+                                    ui.label(format!(".{extension}"));
+                                    ui.end_row();
+                                }
+
+                                ui.label("SHA-256");
+                                ui.label(RichText::new(&file.hashes.sha256).monospace());
+                                ui.end_row();
+
+                                ui.label("SHA-1");
+                                ui.label(RichText::new(&file.hashes.sha1).monospace());
+                                ui.end_row();
+
+                                ui.label("MD5");
+                                ui.label(RichText::new(&file.hashes.md5).monospace());
+                                ui.end_row();
+                            });
+
+                        section_header(ui, self.strings.engines_title());
+
+                        for engine in &file.engines {
+                            section_header(ui, &engine.engine);
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(engine.status.as_str()).weak());
+                                ui.label(RichText::new(coverage_text(&engine.coverage)).weak());
+                                if engine.duration_ms > 0 {
+                                    ui.label(
+                                        RichText::new(format!("{} ms", engine.duration_ms)).weak(),
+                                    );
+                                }
+                            });
+
+                            for fact in &engine.facts {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{}: {}",
+                                        fact.name,
+                                        shorten(&fact.value, 160)
+                                    ))
+                                    .monospace()
+                                    .weak(),
+                                );
+                            }
+
+                            for detection in &engine.detections {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "[{}] {}",
+                                        detection.severity.as_str(),
+                                        detection.detail
+                                    ))
+                                    .color(severity_color(detection.severity)),
+                                );
+                            }
+
+                            ui.add_space(6.0);
+                        }
+
+                        if detonable(&file) {
+                            if ui
+                                .add_enabled(
+                                    !self.busy(),
+                                    egui::Button::new(self.strings.detonate_action()),
+                                )
+                                .clicked()
+                            {
+                                request_sandbox_prompt = true;
+                            }
+                        } else {
+                            ui.label(RichText::new(self.strings.detonation_only()).weak());
+                        }
+
+                        if self.detonating {
+                            ui.horizontal(|ui| {
+                                ui.spinner();
+                                ui.label(self.strings.booting_sandbox());
+                            });
+                        }
+
+                        ui.add_space(4.0);
+                        if ui.button(self.strings.copy_json()).clicked()
+                            && let Ok(json) = serde_json::to_string_pretty(&file)
+                        {
+                            ui.ctx().copy_text(json);
+                        }
                     });
-                }
-
-                ui.add_space(4.0);
-                if ui.button(self.strings.copy_json()).clicked()
-                    && let Ok(json) = serde_json::to_string_pretty(&file)
-                {
-                    ui.ctx().copy_text(json);
-                }
             });
 
         if request_sandbox_prompt {
@@ -1433,9 +1443,12 @@ impl eframe::App for App {
                 .get(*index)
                 .is_some_and(|row| row.report.is_some())
         }) {
+            let detail_frame =
+                egui::Frame::side_top_panel(&ctx.style()).inner_margin(egui::Margin::ZERO);
             egui::SidePanel::right("detail")
                 .resizable(true)
                 .default_width(460.0)
+                .frame(detail_frame)
                 .show(ctx, |ui| self.detail(ui, index));
         }
 
@@ -1905,13 +1918,18 @@ fn render_activity(ui: &mut egui::Ui, detonation: &Detonation, strings: &Strings
     }
 }
 
-fn render_dns_queries(ui: &mut egui::Ui, detonation: &Detonation, strings: &Strings) {
-    let mut dns_queries: Vec<&str> = Vec::new();
-    for event in &detonation.etw_events {
-        if event.kind == "dns-query" && !dns_queries.contains(&event.detail.as_str()) {
-            dns_queries.push(&event.detail);
+fn unique_dns_queries(events: &[SandboxEtwEvent]) -> Vec<&str> {
+    let mut queries = Vec::new();
+    for event in events {
+        if event.kind == "dns-query" && !queries.contains(&event.detail.as_str()) {
+            queries.push(event.detail.as_str());
         }
     }
+    queries
+}
+
+fn render_dns_queries(ui: &mut egui::Ui, detonation: &Detonation, strings: &Strings) {
+    let dns_queries = unique_dns_queries(&detonation.etw_events);
     if dns_queries.is_empty() {
         return;
     }
@@ -2438,8 +2456,39 @@ mod notice_tests {
 
     use super::{
         FileRow, RowStatus, append_planned, dedupe_paths, is_sandboxie_notice, is_sandboxie_path,
-        stream_parts, system_powershell,
+        stream_parts, system_powershell, unique_dns_queries,
     };
+    use vcd_core::SandboxEtwEvent;
+
+    #[test]
+    fn dns_queries_are_unique_and_exclude_other_events() {
+        let mut events: Vec<SandboxEtwEvent> = (0..21_i64)
+            .map(|index| SandboxEtwEvent {
+                at_ms: index,
+                kind: "dns-query".to_string(),
+                pid: Some(5),
+                detail: format!("name{index}.example -> 1.2.3.{index}"),
+            })
+            .collect();
+        events.push(SandboxEtwEvent {
+            at_ms: 21,
+            kind: "dns-query".to_string(),
+            pid: Some(5),
+            detail: "name0.example -> 1.2.3.0".to_string(),
+        });
+        events.push(SandboxEtwEvent {
+            at_ms: 22,
+            kind: "file-create".to_string(),
+            pid: Some(5),
+            detail: "x".to_string(),
+        });
+
+        let unique = unique_dns_queries(&events);
+
+        assert_eq!(unique.len(), 21);
+        assert!(unique.iter().all(|detail| *detail != "x"));
+        assert_eq!(unique[0], "name0.example -> 1.2.3.0");
+    }
 
     #[test]
     fn planned_rows_append_and_keep_the_batch_order() {
