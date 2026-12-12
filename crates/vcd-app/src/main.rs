@@ -1813,6 +1813,14 @@ fn render_campaign(ui: &mut egui::Ui, campaign: &Campaign, strings: &Strings) {
     ui.add_space(6.0);
 }
 
+fn capitalize_first(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
 /// Limits and caveats are context the reader must see before trusting the
 /// report, so they get their own tinted card instead of a run of amber lines.
 fn caveats_frame(ui: &mut egui::Ui, title: &str, caveats: &[String], strings: &Strings) {
@@ -1839,7 +1847,7 @@ fn caveats_frame(ui: &mut egui::Ui, title: &str, caveats: &[String], strings: &S
             });
             ui.add_space(4.0);
             for caveat in caveats {
-                let caveat = strings.detonation_caveat(caveat);
+                let caveat = capitalize_first(&strings.detonation_caveat(caveat));
                 ui.horizontal_top(|ui| {
                     ui.label(RichText::new("•").color(accent).size(14.0));
                     ui.add(egui::Label::new(RichText::new(caveat).size(13.0)).wrap());
@@ -2815,11 +2823,22 @@ mod notice_tests {
     use std::path::PathBuf;
 
     use super::{
-        FileRow, RowStatus, append_planned, combined_entry, dedupe_paths, is_sandboxie_notice,
-        is_sandboxie_path, sample_matches, store_detonation, stream_parts, system_powershell,
-        unique_dns_queries,
+        FileRow, RowStatus, append_planned, capitalize_first, combined_entry, dedupe_paths,
+        is_sandboxie_notice, is_sandboxie_path, sample_matches, store_detonation, stream_parts,
+        system_powershell, unique_dns_queries,
     };
     use vcd_core::{Detonation, SandboxEtwEvent};
+
+    #[test]
+    fn caveat_bullets_start_with_a_capital() {
+        assert_eq!(
+            capitalize_first("los archivos se encuentran"),
+            "Los archivos se encuentran"
+        );
+        assert_eq!(capitalize_first("éxito"), "Éxito");
+        assert_eq!(capitalize_first("3 de 4 ejecuciones"), "3 de 4 ejecuciones");
+        assert_eq!(capitalize_first(""), "");
+    }
 
     #[test]
     fn a_detonation_lands_on_its_own_row() {
