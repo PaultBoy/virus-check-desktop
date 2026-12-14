@@ -1229,7 +1229,9 @@ impl App {
             return;
         }
 
-        let row_height = ui.text_style_height(&egui::TextStyle::Monospace) + 8.0;
+        let row_height = (ui.text_style_height(&egui::TextStyle::Monospace)
+            + 2.0 * ui.spacing().button_padding.y)
+            .max(ui.spacing().interact_size.y);
         let mut clicked = None;
         let processing = self.current_pending();
         let scanning = self.phase == Phase::Scanning;
@@ -1238,65 +1240,77 @@ impl App {
             .auto_shrink([false, false])
             .show_rows(ui, row_height, self.files.len(), |ui, range| {
                 for index in range {
-                    let row = &self.files[index];
-                    let path = self.display_path(&row.path);
-                    match row.status {
-                        RowStatus::Done => {
-                            let Some(report) = row.report.as_ref() else {
-                                continue;
-                            };
-                            let line = format!(
-                                "{:<12}  {:<58}  {}",
-                                self.strings.verdict(report.verdict),
-                                path,
-                                findings(report)
-                            );
-                            let text = RichText::new(line)
-                                .monospace()
-                                .color(verdict_color(report.verdict));
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(ui.available_width(), row_height),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            let row = &self.files[index];
+                            let path = self.display_path(&row.path);
+                            match row.status {
+                                RowStatus::Done => {
+                                    if let Some(report) = row.report.as_ref() {
+                                        let line = format!(
+                                            "{:<12}  {:<58}  {}",
+                                            self.strings.verdict(report.verdict),
+                                            path,
+                                            findings(report)
+                                        );
+                                        let text = RichText::new(line)
+                                            .monospace()
+                                            .color(verdict_color(report.verdict));
 
-                            if ui
-                                .scope(|ui| {
-                                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                                    ui.visuals_mut().override_text_color =
-                                        Some(verdict_color(report.verdict));
-                                    ui.selectable_label(self.selected == Some(index), text)
-                                })
-                                .inner
-                                .clicked()
-                            {
-                                clicked = Some(index);
-                            }
-                        }
-                        RowStatus::Error => {
-                            let error = row.error.as_deref().unwrap_or("");
-                            ui.label(
-                                RichText::new(format!("ERROR      {path}  {error}"))
-                                    .monospace()
-                                    .color(Color32::from_rgb(200, 190, 90)),
-                            );
-                        }
-                        RowStatus::Skipped => {
-                            let reason = row.error.as_deref().unwrap_or("");
-                            ui.label(
-                                RichText::new(format!("SKIPPED    {path}  {reason}"))
-                                    .monospace()
-                                    .weak(),
-                            );
-                        }
-                        RowStatus::Pending => {
-                            if scanning && processing == Some(index) {
-                                ui.horizontal(|ui| {
-                                    ui.spinner();
+                                        if ui
+                                            .scope(|ui| {
+                                                ui.style_mut().wrap_mode =
+                                                    Some(egui::TextWrapMode::Extend);
+                                                ui.visuals_mut().override_text_color =
+                                                    Some(verdict_color(report.verdict));
+                                                ui.selectable_label(
+                                                    self.selected == Some(index),
+                                                    text,
+                                                )
+                                            })
+                                            .inner
+                                            .clicked()
+                                        {
+                                            clicked = Some(index);
+                                        }
+                                    }
+                                }
+                                RowStatus::Error => {
+                                    let error = row.error.as_deref().unwrap_or("");
                                     ui.label(
-                                        RichText::new(self.strings.row_processing(&path)).strong(),
+                                        RichText::new(format!("ERROR      {path}  {error}"))
+                                            .monospace()
+                                            .color(Color32::from_rgb(200, 190, 90)),
                                     );
-                                });
-                            } else {
-                                ui.label(RichText::new(self.strings.row_queued(&path)).weak());
+                                }
+                                RowStatus::Skipped => {
+                                    let reason = row.error.as_deref().unwrap_or("");
+                                    ui.label(
+                                        RichText::new(format!("SKIPPED    {path}  {reason}"))
+                                            .monospace()
+                                            .weak(),
+                                    );
+                                }
+                                RowStatus::Pending => {
+                                    if scanning && processing == Some(index) {
+                                        ui.horizontal(|ui| {
+                                            ui.spinner();
+                                            ui.label(
+                                                RichText::new(self.strings.row_processing(&path))
+                                                    .strong(),
+                                            );
+                                        });
+                                    } else {
+                                        ui.label(
+                                            RichText::new(self.strings.row_queued(&path)).weak(),
+                                        );
+                                    }
+                                }
                             }
-                        }
-                    }
+                        },
+                    );
                 }
             });
 
