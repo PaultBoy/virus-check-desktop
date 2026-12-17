@@ -15,6 +15,7 @@ pub mod hashing;
 pub mod report;
 pub mod sandbox;
 pub mod scanner;
+pub mod update;
 pub mod verdict;
 
 #[cfg(test)]
