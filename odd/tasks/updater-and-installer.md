@@ -1,0 +1,46 @@
+# Update checker, in-app update status and per-user installer with context menu
+
+Objective: check GitHub Releases automatically and from a button, show in the UI
+whether the app is up to date, download the published installer after verifying
+its SHA-256, and ship an installer that adds context-menu entries to scan files
+and folders.
+
+Branch: `main`. Delivery: work-unit commits on main, tag release. Runner: `cargo test --workspace`.
+
+## Specs
+
+S1. Automatic update check at startup on a background thread (non-blocking, no scan data sent) and a manual **Check for updates** button. Smoke mode (`VCD_SMOKE`) skips the automatic request. The check reads `https://api.github.com/repos/PaultBoy/virus-check-desktop/releases/latest` with a `VirusCheckDesktop/<version>` User-Agent.
+
+S2. Version comparison parses `vMAJOR.MINOR.PATCH` numerically: a newer latest release means an update is available; equal or older means up to date. Malformed release tags return a clear error.
+
+S3. The status bar shows the update state: checking, up to date (with the current version), update available (with the latest version) and a **Download** button, downloading, downloaded with an **Install** button, or an error with a retry button. Labels are localized in English and Spanish. Install is disabled while a scan or detonation is busy.
+
+S4. Download fetches the release installer asset (`VirusCheckDesktop-Setup-*.exe`), verifies the asset's `sha256:` digest reported by the GitHub API, and fails closed when the installer or digest is missing or the hash does not match. Files are saved under `%LOCALAPPDATA%\VirusCheckDesktop\updates`. **Install** launches the verified installer; Inno Setup closes and restarts the running app.
+
+S5. The GUI executable accepts path arguments (`virus-check-desktop.exe <path>...`) and starts scanning those files or folders at startup through the existing scan flow.
+
+S6. The Inno Setup 6 installer (`installer/VirusCheckDesktop.iss`, built by `installer/build.ps1`) installs per user without administrator rights into `{localappdata}\Programs\Virus Check Desktop`, includes the GUI, the CLI, README and LICENSE, creates a Start Menu shortcut, offers an optional desktop icon, ships an uninstaller, carries the app icon and VersionInfo metadata, and outputs `VirusCheckDesktop-Setup-<version>.exe`.
+
+S7. The installer registers HKCU context-menu entries for files (`*\shell`), folders (`Directory\shell`) and folder backgrounds (`Directory\Background\shell`): localized verb (English `Scan with Virus Check Desktop`, Spanish `Analizar con Virus Check Desktop`), icon, `MultiSelectModel=Player` for files and folders, and a command launching `"{app}\virus-check-desktop.exe" "%1"` (or `"%V"` for folder backgrounds). The entries are an installer task (checked by default), skipped in silent installs when the task is disabled, and removed by uninstall.
+
+S8. CI builds the installer in its own job from the test job's binaries, silently installs and uninstalls it on the runner to assert the installed files and the context-menu registry entries exist and are removed, and uploads the installer artifact. The release job publishes the installer alongside `vcd.exe` and `virus-check-desktop.exe`. The README documents installation, updates, command-line paths and building the installer. Version bumps to 0.12.0.
+
+S9. Verification: unit tests for version comparison, release parsing, installer selection and digest validation; i18n tests; fmt/clippy/workspace tests; a real launch with a path argument showing the scan and the update status; installer build and silent install/uninstall in CI; Defender scan of the canary artifacts including the installer before tagging; release asset hashes recorded.
+
+## Tasks
+
+- T1 Core update module in `crates/vcd-core/src/update.rs`: pure version/release parsing, GitHub API check via the existing download helpers, verified installer download, tests. S1-S4. Done.
+- T2 App plumbing: startup path arguments, update state/events/threads, status-bar controls, English/Spanish strings and tests. S1-S5. Done.
+- T3 Installer: `.iss`, `build.ps1`, `.gitignore`, README, version 0.12.0. S6, S7. Done.
+- T4 CI installer job with silent install/uninstall smoke, installer artifact, release publishing. S8. Done.
+- T5 Verify and release: captures, tests, canary plus Defender scan of all assets, tag v0.12.0, hashes in the log. S9. Pending.
+
+## Log
+
+L1. User request (2026-12-17): "En primer lugar, gracias por todo el trabajo hasta la fecha. Luego, me gustaría añadir al programa un comprobador de actualizaciones, tanto automático como en botón, que te permita descargar una nueva versión si está disponible. También me gustaría que la interfaz indicase si el programa está actualizado o no. Además, me gustaría crear una versión instalable de este programa, la cual añada una opción en el menú contextual para poder analizar archivos y carpetas sin buscar el ejecutable tú."
+
+L2. Implemented the core updater in `crates/vcd-core/src/update.rs`: numeric `vMAJOR.MINOR.PATCH` comparison, latest-release JSON from the GitHub API fetched with the existing bounded download helpers (`VirusCheckDesktop/<version>` User-Agent), selection of the `VirusCheckDesktop-Setup-*.exe` asset, HTTPS-only URL and 64-hex `sha256:` digest required, and installer download to `%LOCALAPPDATA%\VirusCheckDesktop\updates` reusing an existing matching file and verifying the digest before returning it. Release failures/timeouts are not cached or hidden; unknown/malformed versions, a missing installer and a missing digest are clear errors. 5 new core tests (306 total, 3 ignored).
+
+L3. Implemented the app side: `virus-check-desktop.exe <path>...` passes startup paths to the existing scan flow; the app checks for updates automatically on startup on a detached thread (skipped with `VCD_SMOKE`) and from the status-bar button, with status-bar states for checking, up to date (current version), available (latest version + Download), downloading, downloaded (Install), and error. Install is disabled while a scan/detonation is busy; the status bar repaints while work is pending; a smoke-only `VCD_SMOKE_UPDATE` hook renders chosen states for captures. English/Spanish strings added and asserted. Real launch with `benign-probe.cmd` as an argument scanned the file and showed `Actualizado (v0.12.0)` + `Buscar actualización`; smoke captures show `Descargar Actualización disponible: v99.0.0` and `Instalar Actualización descargada`.
+
+L4. Added the Inno Setup 6 installer (`installer/VirusCheckDesktop.iss`, `installer/build.ps1`): per-user (`PrivilegesRequired=lowest`, no admin) under `{autopf}\Virus Check Desktop` (= `%LOCALAPPDATA%\Programs`), GUI + CLI + README + LICENSE, Start Menu shortcut, optional desktop icon, uninstaller, icon and VersionInfo metadata, and HKCU context-menu verbs for files (`*\shell`), folders (`Directory\shell`) and folder backgrounds (`Directory\Background\shell`) with English/Spanish labels, icon, `MultiSelectModel=Player`, and `%1` / `%V` commands. The CI `installer` job builds it from the test artifact, silently installs it into a temp directory, asserts the installed binaries, the three registry verbs/commands and the uninstaller, then uninstalls silently and asserts the verbs and app are gone; the release job publishes the setup alongside both binaries. README, `.gitignore` (`/dist/`) and version 0.12.0 updated.

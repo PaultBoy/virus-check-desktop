@@ -8,11 +8,32 @@ uploaded, and the tool imposes no size cap of its own.
 Download the latest release from GitHub releases and run it; there is no runtime
 to install.
 
-- `virus-check-desktop.exe` — the desktop app
+- `VirusCheckDesktop-Setup-<version>.exe` — per-user installer (no administrator prompt)
+- `virus-check-desktop.exe` — the portable desktop app
 - `vcd.exe` — the command line (`scan`, `detonate`, `sandbox`)
+
+The installer places the app under `%LOCALAPPDATA%\Programs\Virus Check Desktop`,
+creates a Start Menu shortcut, offers an optional desktop icon, ships an
+uninstaller, and registers a context-menu entry for files and folders
+(**Scan with Virus Check Desktop** / **Analizar con Virus Check Desktop**) so a
+file or folder can be scanned without locating the executable. The context-menu
+task is checked by default and can be disabled on the tasks page. Entries are
+per user; uninstalling removes them.
 
 Releases are built by GitHub Actions on every tag. See **Build and test** to
 build from source.
+
+## Updates
+
+On startup, and whenever **Check for updates** is pressed, the app asks the
+GitHub Releases API for the latest release and compares it with its own version.
+The status bar shows whether the app is up to date or which version is
+available; a button re-checks. When an update exists, **Download** fetches the
+release installer into `%LOCALAPPDATA%\VirusCheckDesktop\updates`, verifies the
+`sha256` digest reported by the GitHub API and refuses a missing or mismatched
+digest; **Install** runs that verified installer, which closes and restarts the
+app. No scan data is sent: the request only carries the app version in its
+User-Agent. Automatic checks are skipped in smoke mode.
 
 ## Status
 
@@ -82,6 +103,16 @@ cargo build --release
 
 The CLI lands in `target/release/vcd.exe`.
 
+To build the installer, install Inno Setup 6 (for example
+`choco install innosetup`) and run the release build first:
+
+```powershell
+cargo build --release --locked
+.\installer\build.ps1
+```
+
+The installer is written to `dist\VirusCheckDesktop-Setup-<version>.exe`.
+
 ## Known limitations
 
 - A single-file scan still pays one `clamscan` startup (~6.6 s): starting a
@@ -92,6 +123,9 @@ The CLI lands in `target/release/vcd.exe`.
   already read the file when it was written), and paths listed in Defender's
   exclusions are invisible to us without administrator rights. The engine
   reports that caveat with every result.
+- The context-menu entry is a static shell verb: selecting several files opens
+  one app window per file (Explorer's multi-select limit applies), not one
+  combined scan.
 
 ## Desktop app
 
@@ -101,7 +135,9 @@ cargo run -p vcd-app --release
 
 or run `target/release/virus-check-desktop.exe` (single file, no runtime to
 install). Both executables carry the application icon, and the window shows it
-in the title bar and taskbar. Drag files or a folder onto the window, or use the buttons. The window
+in the title bar and taskbar. Drag files or a folder onto the window, or use the buttons. The GUI executable also takes paths as arguments
+(`virus-check-desktop.exe <file-or-folder>...`) and starts scanning them on
+startup; the installer's context-menu entries invoke it that way. The window
 never scans on the UI thread: a worker owns the engines, so they are built once.
 It presents through Direct3D 12 (with software WARP when there is no GPU, so it
 also runs inside a VM) and falls back to OpenGL when that is unavailable.

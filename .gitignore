@@ -6,3 +6,6 @@
 
 # Local notes
 /odd/**/*.local.md
+
+# Installer output
+/dist/

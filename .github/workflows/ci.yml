@@ -54,9 +54,67 @@ jobs:
             target/release/virus-check-desktop.exe
           if-no-files-found: error
 
+  installer:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v5
+        with:
+          name: virus-check-desktop
+          path: target/release
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --no-progress -y
+
+      - name: Build installer
+        shell: pwsh
+        run: .\installer\build.ps1
+
+      - name: Smoke the installer and context-menu entries
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem dist -Filter 'VirusCheckDesktop-Setup-*.exe' | Select-Object -First 1
+          if (-not $setup) { throw 'the installer was not built' }
+          $dir = Join-Path $env:RUNNER_TEMP 'vcd-install'
+          $install = Start-Process -FilePath $setup.FullName -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$dir`"" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "installer exited with $($install.ExitCode)" }
+          if (-not (Test-Path -LiteralPath (Join-Path $dir 'virus-check-desktop.exe'))) { throw 'the app was not installed' }
+          if (-not (Test-Path -LiteralPath (Join-Path $dir 'vcd.exe'))) { throw 'the CLI was not installed' }
+          $verbs = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Classes\*\shell\VirusCheckDesktop')
+          if (-not $verbs) { throw 'the file context-menu entry was not registered' }
+          if (-not $verbs.GetValue('')) { throw 'the file verb has no label' }
+          if ($verbs.GetValue('MultiSelectModel') -ne 'Player') { throw 'the file verb is not multi-select' }
+          $command = $verbs.OpenSubKey('command').GetValue('')
+          if ($command -notlike "*$dir\virus-check-desktop.exe*") { throw "unexpected file command: $command" }
+          $folders = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Classes\Directory\shell\VirusCheckDesktop\command')
+          if (-not $folders) { throw 'the folder context-menu entry was not registered' }
+          if ($folders.GetValue('') -notlike "*$dir\virus-check-desktop.exe*") { throw "unexpected folder command: $($folders.GetValue(''))" }
+          $background = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Classes\Directory\Background\shell\VirusCheckDesktop\command')
+          if (-not $background) { throw 'the folder-background context-menu entry was not registered' }
+          if ($background.GetValue('') -notlike '*%V*') { throw "unexpected background command: $($background.GetValue(''))" }
+          $uninstaller = Join-Path $dir 'unins000.exe'
+          if (-not (Test-Path -LiteralPath $uninstaller)) { throw 'the uninstaller was not installed' }
+          $uninstall = Start-Process -FilePath $uninstaller -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+          if ($uninstall.ExitCode -ne 0) { throw "uninstaller exited with $($uninstall.ExitCode)" }
+          $deadline = (Get-Date).AddSeconds(30)
+          while ((Get-Date) -lt $deadline -and [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Classes\*\shell\VirusCheckDesktop')) { Start-Sleep -Milliseconds 250 }
+          if ([Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Classes\*\shell\VirusCheckDesktop')) { throw 'the file context-menu entry survived uninstall' }
+          if ([Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Classes\Directory\shell\VirusCheckDesktop')) { throw 'the folder context-menu entry survived uninstall' }
+          if ([Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Classes\Directory\Background\shell\VirusCheckDesktop')) { throw 'the background context-menu entry survived uninstall' }
+          if (Test-Path -LiteralPath (Join-Path $dir 'virus-check-desktop.exe')) { throw 'the app survived uninstall' }
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: virus-check-desktop-installer
+          path: dist/VirusCheckDesktop-Setup-*.exe
+          if-no-files-found: error
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: test
+    needs: [test, installer]
     runs-on: windows-latest
     permissions:
       contents: write
@@ -69,15 +127,24 @@ jobs:
           name: virus-check-desktop
           path: artifacts
 
+      - name: Download the installer
+        uses: actions/download-artifact@v5
+        with:
+          name: virus-check-desktop-installer
+          path: artifacts
+
       - name: Publish
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: |
+          $setup = Get-ChildItem artifacts -Filter 'VirusCheckDesktop-Setup-*.exe' | Select-Object -First 1
+          if (-not $setup) { throw 'the installer artifact is missing' }
           gh release create "$env:TAG" `
             "artifacts/vcd.exe" `
             "artifacts/virus-check-desktop.exe" `
+            $setup.FullName `
             --title "Virus Check Desktop $env:TAG" `
             --verify-tag `
             --generate-notes
