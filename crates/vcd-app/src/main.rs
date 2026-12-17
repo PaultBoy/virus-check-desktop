@@ -12,6 +12,7 @@ mod worker;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
 use eframe::egui::{self, Color32, RichText};
@@ -23,6 +24,7 @@ use vcd_core::{
     configure_sandboxie_ui, detect_support, enable_windows_sandbox, malware_kinds, stop_sbie_ctrl,
 };
 
+use vcd_core::update::{UpdateAsset, UpdateCheck, UpdateInfo};
 use worker::{Command, Event, Worker};
 
 static APP_STARTED: AtomicBool = AtomicBool::new(false);
@@ -100,12 +102,18 @@ fn run(renderer: eframe::Renderer) -> eframe::Result {
         ..Default::default()
     };
 
+    let startup_paths: Vec<PathBuf> = std::env::args_os()
+        .skip(1)
+        .filter(|arg| arg != "--configure-sandboxie")
+        .map(PathBuf::from)
+        .collect();
+
     eframe::run_native(
         concat!("Virus Check Desktop ", env!("CARGO_PKG_VERSION")),
         options,
-        Box::new(|cc| {
+        Box::new(move |cc| {
             APP_STARTED.store(true, Ordering::SeqCst);
-            Ok(Box::new(App::new(cc)))
+            Ok(Box::new(App::new(cc, startup_paths)))
         }),
     )
 }
@@ -150,6 +158,21 @@ enum Phase {
     Starting,
     Scanning,
     Done,
+}
+
+enum UpdateEvent {
+    Checked(Result<UpdateCheck, String>),
+    Downloaded(Result<PathBuf, String>),
+}
+
+enum UpdateUi {
+    Idle,
+    Checking,
+    UpToDate { current: String },
+    Available { info: UpdateInfo },
+    Downloading,
+    Downloaded { path: PathBuf },
+    Failed { error: String },
 }
 
 /// The derived view of a detonation, computed once when it arrives. `timeline`
@@ -261,10 +284,13 @@ struct App {
     memory_capture: bool,
     network_jail: bool,
     run_count: u32,
+    update_state: UpdateUi,
+    update_events: Receiver<UpdateEvent>,
+    update_sender: Sender<UpdateEvent>,
 }
 
 impl App {
-    fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    fn new(cc: &eframe::CreationContext<'_>, startup_paths: Vec<PathBuf>) -> Self {
         cc.egui_ctx.set_visuals(egui::Visuals::dark());
 
         let smoke = std::env::var_os("VCD_SMOKE").is_some();
@@ -275,6 +301,7 @@ impl App {
             _ => None,
         };
         let smoke_seconds = if smoke_detonate { 130 } else { 18 };
+        let (update_sender, update_events) = mpsc::channel();
         let mut app = Self {
             worker: Worker::spawn(),
             phase: Phase::Idle,
@@ -328,15 +355,57 @@ impl App {
             memory_capture: false,
             network_jail: false,
             run_count: 1,
+            update_state: UpdateUi::Idle,
+            update_events,
+            update_sender,
         };
 
         app.show_clamav_prompt = !app.clamav.available();
+
+        // Smoke hook: render a chosen update state without the network. Never
+        // set by normal use.
+        if smoke && let Ok(state) = std::env::var("VCD_SMOKE_UPDATE") {
+            app.update_state = match state.as_str() {
+                "available" => UpdateUi::Available {
+                    info: UpdateInfo {
+                        tag: "v99.0.0".to_string(),
+                        version: "99.0.0".to_string(),
+                        asset: UpdateAsset {
+                            name: "VirusCheckDesktop-Setup-99.0.0.exe".to_string(),
+                            url: "https://example.invalid/VirusCheckDesktop-Setup-99.0.0.exe"
+                                .to_string(),
+                            size: 0,
+                            sha256: "0".repeat(64),
+                        },
+                    },
+                },
+                "downloaded" => UpdateUi::Downloaded {
+                    path: PathBuf::from(r"C:\Users\Public\VirusCheckDesktop-Setup-99.0.0.exe"),
+                },
+                "failed" => UpdateUi::Failed {
+                    error: "cannot reach the update service".to_string(),
+                },
+                "checking" => UpdateUi::Checking,
+                "downloading" => UpdateUi::Downloading,
+                _ => app.update_state,
+            };
+        }
 
         // Smoke hook: scan a path on startup so the window can be captured with
         // real results. Never set by normal use.
         if let Some(path) = std::env::var_os("VCD_SMOKE_SCAN") {
             let path = PathBuf::from(path);
             app.start_paths(vec![path]);
+        }
+
+        // The installer's context menu passes the selected file or folder as
+        // an argument, so the app opens straight into that scan.
+        if !startup_paths.is_empty() {
+            app.start_paths(startup_paths);
+        }
+
+        if !smoke {
+            app.start_update_check(&cc.egui_ctx);
         }
 
         app
@@ -504,6 +573,134 @@ impl App {
             || self.detonating
             || self.installing_clamav
             || self.installing_sandboxie
+    }
+
+    fn drain_update_events(&mut self) {
+        while let Ok(event) = self.update_events.try_recv() {
+            self.update_state = match event {
+                UpdateEvent::Checked(Ok(UpdateCheck::UpToDate { current, .. })) => {
+                    UpdateUi::UpToDate { current }
+                }
+                UpdateEvent::Checked(Ok(UpdateCheck::Available(info))) => {
+                    UpdateUi::Available { info }
+                }
+                UpdateEvent::Checked(Err(error)) => UpdateUi::Failed { error },
+                UpdateEvent::Downloaded(Ok(path)) => UpdateUi::Downloaded { path },
+                UpdateEvent::Downloaded(Err(error)) => UpdateUi::Failed { error },
+            };
+        }
+    }
+
+    fn start_update_check(&mut self, ctx: &egui::Context) {
+        if matches!(
+            self.update_state,
+            UpdateUi::Checking | UpdateUi::Downloading
+        ) {
+            return;
+        }
+        self.update_state = UpdateUi::Checking;
+        let sender = self.update_sender.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let result = vcd_core::update::check_for_update(env!("CARGO_PKG_VERSION"));
+            let _ = sender.send(UpdateEvent::Checked(result));
+            ctx.request_repaint();
+        });
+    }
+
+    fn start_update_download(&mut self, info: UpdateInfo, ctx: &egui::Context) {
+        if matches!(self.update_state, UpdateUi::Downloading) {
+            return;
+        }
+        self.update_state = UpdateUi::Downloading;
+        let sender = self.update_sender.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let result = vcd_core::update::download_installer(&info.asset);
+            let _ = sender.send(UpdateEvent::Downloaded(result));
+            ctx.request_repaint();
+        });
+    }
+
+    fn launch_update_installer(&mut self, path: &Path) {
+        match std::process::Command::new(path).spawn() {
+            Ok(_) => {
+                self.notice = Some(self.strings.update_installer_opened().to_string());
+            }
+            Err(error) => self.notice = Some(error.to_string()),
+        }
+    }
+
+    fn update_controls(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let mut check = false;
+        let mut download = None;
+        let mut install = None;
+        match &self.update_state {
+            UpdateUi::Idle => {
+                if ui.button(self.strings.check_updates()).clicked() {
+                    check = true;
+                }
+            }
+            UpdateUi::Checking => {
+                ui.spinner();
+                ui.label(self.strings.update_checking());
+            }
+            UpdateUi::UpToDate { current } => {
+                ui.label(
+                    RichText::new(self.strings.update_up_to_date(current))
+                        .color(Color32::from_rgb(130, 190, 140)),
+                );
+                if ui.button(self.strings.check_updates()).clicked() {
+                    check = true;
+                }
+            }
+            UpdateUi::Available { info } => {
+                ui.label(
+                    RichText::new(self.strings.update_available(&info.version))
+                        .color(Color32::from_rgb(230, 168, 70)),
+                );
+                if ui.button(self.strings.update_download()).clicked() {
+                    download = Some(info.clone());
+                }
+            }
+            UpdateUi::Downloading => {
+                ui.spinner();
+                ui.label(self.strings.update_downloading());
+            }
+            UpdateUi::Downloaded { path } => {
+                ui.label(
+                    RichText::new(self.strings.update_downloaded())
+                        .color(Color32::from_rgb(130, 190, 140)),
+                );
+                if ui
+                    .add_enabled(
+                        !self.busy(),
+                        egui::Button::new(self.strings.update_install()),
+                    )
+                    .clicked()
+                {
+                    install = Some(path.clone());
+                }
+            }
+            UpdateUi::Failed { error } => {
+                let label = self.strings.update_failed(&shorten(error, 80));
+                ui.label(RichText::new(label).color(Color32::from_rgb(230, 168, 70)))
+                    .on_hover_text(error.as_str());
+                if ui.button(self.strings.check_updates()).clicked() {
+                    check = true;
+                }
+            }
+        }
+        if check {
+            self.start_update_check(&ctx);
+        }
+        if let Some(info) = download {
+            self.start_update_download(info, &ctx);
+        }
+        if let Some(path) = install {
+            self.launch_update_installer(&path);
+        }
     }
 
     fn combined_summary(&self) -> Summary {
@@ -1212,6 +1409,8 @@ impl App {
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(RichText::new(self.strings.local_only()).weak());
+                ui.separator();
+                self.update_controls(ui);
             });
         });
         ui.add_space(3.0);
@@ -1533,6 +1732,7 @@ impl App {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.drain_events();
+        self.drain_update_events();
 
         // Sandboxie can be installed or started after this app in a disposable
         // guest. Re-check and apply the settings while support is still off.
@@ -1564,6 +1764,12 @@ impl eframe::App for App {
         }
 
         if self.busy() {
+            ctx.request_repaint_after(Duration::from_millis(120));
+        }
+        if matches!(
+            self.update_state,
+            UpdateUi::Checking | UpdateUi::Downloading
+        ) {
             ctx.request_repaint_after(Duration::from_millis(120));
         }
 

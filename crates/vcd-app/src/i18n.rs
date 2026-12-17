@@ -59,6 +59,55 @@ impl Strings {
         self.pick("Clear list", "Limpiar lista")
     }
 
+    pub fn check_updates(&self) -> &'static str {
+        self.pick("Check for updates", "Buscar actualización")
+    }
+
+    pub fn update_checking(&self) -> &'static str {
+        self.pick("Checking for updates…", "Buscando actualización…")
+    }
+
+    pub fn update_up_to_date(&self, version: &str) -> String {
+        match self.lang {
+            Lang::En => format!("Up to date (v{version})"),
+            Lang::Es => format!("Actualizado (v{version})"),
+        }
+    }
+
+    pub fn update_available(&self, version: &str) -> String {
+        match self.lang {
+            Lang::En => format!("Update available: v{version}"),
+            Lang::Es => format!("Actualización disponible: v{version}"),
+        }
+    }
+
+    pub fn update_download(&self) -> &'static str {
+        self.pick("Download", "Descargar")
+    }
+
+    pub fn update_downloading(&self) -> &'static str {
+        self.pick("Downloading update…", "Descargando actualización…")
+    }
+
+    pub fn update_downloaded(&self) -> &'static str {
+        self.pick("Update downloaded", "Actualización descargada")
+    }
+
+    pub fn update_install(&self) -> &'static str {
+        self.pick("Install", "Instalar")
+    }
+
+    pub fn update_failed(&self, error: &str) -> String {
+        match self.lang {
+            Lang::En => format!("Update error: {error}"),
+            Lang::Es => format!("Error de actualización: {error}"),
+        }
+    }
+
+    pub fn update_installer_opened(&self) -> &'static str {
+        self.pick("The installer opened.", "Se abrió el instalador.")
+    }
+
     pub fn row_processing(&self, path: &str) -> String {
         match self.lang {
             Lang::En => format!("Processing  {path}"),
@@ -1708,6 +1757,35 @@ fn dynamic_detonation_caveat(caveat: &str) -> Option<String> {
 mod tests {
     use super::*;
     use vcd_core::Coverage;
+
+    #[test]
+    fn update_labels_are_translated() {
+        let en = Strings { lang: Lang::En };
+        let es = Strings { lang: Lang::Es };
+        assert_eq!(en.check_updates(), "Check for updates");
+        assert_eq!(es.check_updates(), "Buscar actualización");
+        assert_eq!(en.update_checking(), "Checking for updates…");
+        assert_eq!(es.update_checking(), "Buscando actualización…");
+        assert_eq!(en.update_up_to_date("0.12.0"), "Up to date (v0.12.0)");
+        assert_eq!(es.update_up_to_date("0.12.0"), "Actualizado (v0.12.0)");
+        assert_eq!(en.update_available("0.12.1"), "Update available: v0.12.1");
+        assert_eq!(
+            es.update_available("0.12.1"),
+            "Actualización disponible: v0.12.1"
+        );
+        assert_eq!(en.update_download(), "Download");
+        assert_eq!(es.update_download(), "Descargar");
+        assert_eq!(en.update_downloading(), "Downloading update…");
+        assert_eq!(es.update_downloading(), "Descargando actualización…");
+        assert_eq!(en.update_downloaded(), "Update downloaded");
+        assert_eq!(es.update_downloaded(), "Actualización descargada");
+        assert_eq!(en.update_install(), "Install");
+        assert_eq!(es.update_install(), "Instalar");
+        assert_eq!(en.update_failed("x"), "Update error: x");
+        assert_eq!(es.update_failed("x"), "Error de actualización: x");
+        assert_eq!(en.update_installer_opened(), "The installer opened.");
+        assert_eq!(es.update_installer_opened(), "Se abrió el instalador.");
+    }
 
     #[test]
     fn the_sandboxie_offer_is_translated() {
