@@ -367,6 +367,7 @@ impl App {
         // Smoke hook: render a chosen update state without the network. Never
         // set by normal use.
         if smoke && let Ok(state) = std::env::var("VCD_SMOKE_UPDATE") {
+            app.update_smoke = true;
             app.update_state = match state.as_str() {
                 "available" => UpdateUi::Available {
                     info: UpdateInfo {
