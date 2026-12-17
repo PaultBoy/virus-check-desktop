@@ -28,12 +28,15 @@ build from source.
 On startup, and whenever **Check for updates** is pressed, the app asks the
 GitHub Releases API for the latest release and compares it with its own version.
 The status bar shows whether the app is up to date or which version is
-available; a button re-checks. When an update exists, **Download** fetches the
-release installer into `%LOCALAPPDATA%\VirusCheckDesktop\updates`, verifies the
-`sha256` digest reported by the GitHub API and refuses a missing or mismatched
-digest; **Install** runs that verified installer, which closes and restarts the
-app. No scan data is sent: the request only carries the app version in its
-User-Agent. Automatic checks are skipped in smoke mode.
+available; a button re-checks. When a newer release exists, a prompt opens
+automatically (and again after a manual check): **Download and install** fetches
+the release installer into `%LOCALAPPDATA%\VirusCheckDesktop\updates`, verifies
+the `sha256` digest reported by the GitHub API, refuses a missing or mismatched
+digest, and opens the verified installer, which closes and restarts the app;
+**Not now** declines and leaves the available version in the status bar. No
+inline Download or Install button is shown in the main window. No scan data is
+sent: the request only carries the app version in its User-Agent. Automatic
+checks are skipped in smoke mode.
 
 ## Status
 

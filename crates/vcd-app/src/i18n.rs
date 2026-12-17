@@ -81,8 +81,30 @@ impl Strings {
         }
     }
 
-    pub fn update_download(&self) -> &'static str {
-        self.pick("Download", "Descargar")
+    pub fn update_prompt_title(&self) -> &'static str {
+        self.pick("Update available", "Actualización disponible")
+    }
+
+    pub fn update_prompt_body(&self, current: &str, latest: &str) -> String {
+        match self.lang {
+            Lang::En => format!(
+                "A new version is available: v{latest} (you have v{current}). Do you want to download and install the update now?"
+            ),
+            Lang::Es => format!(
+                "Hay una nueva versión disponible: v{latest} (tienes v{current}). ¿Quieres descargar e instalar la actualización ahora?"
+            ),
+        }
+    }
+
+    pub fn update_prompt_accept(&self) -> &'static str {
+        self.pick("Download and install", "Descargar e instalar")
+    }
+
+    pub fn update_prompt_note(&self) -> &'static str {
+        self.pick(
+            "The verified installer will open and restart the app.",
+            "Se abrirá el instalador verificado y reiniciará la aplicación.",
+        )
     }
 
     pub fn update_downloading(&self) -> &'static str {
@@ -91,10 +113,6 @@ impl Strings {
 
     pub fn update_downloaded(&self) -> &'static str {
         self.pick("Update downloaded", "Actualización descargada")
-    }
-
-    pub fn update_install(&self) -> &'static str {
-        self.pick("Install", "Instalar")
     }
 
     pub fn update_failed(&self, error: &str) -> String {
@@ -1773,14 +1791,30 @@ mod tests {
             es.update_available("0.12.1"),
             "Actualización disponible: v0.12.1"
         );
-        assert_eq!(en.update_download(), "Download");
-        assert_eq!(es.update_download(), "Descargar");
         assert_eq!(en.update_downloading(), "Downloading update…");
         assert_eq!(es.update_downloading(), "Descargando actualización…");
         assert_eq!(en.update_downloaded(), "Update downloaded");
         assert_eq!(es.update_downloaded(), "Actualización descargada");
-        assert_eq!(en.update_install(), "Install");
-        assert_eq!(es.update_install(), "Instalar");
+        assert_eq!(en.update_prompt_title(), "Update available");
+        assert_eq!(es.update_prompt_title(), "Actualización disponible");
+        assert_eq!(
+            en.update_prompt_body("0.12.0", "0.12.1"),
+            "A new version is available: v0.12.1 (you have v0.12.0). Do you want to download and install the update now?"
+        );
+        assert_eq!(
+            es.update_prompt_body("0.12.0", "0.12.1"),
+            "Hay una nueva versión disponible: v0.12.1 (tienes v0.12.0). ¿Quieres descargar e instalar la actualización ahora?"
+        );
+        assert_eq!(en.update_prompt_accept(), "Download and install");
+        assert_eq!(es.update_prompt_accept(), "Descargar e instalar");
+        assert_eq!(
+            en.update_prompt_note(),
+            "The verified installer will open and restart the app."
+        );
+        assert_eq!(
+            es.update_prompt_note(),
+            "Se abrirá el instalador verificado y reiniciará la aplicación."
+        );
         assert_eq!(en.update_failed("x"), "Update error: x");
         assert_eq!(es.update_failed("x"), "Error de actualización: x");
         assert_eq!(en.update_installer_opened(), "The installer opened.");

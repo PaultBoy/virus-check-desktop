@@ -168,11 +168,21 @@ enum UpdateEvent {
 enum UpdateUi {
     Idle,
     Checking,
-    UpToDate { current: String },
-    Available { info: UpdateInfo },
-    Downloading,
-    Downloaded { path: PathBuf },
-    Failed { error: String },
+    UpToDate {
+        current: String,
+    },
+    Available {
+        info: UpdateInfo,
+        prompt: bool,
+    },
+    Downloading {
+        info: UpdateInfo,
+    },
+    Downloaded,
+    Failed {
+        error: String,
+        retry: Option<UpdateInfo>,
+    },
 }
 
 /// The derived view of a detonation, computed once when it arrives. `timeline`
@@ -368,28 +378,36 @@ impl App {
         // set by normal use.
         if smoke && let Ok(state) = std::env::var("VCD_SMOKE_UPDATE") {
             app.update_smoke = true;
+            let fake_info = || UpdateInfo {
+                tag: "v99.0.0".to_string(),
+                version: "99.0.0".to_string(),
+                asset: UpdateAsset {
+                    name: "VirusCheckDesktop-Setup-99.0.0.exe".to_string(),
+                    url: "https://example.invalid/VirusCheckDesktop-Setup-99.0.0.exe".to_string(),
+                    size: 0,
+                    sha256: "0".repeat(64),
+                },
+            };
             app.update_state = match state.as_str() {
                 "available" => UpdateUi::Available {
-                    info: UpdateInfo {
-                        tag: "v99.0.0".to_string(),
-                        version: "99.0.0".to_string(),
-                        asset: UpdateAsset {
-                            name: "VirusCheckDesktop-Setup-99.0.0.exe".to_string(),
-                            url: "https://example.invalid/VirusCheckDesktop-Setup-99.0.0.exe"
-                                .to_string(),
-                            size: 0,
-                            sha256: "0".repeat(64),
-                        },
-                    },
+                    info: fake_info(),
+                    prompt: true,
                 },
-                "downloaded" => UpdateUi::Downloaded {
-                    path: PathBuf::from(r"C:\Users\Public\VirusCheckDesktop-Setup-99.0.0.exe"),
+                "declined" => UpdateUi::Available {
+                    info: fake_info(),
+                    prompt: false,
                 },
+                "downloading" => UpdateUi::Downloading { info: fake_info() },
+                "download_error" => UpdateUi::Failed {
+                    error: "cannot download the update installer".to_string(),
+                    retry: Some(fake_info()),
+                },
+                "downloaded" => UpdateUi::Downloaded,
                 "failed" => UpdateUi::Failed {
                     error: "cannot reach the update service".to_string(),
+                    retry: None,
                 },
                 "checking" => UpdateUi::Checking,
-                "downloading" => UpdateUi::Downloading,
                 _ => app.update_state,
             };
         }
@@ -580,17 +598,34 @@ impl App {
 
     fn drain_update_events(&mut self) {
         while let Ok(event) = self.update_events.try_recv() {
-            self.update_state = match event {
+            match event {
                 UpdateEvent::Checked(Ok(UpdateCheck::UpToDate { current, .. })) => {
-                    UpdateUi::UpToDate { current }
+                    self.update_state = UpdateUi::UpToDate { current };
                 }
                 UpdateEvent::Checked(Ok(UpdateCheck::Available(info))) => {
-                    UpdateUi::Available { info }
+                    self.update_state = UpdateUi::Available { info, prompt: true };
                 }
-                UpdateEvent::Checked(Err(error)) => UpdateUi::Failed { error },
-                UpdateEvent::Downloaded(Ok(path)) => UpdateUi::Downloaded { path },
-                UpdateEvent::Downloaded(Err(error)) => UpdateUi::Failed { error },
-            };
+                UpdateEvent::Checked(Err(error)) => {
+                    self.update_state = UpdateUi::Failed { error, retry: None };
+                }
+                UpdateEvent::Downloaded(Ok(path)) => {
+                    let retry = match &self.update_state {
+                        UpdateUi::Downloading { info } => Some(info.clone()),
+                        _ => None,
+                    };
+                    match self.launch_update_installer(&path) {
+                        Ok(()) => self.update_state = UpdateUi::Downloaded,
+                        Err(error) => self.update_state = UpdateUi::Failed { error, retry },
+                    }
+                }
+                UpdateEvent::Downloaded(Err(error)) => {
+                    let retry = match &self.update_state {
+                        UpdateUi::Downloading { info } => Some(info.clone()),
+                        _ => None,
+                    };
+                    self.update_state = UpdateUi::Failed { error, retry };
+                }
+            }
         }
     }
 
@@ -598,7 +633,7 @@ impl App {
         if self.update_smoke
             || matches!(
                 self.update_state,
-                UpdateUi::Checking | UpdateUi::Downloading
+                UpdateUi::Checking | UpdateUi::Downloading { .. }
             )
         {
             return;
@@ -614,10 +649,10 @@ impl App {
     }
 
     fn start_update_download(&mut self, info: UpdateInfo, ctx: &egui::Context) {
-        if self.update_smoke || matches!(self.update_state, UpdateUi::Downloading) {
+        if self.update_smoke || matches!(self.update_state, UpdateUi::Downloading { .. }) {
             return;
         }
-        self.update_state = UpdateUi::Downloading;
+        self.update_state = UpdateUi::Downloading { info: info.clone() };
         let sender = self.update_sender.clone();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
@@ -627,23 +662,22 @@ impl App {
         });
     }
 
-    fn launch_update_installer(&mut self, path: &Path) {
+    fn launch_update_installer(&mut self, path: &Path) -> Result<(), String> {
         if self.update_smoke {
-            return;
+            return Ok(());
         }
         match std::process::Command::new(path).spawn() {
             Ok(_) => {
                 self.notice = Some(self.strings.update_installer_opened().to_string());
+                Ok(())
             }
-            Err(error) => self.notice = Some(error.to_string()),
+            Err(error) => Err(error.to_string()),
         }
     }
 
     fn update_controls(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let mut check = false;
-        let mut download = None;
-        let mut install = None;
         match &self.update_state {
             UpdateUi::Idle => {
                 if ui.button(self.strings.check_updates()).clicked() {
@@ -663,35 +697,26 @@ impl App {
                     check = true;
                 }
             }
-            UpdateUi::Available { info } => {
+            UpdateUi::Available { info, .. } => {
                 ui.label(
                     RichText::new(self.strings.update_available(&info.version))
                         .color(Color32::from_rgb(230, 168, 70)),
                 );
-                if ui.button(self.strings.update_download()).clicked() {
-                    download = Some(info.clone());
+                if ui.button(self.strings.check_updates()).clicked() {
+                    check = true;
                 }
             }
-            UpdateUi::Downloading => {
+            UpdateUi::Downloading { .. } => {
                 ui.spinner();
                 ui.label(self.strings.update_downloading());
             }
-            UpdateUi::Downloaded { path } => {
+            UpdateUi::Downloaded => {
                 ui.label(
                     RichText::new(self.strings.update_downloaded())
                         .color(Color32::from_rgb(130, 190, 140)),
                 );
-                if ui
-                    .add_enabled(
-                        !self.busy(),
-                        egui::Button::new(self.strings.update_install()),
-                    )
-                    .clicked()
-                {
-                    install = Some(path.clone());
-                }
             }
-            UpdateUi::Failed { error } => {
+            UpdateUi::Failed { error, .. } => {
                 let label = self.strings.update_failed(&shorten(error, 80));
                 ui.label(RichText::new(label).color(Color32::from_rgb(230, 168, 70)))
                     .on_hover_text(error.as_str());
@@ -700,16 +725,99 @@ impl App {
                 }
             }
         }
-        if !self.update_smoke {
-            if check {
-                self.start_update_check(&ctx);
+        if check && !self.update_smoke {
+            self.start_update_check(&ctx);
+        }
+    }
+
+    /// One prompt for an available update: download and install it, or
+    /// decline. The startup check and a manual check both land on the same
+    /// `Available` state with `prompt: true`, so both open this dialog;
+    /// declining leaves the status bar showing the available version and the
+    /// check button reopens the prompt after checking again.
+    fn update_dialog(&mut self, ctx: &egui::Context) {
+        if self.show_clamav_prompt || self.show_sandbox_prompt {
+            return;
+        }
+        let (info, downloading, error) = match &self.update_state {
+            UpdateUi::Available { info, prompt: true } => (info.clone(), false, None),
+            UpdateUi::Downloading { info } => (info.clone(), true, None),
+            UpdateUi::Failed {
+                error,
+                retry: Some(info),
+            } => (info.clone(), false, Some(error.clone())),
+            _ => return,
+        };
+
+        let title = self.strings.update_prompt_title();
+        let body = self
+            .strings
+            .update_prompt_body(env!("CARGO_PKG_VERSION"), &info.version);
+        let accept = self.strings.update_prompt_accept();
+        let decline = self.strings.not_now();
+        let retry = self.strings.retry();
+        let note = self.strings.update_prompt_note();
+        let downloading_label = self.strings.update_downloading();
+        let error_label = error.map(|error| self.strings.update_failed(&shorten(&error, 160)));
+        let mut accept_clicked = false;
+        let mut retry_clicked = false;
+        let mut decline_clicked = false;
+
+        egui::Modal::new(egui::Id::new("update_prompt")).show(ctx, |ui| {
+            ui.set_max_width(480.0);
+            ui.heading(title);
+            ui.add_space(8.0);
+            ui.label(body);
+            if let Some(error) = &error_label {
+                ui.add_space(8.0);
+                ui.colored_label(Color32::from_rgb(230, 168, 70), error);
             }
-            if let Some(info) = download {
-                self.start_update_download(info, &ctx);
+            ui.add_space(12.0);
+            if downloading {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(downloading_label);
+                });
+            } else if error_label.is_some() {
+                ui.horizontal(|ui| {
+                    if ui.button(retry).clicked() {
+                        retry_clicked = true;
+                    }
+                    if ui.button(decline).clicked() {
+                        decline_clicked = true;
+                    }
+                });
+            } else {
+                ui.label(RichText::new(note).weak());
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    if ui.button(accept).clicked() {
+                        accept_clicked = true;
+                    }
+                    if ui.button(decline).clicked() {
+                        decline_clicked = true;
+                    }
+                });
             }
-            if let Some(path) = install {
-                self.launch_update_installer(&path);
+        });
+
+        if !downloading && ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
+            decline_clicked = true;
+        }
+        if decline_clicked {
+            let was_available = matches!(&self.update_state, UpdateUi::Available { .. });
+            if was_available {
+                if let UpdateUi::Available { prompt, .. } = &mut self.update_state {
+                    *prompt = false;
+                }
+            } else {
+                self.update_state = UpdateUi::Available {
+                    info,
+                    prompt: false,
+                };
             }
+        } else if accept_clicked || retry_clicked {
+            self.start_update_download(info, ctx);
         }
     }
 
@@ -1778,7 +1886,7 @@ impl eframe::App for App {
         }
         if matches!(
             self.update_state,
-            UpdateUi::Checking | UpdateUi::Downloading
+            UpdateUi::Checking | UpdateUi::Downloading { .. }
         ) {
             ctx.request_repaint_after(Duration::from_millis(120));
         }
@@ -1813,6 +1921,7 @@ impl eframe::App for App {
 
         self.clamav_dialog(ctx);
         self.sandbox_dialog(ctx);
+        self.update_dialog(ctx);
     }
 }
 
