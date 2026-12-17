@@ -196,6 +196,7 @@ fn safe_asset_name(name: &str) -> Result<String, String> {
         || name == ".."
         || name.contains('/')
         || name.contains('\\')
+        || name.contains(':')
         || !name.ends_with(INSTALLER_SUFFIX)
     {
         return Err(format!("invalid installer file name '{name}'"));
@@ -305,6 +306,7 @@ mod tests {
         assert!(safe_asset_name("VirusCheckDesktop-Setup-0.12.1.exe").is_ok());
         assert!(safe_asset_name("..\\evil.exe").is_err());
         assert!(safe_asset_name("folder/setup.exe").is_err());
+        assert!(safe_asset_name("C:evil.exe").is_err());
         assert!(safe_asset_name("setup.txt").is_err());
         assert!(safe_asset_name("").is_err());
     }

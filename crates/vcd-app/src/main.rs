@@ -287,6 +287,7 @@ struct App {
     update_state: UpdateUi,
     update_events: Receiver<UpdateEvent>,
     update_sender: Sender<UpdateEvent>,
+    update_smoke: bool,
 }
 
 impl App {
@@ -358,6 +359,7 @@ impl App {
             update_state: UpdateUi::Idle,
             update_events,
             update_sender,
+            update_smoke: false,
         };
 
         app.show_clamav_prompt = !app.clamav.available();
@@ -592,10 +594,12 @@ impl App {
     }
 
     fn start_update_check(&mut self, ctx: &egui::Context) {
-        if matches!(
-            self.update_state,
-            UpdateUi::Checking | UpdateUi::Downloading
-        ) {
+        if self.update_smoke
+            || matches!(
+                self.update_state,
+                UpdateUi::Checking | UpdateUi::Downloading
+            )
+        {
             return;
         }
         self.update_state = UpdateUi::Checking;
@@ -609,7 +613,7 @@ impl App {
     }
 
     fn start_update_download(&mut self, info: UpdateInfo, ctx: &egui::Context) {
-        if matches!(self.update_state, UpdateUi::Downloading) {
+        if self.update_smoke || matches!(self.update_state, UpdateUi::Downloading) {
             return;
         }
         self.update_state = UpdateUi::Downloading;
@@ -623,6 +627,9 @@ impl App {
     }
 
     fn launch_update_installer(&mut self, path: &Path) {
+        if self.update_smoke {
+            return;
+        }
         match std::process::Command::new(path).spawn() {
             Ok(_) => {
                 self.notice = Some(self.strings.update_installer_opened().to_string());
@@ -692,14 +699,16 @@ impl App {
                 }
             }
         }
-        if check {
-            self.start_update_check(&ctx);
-        }
-        if let Some(info) = download {
-            self.start_update_download(info, &ctx);
-        }
-        if let Some(path) = install {
-            self.launch_update_installer(&path);
+        if !self.update_smoke {
+            if check {
+                self.start_update_check(&ctx);
+            }
+            if let Some(info) = download {
+                self.start_update_download(info, &ctx);
+            }
+            if let Some(path) = install {
+                self.launch_update_installer(&path);
+            }
         }
     }
 
