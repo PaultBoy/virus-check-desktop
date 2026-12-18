@@ -107,6 +107,13 @@ impl Strings {
         )
     }
 
+    pub fn update_prompt_note_portable(&self) -> &'static str {
+        self.pick(
+            "The verified portable executable will replace the running app and restart it.",
+            "El ejecutable portable verificado reemplazará a la aplicación en ejecución y la reiniciará.",
+        )
+    }
+
     pub fn update_downloading(&self) -> &'static str {
         self.pick("Downloading update…", "Descargando actualización…")
     }
@@ -1814,6 +1821,14 @@ mod tests {
         assert_eq!(
             es.update_prompt_note(),
             "Se abrirá el instalador verificado y reiniciará la aplicación."
+        );
+        assert_eq!(
+            en.update_prompt_note_portable(),
+            "The verified portable executable will replace the running app and restart it."
+        );
+        assert_eq!(
+            es.update_prompt_note_portable(),
+            "El ejecutable portable verificado reemplazará a la aplicación en ejecución y la reiniciará."
         );
         assert_eq!(en.update_failed("x"), "Update error: x");
         assert_eq!(es.update_failed("x"), "Error de actualización: x");

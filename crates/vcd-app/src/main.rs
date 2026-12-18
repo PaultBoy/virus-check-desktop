@@ -24,7 +24,9 @@ use vcd_core::{
     configure_sandboxie_ui, detect_support, enable_windows_sandbox, malware_kinds, stop_sbie_ctrl,
 };
 
-use vcd_core::update::{UpdateAsset, UpdateCheck, UpdateInfo};
+use vcd_core::update::{
+    UpdateAsset, UpdateChannel, UpdateCheck, UpdateInfo, detect_channel, portable_backup_path,
+};
 use worker::{Command, Event, Worker};
 
 static APP_STARTED: AtomicBool = AtomicBool::new(false);
@@ -298,6 +300,8 @@ struct App {
     update_events: Receiver<UpdateEvent>,
     update_sender: Sender<UpdateEvent>,
     update_smoke: bool,
+    update_channel: UpdateChannel,
+    update_exe: Option<PathBuf>,
 }
 
 impl App {
@@ -312,6 +316,24 @@ impl App {
             _ => None,
         };
         let smoke_seconds = if smoke_detonate { 130 } else { 18 };
+        let update_exe = std::env::current_exe().ok();
+        let update_channel = update_exe
+            .as_deref()
+            .map(detect_channel)
+            .unwrap_or(UpdateChannel::Installed);
+        if let Some(exe) = &update_exe {
+            let backup = portable_backup_path(exe);
+            if backup.is_file() {
+                std::thread::spawn(move || {
+                    for _ in 0..40 {
+                        if !backup.exists() || std::fs::remove_file(&backup).is_ok() {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(250));
+                    }
+                });
+            }
+        }
         let (update_sender, update_events) = mpsc::channel();
         let mut app = Self {
             worker: Worker::spawn(),
@@ -370,6 +392,8 @@ impl App {
             update_events,
             update_sender,
             update_smoke: false,
+            update_channel,
+            update_exe,
         };
 
         app.show_clamav_prompt = !app.clamav.available();
@@ -378,9 +402,11 @@ impl App {
         // set by normal use.
         if smoke && let Ok(state) = std::env::var("VCD_SMOKE_UPDATE") {
             app.update_smoke = true;
+            let channel = app.update_channel;
             let fake_info = || UpdateInfo {
                 tag: "v99.0.0".to_string(),
                 version: "99.0.0".to_string(),
+                channel,
                 asset: UpdateAsset {
                     name: "VirusCheckDesktop-Setup-99.0.0.exe".to_string(),
                     url: "https://example.invalid/VirusCheckDesktop-Setup-99.0.0.exe".to_string(),
@@ -596,7 +622,7 @@ impl App {
             || self.installing_sandboxie
     }
 
-    fn drain_update_events(&mut self) {
+    fn drain_update_events(&mut self, ctx: &egui::Context) {
         while let Ok(event) = self.update_events.try_recv() {
             match event {
                 UpdateEvent::Checked(Ok(UpdateCheck::UpToDate { current, .. })) => {
@@ -609,13 +635,27 @@ impl App {
                     self.update_state = UpdateUi::Failed { error, retry: None };
                 }
                 UpdateEvent::Downloaded(Ok(path)) => {
-                    let retry = match &self.update_state {
+                    let info = match &self.update_state {
                         UpdateUi::Downloading { info } => Some(info.clone()),
                         _ => None,
                     };
-                    match self.launch_update_installer(&path) {
-                        Ok(()) => self.update_state = UpdateUi::Downloaded,
-                        Err(error) => self.update_state = UpdateUi::Failed { error, retry },
+                    let channel = info
+                        .as_ref()
+                        .map(|info| info.channel)
+                        .unwrap_or(self.update_channel);
+                    match channel {
+                        UpdateChannel::Portable => {
+                            // The download thread already swapped the verified
+                            // portable executable in and started it.
+                            self.update_state = UpdateUi::Downloaded;
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
+                        UpdateChannel::Installed => match self.launch_update_installer(&path) {
+                            Ok(()) => self.update_state = UpdateUi::Downloaded,
+                            Err(error) => {
+                                self.update_state = UpdateUi::Failed { error, retry: info }
+                            }
+                        },
                     }
                 }
                 UpdateEvent::Downloaded(Err(error)) => {
@@ -641,8 +681,9 @@ impl App {
         self.update_state = UpdateUi::Checking;
         let sender = self.update_sender.clone();
         let ctx = ctx.clone();
+        let channel = self.update_channel;
         std::thread::spawn(move || {
-            let result = vcd_core::update::check_for_update(env!("CARGO_PKG_VERSION"));
+            let result = vcd_core::update::check_for_update(env!("CARGO_PKG_VERSION"), channel);
             let _ = sender.send(UpdateEvent::Checked(result));
             ctx.request_repaint();
         });
@@ -655,8 +696,29 @@ impl App {
         self.update_state = UpdateUi::Downloading { info: info.clone() };
         let sender = self.update_sender.clone();
         let ctx = ctx.clone();
+        let running_exe = self.update_exe.clone();
         std::thread::spawn(move || {
-            let result = vcd_core::update::download_installer(&info.asset);
+            let result = vcd_core::update::download_update(&info.asset).and_then(|downloaded| {
+                if info.channel == UpdateChannel::Portable {
+                    let exe = running_exe.ok_or_else(|| {
+                        "cannot locate the running executable for a portable update".to_string()
+                    })?;
+                    let target = vcd_core::update::replace_portable_exe(
+                        &downloaded,
+                        &exe,
+                        &info.asset.sha256,
+                    )?;
+                    match std::process::Command::new(&target).spawn() {
+                        Ok(_) => Ok(target),
+                        Err(error) => {
+                            vcd_core::update::rollback_portable_exe(&target);
+                            Err(format!("cannot start the updated app: {error}"))
+                        }
+                    }
+                } else {
+                    Ok(downloaded)
+                }
+            });
             let _ = sender.send(UpdateEvent::Downloaded(result));
             ctx.request_repaint();
         });
@@ -756,7 +818,10 @@ impl App {
         let accept = self.strings.update_prompt_accept();
         let decline = self.strings.not_now();
         let retry = self.strings.retry();
-        let note = self.strings.update_prompt_note();
+        let note = match info.channel {
+            UpdateChannel::Installed => self.strings.update_prompt_note(),
+            UpdateChannel::Portable => self.strings.update_prompt_note_portable(),
+        };
         let downloading_label = self.strings.update_downloading();
         let error_label = error.map(|error| self.strings.update_failed(&shorten(&error, 160)));
         let mut accept_clicked = false;
@@ -1850,7 +1915,7 @@ impl App {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.drain_events();
-        self.drain_update_events();
+        self.drain_update_events(ctx);
 
         // Sandboxie can be installed or started after this app in a disposable
         // guest. Re-check and apply the settings while support is still off.

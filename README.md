@@ -29,14 +29,21 @@ On startup, and whenever **Check for updates** is pressed, the app asks the
 GitHub Releases API for the latest release and compares it with its own version.
 The status bar shows whether the app is up to date or which version is
 available; a button re-checks. When a newer release exists, a prompt opens
-automatically (and again after a manual check): **Download and install** fetches
-the release installer into `%LOCALAPPDATA%\VirusCheckDesktop\updates`, verifies
-the `sha256` digest reported by the GitHub API, refuses a missing or mismatched
-digest, and opens the verified installer, which closes and restarts the app;
-**Not now** declines and leaves the available version in the status bar. No
-inline Download or Install button is shown in the main window. No scan data is
-sent: the request only carries the app version in its User-Agent. Automatic
-checks are skipped in smoke mode.
+automatically (and again after a manual check): **Download and install** updates
+on the copy's own channel. An installed copy (an Inno Setup install, recognized
+by its uninstall entry or `unins000.exe`) downloads the release setup into
+`%LOCALAPPDATA%\VirusCheckDesktop\updates`, verifies the `sha256` digest
+reported by the GitHub API, refuses a missing or mismatched digest, and opens
+the verified installer, which closes and restarts the app. A portable copy
+downloads the release's `virus-check-desktop.exe`, verifies it the same way,
+stages and verifies a copy next to the running executable, renames the running
+file to `<name>.old`, puts the new executable in its place, starts it and
+closes the old instance; the `.old` backup is removed on the next start (a
+read-only folder reports the replacement error in the prompt). **Not now**
+declines and leaves the available version in the status bar. No inline Download
+or Install button is shown in the main window. No scan data is sent: the request
+only carries the app version in its User-Agent. Automatic checks are skipped in
+smoke mode.
 
 ## Status
 
@@ -129,6 +136,9 @@ The installer is written to `dist\VirusCheckDesktop-Setup-<version>.exe`.
 - The context-menu entry is a static shell verb: selecting several files opens
   one app window per file (Explorer's multi-select limit applies), not one
   combined scan.
+- The desktop updater updates the GUI executable (or the installed app); the
+  CLI `vcd.exe` is not replaced by the portable GUI updater. Download it from
+  the release or re-run the installer to refresh it.
 
 ## Desktop app
 
