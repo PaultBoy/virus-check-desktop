@@ -155,8 +155,9 @@ never scans on the UI thread: a worker owns the engines, so they are built once.
 It presents through Direct3D 12 (with software WARP when there is no GPU, so it
 also runs inside a VM) and falls back to OpenGL when that is unavailable.
 The file picker accepts multiple files; every selected file or folder is written
-into the list immediately with a queued or processing status, the current file is
-named in the status bar, and finished rows keep their verdict. Adding more files
+into the list immediately with a queued or processing status, the file being
+processed is named on its own row above the status bar's fixed progress row, the
+list scrolls to keep that row in view, and finished rows keep their verdict. Adding more files
 or folders appends to the same list instead of clearing it; **Clear list** starts
 over. Selecting a completed row shows the verdict, file details, engines and
 each engine's facts; every engine is a card with its display name, status,

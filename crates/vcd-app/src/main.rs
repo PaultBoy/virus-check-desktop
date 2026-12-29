@@ -1520,6 +1520,21 @@ impl App {
     }
 
     fn status_bar(&mut self, ui: &mut egui::Ui) {
+        // The file being processed gets its own row above the progress row:
+        // a long name must not push the progress bar sideways, and because the
+        // status panel is anchored to the bottom the bar keeps its place.
+        let scanning = self.phase == Phase::Scanning
+            && !self.installing_clamav
+            && !self.detonating
+            && !self.installing_sandboxie;
+        if scanning && let Some(index) = self.current_pending() {
+            let name = self.display_path(&self.files[index].path);
+            ui.add_space(3.0);
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(self.strings.processing_file(&name));
+            });
+        }
         ui.add_space(3.0);
         ui.horizontal(|ui| {
             if self.installing_clamav {
@@ -1545,11 +1560,6 @@ impl App {
                         ui.label(self.strings.starting_engines());
                     }
                     Phase::Scanning => {
-                        ui.spinner();
-                        if let Some(index) = self.current_pending() {
-                            let name = self.display_path(&self.files[index].path);
-                            ui.label(self.strings.processing_file(&name));
-                        }
                         let done = self.done_count();
                         let total = self.files.len().max(self.total);
                         ui.label(RichText::new(self.strings.scanned(done, total)).weak());
@@ -1617,84 +1627,88 @@ impl App {
         let mut clicked = None;
         let processing = self.current_pending();
         let scanning = self.phase == Phase::Scanning;
+        let pitch = row_height + ui.spacing().item_spacing.y;
+        let mut scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
+        if scanning && let Some(index) = processing {
+            // Keep the row being processed in view by following it down the
+            // list; the scroll is free again as soon as the scan ends.
+            let viewport = ui.available_height();
+            let content = self.files.len() as f32 * pitch - ui.spacing().item_spacing.y;
+            let row_center = index as f32 * pitch + pitch * 0.5;
+            let target = (row_center - viewport * 0.5).clamp(0.0, (content - viewport).max(0.0));
+            scroll = scroll.vertical_scroll_offset(target);
+        }
 
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show_rows(ui, row_height, self.files.len(), |ui, range| {
-                for index in range {
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(ui.available_width(), row_height),
-                        egui::Layout::top_down(egui::Align::Min),
-                        |ui| {
-                            let row = &self.files[index];
-                            let path = self.display_path(&row.path);
-                            match row.status {
-                                RowStatus::Done => {
-                                    if let Some(report) = row.report.as_ref() {
-                                        let line = format!(
-                                            "{:<12}  {:<58}  {}",
-                                            self.strings.verdict(report.verdict),
-                                            path,
-                                            findings(report)
-                                        );
-                                        let text = RichText::new(line)
-                                            .monospace()
-                                            .color(verdict_color(report.verdict));
+        scroll.show_rows(ui, row_height, self.files.len(), |ui, range| {
+            for index in range {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(ui.available_width(), row_height),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        let row = &self.files[index];
+                        let path = self.display_path(&row.path);
+                        match row.status {
+                            RowStatus::Done => {
+                                if let Some(report) = row.report.as_ref() {
+                                    let line = format!(
+                                        "{:<12}  {:<58}  {}",
+                                        self.strings.verdict(report.verdict),
+                                        path,
+                                        findings(report)
+                                    );
+                                    let text = RichText::new(line)
+                                        .monospace()
+                                        .color(verdict_color(report.verdict));
 
-                                        if ui
-                                            .scope(|ui| {
-                                                ui.style_mut().wrap_mode =
-                                                    Some(egui::TextWrapMode::Extend);
-                                                ui.visuals_mut().override_text_color =
-                                                    Some(verdict_color(report.verdict));
-                                                ui.selectable_label(
-                                                    self.selected == Some(index),
-                                                    text,
-                                                )
-                                            })
-                                            .inner
-                                            .clicked()
-                                        {
-                                            clicked = Some(index);
-                                        }
-                                    }
-                                }
-                                RowStatus::Error => {
-                                    let error = row.error.as_deref().unwrap_or("");
-                                    ui.label(
-                                        RichText::new(format!("ERROR      {path}  {error}"))
-                                            .monospace()
-                                            .color(Color32::from_rgb(200, 190, 90)),
-                                    );
-                                }
-                                RowStatus::Skipped => {
-                                    let reason = row.error.as_deref().unwrap_or("");
-                                    ui.label(
-                                        RichText::new(format!("SKIPPED    {path}  {reason}"))
-                                            .monospace()
-                                            .weak(),
-                                    );
-                                }
-                                RowStatus::Pending => {
-                                    if scanning && processing == Some(index) {
-                                        ui.horizontal(|ui| {
-                                            ui.spinner();
-                                            ui.label(
-                                                RichText::new(self.strings.row_processing(&path))
-                                                    .strong(),
-                                            );
-                                        });
-                                    } else {
-                                        ui.label(
-                                            RichText::new(self.strings.row_queued(&path)).weak(),
-                                        );
+                                    if ui
+                                        .scope(|ui| {
+                                            ui.style_mut().wrap_mode =
+                                                Some(egui::TextWrapMode::Extend);
+                                            ui.visuals_mut().override_text_color =
+                                                Some(verdict_color(report.verdict));
+                                            ui.selectable_label(self.selected == Some(index), text)
+                                        })
+                                        .inner
+                                        .clicked()
+                                    {
+                                        clicked = Some(index);
                                     }
                                 }
                             }
-                        },
-                    );
-                }
-            });
+                            RowStatus::Error => {
+                                let error = row.error.as_deref().unwrap_or("");
+                                ui.label(
+                                    RichText::new(format!("ERROR      {path}  {error}"))
+                                        .monospace()
+                                        .color(Color32::from_rgb(200, 190, 90)),
+                                );
+                            }
+                            RowStatus::Skipped => {
+                                let reason = row.error.as_deref().unwrap_or("");
+                                ui.label(
+                                    RichText::new(format!("SKIPPED    {path}  {reason}"))
+                                        .monospace()
+                                        .weak(),
+                                );
+                            }
+                            RowStatus::Pending => {
+                                if scanning && processing == Some(index) {
+                                    ui.horizontal(|ui| {
+                                        ui.spinner();
+                                        ui.label(
+                                            RichText::new(self.strings.row_processing(&path))
+                                                .strong(),
+                                        );
+                                    });
+                                } else {
+                                    ui.label(RichText::new(self.strings.row_queued(&path)).weak());
+                                }
+                            }
+                        }
+                    },
+                );
+            }
+        });
 
         if let Some(index) = clicked {
             self.selected = Some(index);
